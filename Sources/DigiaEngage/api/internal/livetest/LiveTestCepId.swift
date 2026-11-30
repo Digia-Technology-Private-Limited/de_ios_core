@@ -19,5 +19,6 @@ func isLiveTestCepId(_ cepCampaignId: String) -> Bool {
 /// needs is already encoded in the payload it is holding.
 func testInvocationIdOf(_ cepCampaignId: String) -> String? {
     guard isLiveTestCepId(cepCampaignId) else { return nil }
-    return String(cepCampaignId.dropFirst(liveTestCepIdPrefix.count))
+    let id = String(cepCampaignId.dropFirst(liveTestCepIdPrefix.count))
+    return id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : id
 }
