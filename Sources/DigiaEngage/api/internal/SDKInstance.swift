@@ -478,6 +478,13 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         // Pending mode (SP10): allowlisted records from here until `activate`
         // below are queued, not lost.
         healthSink.beginPending()
+        // Phase 4: a previous launch may have left crash records; they ride
+        // the health pipeline queued above, so this never blocks or fails
+        // `initialize`. Off the main thread: it is disk I/O. Idempotent —
+        // files are deleted after the first pass.
+        Task.detached(priority: .utility) {
+            CrashShield.uploadPendingCrashes()
+        }
         DigiaLogger.configure(config.logLevel)
         DigiaEndpoints.configure(config)
         let services = SDKServices(

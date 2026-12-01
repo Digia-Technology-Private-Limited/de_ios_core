@@ -3,14 +3,19 @@ import Foundation
 /// What the shield knows about one caught failure: the entry-point taxonomy,
 /// the error's type name (never message text), the SDK frames that implicate
 /// a campaign, whether the failure came from third-party (CEP plugin) code,
-/// and the implicated campaigns. Phase 4 persists this as the crash record;
-/// until then it is built, used for dismissal, and handed to ``recordSink``.
+/// the implicated campaigns, the dashboard-authored campaign key (nil when
+/// unknown — `campaignIds` are delivery ids, never sent, see
+/// `HealthEventPayload.campaignKey`), and how the campaign was attributed
+/// (`"hint"` when the call-site hint named it rather than the stack).
+/// Phase 4 persists this as the crash record.
 struct ShieldFailure: Sendable {
     let source: ShieldSource
     let errorName: String
     let sdkFrames: [String]
     let isThirdParty: Bool
     let campaignIds: [String]
+    let campaignKey: String?
+    let attribution: String?
 }
 
 /// The SDK's last line of defence: the host app must never crash because of us.
@@ -33,9 +38,8 @@ enum CrashShield {
     /// Reset by ``resetForTesting()``.
     static var sdkOverride: SDKInstance?
 
-    /// Phase 4 sets this to persist/upload the failure (crash records,
-    /// `NSException`/signal handlers, `sdk_crash` upload). Nil by default:
-    /// until then the failure is dismissed and logged, never stored.
+    /// Persists the failure: set by ``install()`` to write a crash record off
+    /// the main thread (and install the chained uncaught-exception handler).
     static var recordSink: ((ShieldFailure) -> Void)?
 
     /// A failure raised while handling a failure returns at once instead of
@@ -83,18 +87,40 @@ enum CrashShield {
             errorName: errorName,
             sdkFrames: frames,
             isThirdParty: thirdParty,
-            campaignIds: ids
+            campaignIds: ids,
+            // The dashboard-authored key, never a delivery id: with no
+            // occupant there is only the hint's `cepCampaignId`, which must
+            // not leak onto the wire (see `HealthEventPayload.campaignKey`).
+            campaignKey: implicated.first?.campaignKey,
+            // The campaign came from the call-site hint, not the stack —
+            // Android's `CrashContextAttribution.ATTRIBUTION` ("context") arm.
+            attribution: (campaignHint != nil && implicated.first?.campaignKey != nil) ? "hint" : nil
         )
         dismiss(ids: ids)
         record(failure)
     }
 
-    /// Points ``EngageShield/onFailure`` at ``handleFailure(source:error:campaignHint:)``.
-    /// Called once from `SDKInstance.initialize(_:)`; idempotent.
+    /// Arms the shield: points ``EngageShield/onFailure`` at
+    /// ``handleFailure(source:error:campaignHint:)``, persists each failure
+    /// off the main thread, and installs the chained uncaught-exception
+    /// handler. Called once from `SDKInstance.initialize(_:)`; idempotent.
     static func install() {
         EngageShield.onFailure = { source, error, campaign in
             handleFailure(source: source, error: error, campaignHint: campaign)
         }
+        recordSink = { failure in
+            Task.detached(priority: .utility) {
+                _ = CrashRecordStore.write(failure)
+            }
+        }
+        CrashRecordStore.installExceptionHandler()
+    }
+
+    /// Uploads previous-session crash records through the `HealthSink`
+    /// pipeline. `nonisolated`: it is disk I/O and runs off the main thread
+    /// (see `SDKInstance.initialize`). Never throws.
+    nonisolated static func uploadPendingCrashes() {
+        CrashRecordStore.uploadPendingCrashes()
     }
 
     /// Restores the Phase 2 default hook and clears the test seams. Tests that
@@ -103,6 +129,7 @@ enum CrashShield {
         handling = false
         sdkOverride = nil
         recordSink = nil
+        CrashRecordStore.resetExceptionChainForTesting()
         EngageShield.onFailure = EngageShield.defaultFailureLog
     }
 

@@ -53,6 +53,10 @@ enum ShieldSource: String, Sendable {
     case observer
     /// A host-supplied closure invoked by the SDK (action handlers).
     case hostCallback
+    /// An uncaught `NSException` that reached the chained handler: the process
+    /// is dying, so this is record-only (never recovered, never dismissed).
+    /// Only written when the stack names SDK frames.
+    case uncaughtException = "uncaught_exception"
 }
 
 /// The iOS analogue of Android's `CrashShield.guard` — for the failures Swift
