@@ -21,14 +21,20 @@ internal import DigiaEngageObjC
 ///   dropped at the boundary.
 enum ObjCGuard {
     /// Runs `body`; `completed == false` (plus the exception name) when a leaf
-    /// ObjC call inside it raised. Under SPM the shim is the `DigiaEngageObjC`
+    /// ObjC call inside it raised. `frames` is the caught exception's own
+    /// stack reduced to SDK symbol names (no addresses/args/reason), capped
+    /// at ``ShieldFrames/maxFrames`` — `nil` exception and empty frames when
+    /// the body completes. Under SPM the shim is the `DigiaEngageObjC`
     /// module (imported above); in same-target builds (CocoaPods source,
     /// xcodegen) it compiles into `DigiaEngage` itself and the symbol is
     /// visible without an import. A build with neither fails loudly here,
     /// which is intended: silently running the body would drop the catch.
-    static func run(_ body: () -> Void) -> (completed: Bool, exception: String?) {
+    static func run(_ body: () -> Void) -> (completed: Bool, exception: String?, frames: [String]) {
         var caught: NSException?
         let completed = DigiaTry(body, &caught)
-        return (completed, caught.map { $0.name.rawValue })
+        guard !completed, let exception = caught else {
+            return (true, nil, [])
+        }
+        return (false, exception.name.rawValue, ShieldFrames.sdkSymbols(from: exception.callStackSymbols))
     }
 }

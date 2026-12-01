@@ -453,6 +453,10 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     /// throws on a fetch failure: the SDK is left `failed` (SP4).
     func initialize(_ config: DigiaConfig) async throws {
         let calledAt = DispatchTime.now().uptimeNanoseconds
+        // The shield's hook is the SDK's, not the call's: install before any
+        // early return so a retried or repeated `initialize` keeps reporting
+        // through CrashShield. Idempotent.
+        CrashShield.install()
         LocalStorageMigrator.migrateIfNeeded(targetDefaults: defaults, standardDefaults: legacyDefaults)
         DigiaImagePipeline.configureIfNeeded()
         hostActionExecutor.configure(config.actionHandlers)
@@ -1114,6 +1118,35 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     private func dismissSurfaces(for payload: CEPTriggerPayload) {
         for surface in surfaces {
             surface.dismiss(payload)
+        }
+    }
+
+    /// What is on screen now, for the crash shield's attribution.
+    /// Main thread only: surface state is main-thread state, and the shield
+    /// reads it together with the dismissal. Never throws.
+    func occupantsForCrash() -> [SurfaceOccupant] {
+        surfaceOccupants()
+    }
+
+    /// Takes each of `ids` off every surface after a failure, keeping the SDK
+    /// running. Mirrors Android's `dismissCampaignsForCrash`: per campaign,
+    /// every surface takes its occupant down through its own close path (a
+    /// crashed survey ends through its close path, never the silent clear),
+    /// the CEP presentation is cancelled as a backstop (settled exactly once,
+    /// so the watchdog can neither hang nor double-report), and the
+    /// impression mark is forgotten so a re-trigger impresses afresh.
+    ///
+    /// Main thread only: the shield posts it, never runs it inside a render
+    /// pass. Synchronous. Every step is total, so one campaign failing can
+    /// never skip the rest. Emits no user-attributed analytics: the close
+    /// paths report `cancelled` (a system reason), never a close or a click.
+    func dismissCampaignsForFailure(_ ids: [String]) {
+        for id in ids {
+            for surface in surfaces {
+                surface.dismissForFailure(cepCampaignId: id)
+            }
+            coordinator.cancelCampaign(id)
+            events.resetImpression(id)
         }
     }
 
@@ -1783,7 +1816,9 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         do {
             try routeLiveTestCampaign(invocation)
         } catch {
-            EngageShield.report(.route, error)
+            // The invocation id is the delivery the failure belongs to, so it
+            // short-circuits attribution to exactly that campaign.
+            EngageShield.report(.route, error, campaign: liveTestCepId(invocation.testInvocationId))
             log.e("Live test failed — routing threw", error: error)
             // Through the context when one exists, so the single-fire guard
             // holds and the watchdog is disarmed; directly otherwise, because

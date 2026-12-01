@@ -368,6 +368,18 @@ final class PresentationCoordinator {
         live.removeAll()
     }
 
+    /// Cancels every live presentation of `cepCampaignId` — the crash
+    /// shield's backstop for a delivery whose surface already tore down (or
+    /// never started): `cancel()` runs the ordered teardown, then settles
+    /// `cancelled` exactly once (displayed → dismissed, pending → dropped).
+    /// Idempotent; a settled presentation is untouched (G1/G5), so calling
+    /// this after the surfaces already settled theirs is a no-op.
+    func cancelCampaign(_ cepCampaignId: String) {
+        for entry in live.values where entry.controller.trigger.cepCampaignId == cepCampaignId {
+            entry.controller.cancel()
+        }
+    }
+
     private func forget(_ id: String) {
         live.removeValue(forKey: id)?.disarm()
     }

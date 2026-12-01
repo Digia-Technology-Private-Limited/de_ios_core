@@ -154,7 +154,7 @@ struct GameBridgeCasesTests {
     /// lives at `<workspace>/ios/core/Tests/DigiaEngageTests/Gamification/`,
     /// five levels below the workspace root.
     private func tableURL() -> URL? {
-        var url = URL(filePath: #filePath).deletingLastPathComponent()
+        var url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         for _ in 0..<5 { url = url.deletingLastPathComponent() }
         let candidate = url.appendingPathComponent("testkit/contracts/game-bridge-cases.json")
         return FileManager.default.fileExists(atPath: candidate.path) ? candidate : nil

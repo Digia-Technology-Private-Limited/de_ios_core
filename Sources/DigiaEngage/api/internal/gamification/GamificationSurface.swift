@@ -301,6 +301,18 @@ final class GamificationSurface: CampaignSurface {
         game.dismiss(reason: GamePresentation.cancelledReason)
     }
 
+    /// The crash-shield path: closes the crashed campaign's game (direct or
+    /// entry-opened) as `cancelled` — the SDK withdrawing the presentation,
+    /// never a user close — matched by campaign rather than delivery. The
+    /// granted chance is kept: a tap after the crash reuses the grant exactly
+    /// as after any other dismissal.
+    func dismissForFailure(cepCampaignId: String) {
+        guard let game = sdk.controller.activeGame ?? GamePresenter.loading,
+              game.request.payload.cepCampaignId == cepCampaignId
+        else { return }
+        game.dismiss(reason: GamePresentation.cancelledReason)
+    }
+
     /// Forgets a floating entry's spent chance. A later trigger asks
     /// `grantChance` again, which decides whether the entry shows.
     func hideFloatingEntry(_ payload: CEPTriggerPayload) {

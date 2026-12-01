@@ -8,10 +8,18 @@ internal import DigiaEngageObjC
 ///
 /// Carries only the exception *name* (a framework constant such as
 /// `NSInvalidArgumentException`) — never the reason or `userInfo`, which can
-/// embed server or host strings. The default ``EngageShield/onFailure`` logs
+/// embed server or host strings — plus the exception's own stack reduced to
+/// SDK symbol names (no addresses/args/reason), capped at
+/// ``ShieldFrames/maxFrames``. The default ``EngageShield/onFailure`` logs
 /// this as `NSException.<name>` (the name *is* the exception's type name).
 struct ObjCExceptionFailure: Error, Sendable {
     let name: String
+    let frames: [String]
+
+    init(name: String, frames: [String] = []) {
+        self.name = name
+        self.frames = frames
+    }
 }
 
 /// How ``EngageShield`` names an error for the record: the Swift type name, or
@@ -68,12 +76,25 @@ enum ShieldSource: String, Sendable {
 /// `@MainActor` — which also keeps the closures' isolation honest.
 @MainActor
 enum EngageShield {
-    /// Single hook for entry-point failures. Default: an error-level log line
-    /// carrying only the source token and the error's type name. Phase 3 sets
-    /// this hook to dismiss the implicated campaign.
+    /// Single hook for entry-point failures. Phase 3 (`CrashShield.install()`,
+    /// called from `SDKInstance.initialize(_:)`) sets this hook to
+    /// ``CrashShield/handleFailure(source:error:campaignHint:)``; until then
+    /// (and in tests that never install) it is the error-level log below.
     ///
-    /// Set once at startup (or in tests); read from any thread.
-    nonisolated(unsafe) static var onFailure: ((ShieldSource, any Error) -> Void)? = { source, error in
+    /// `campaign` is the `cepCampaignId` known at the call site, or nil when
+    /// the boundary has none (most boundaries: only routing and live-test
+    /// delivery know it — see `run`/`report`). A non-nil hint short-circuits
+    /// attribution to exactly that campaign.
+    ///
+    /// Main-actor-isolated: every reader (`report`) and the installed
+    /// `CrashShield` handler run on the main actor.
+    static var onFailure: (@MainActor (ShieldSource, any Error, String?) -> Void)? = defaultFailureLog
+
+    /// The Phase 2 default: an error-level log line carrying only the source
+    /// token and the error's type name. ``CrashShield/resetForTesting()``
+    /// restores the hook to this.
+    static func defaultFailureLog(_ source: ShieldSource, _ error: any Error, _ campaign: String?) {
+        _ = campaign
         log.e(
             "Shield caught entry-point failure",
             extras: ["source": source.rawValue, "error": ShieldErrorName.of(error)]
@@ -83,13 +104,13 @@ enum EngageShield {
     /// Runs `body`; on a thrown Swift error, reports and returns `fallback()`.
     /// Never throws. `CancellationError` runs the fallback without reporting.
     @discardableResult
-    static func run<T>(_ source: ShieldSource, fallback: () -> T, _ body: () throws -> T) -> T {
+    static func run<T>(_ source: ShieldSource, fallback: () -> T, campaign: String? = nil, _ body: () throws -> T) -> T {
         do {
             return try body()
         } catch is CancellationError {
             return fallback()
         } catch {
-            report(source, error)
+            report(source, error, campaign: campaign)
             return fallback()
         }
     }
@@ -107,17 +128,17 @@ enum EngageShield {
         }
     }
 
-    /// Async variant of ``run(_:fallback:_:)`` for `Task` bodies.
+    /// Async variant of ``run(_:fallback:campaign:_:)`` for `Task` bodies.
     @discardableResult
     static func runAsync<T>(
-        _ source: ShieldSource, fallback: () -> T, _ body: () async throws -> T
+        _ source: ShieldSource, fallback: () -> T, campaign: String? = nil, _ body: () async throws -> T
     ) async -> T {
         do {
             return try await body()
         } catch is CancellationError {
             return fallback()
         } catch {
-            report(source, error)
+            report(source, error, campaign: campaign)
             return fallback()
         }
     }
@@ -130,17 +151,19 @@ enum EngageShield {
     static func runPluginCall(_ body: () -> Void) {
         let outcome = ObjCGuard.run(body)
         if !outcome.completed {
-            report(.cepCallback, ObjCExceptionFailure(name: outcome.exception ?? "NSException"))
+            report(
+                .cepCallback,
+                ObjCExceptionFailure(name: outcome.exception ?? "NSException", frames: outcome.frames))
         }
     }
 
     /// Reports an entry-point failure to the hook. `CancellationError` is
-    /// silently ignored. Prefer ``run(_:fallback:_:)`` at new call sites; this
+    /// silently ignored. Prefer ``run(_:fallback:campaign:_:)`` at new call sites; this
     /// is for boundaries that already own a `do/catch` (live-test routing,
     /// host action handlers), so the hook fires without restructuring them.
-    static func report(_ source: ShieldSource, _ error: any Error) {
+    static func report(_ source: ShieldSource, _ error: any Error, campaign: String? = nil) {
         if error is CancellationError { return }
-        onFailure?(source, error)
+        onFailure?(source, error, campaign)
     }
 }
 

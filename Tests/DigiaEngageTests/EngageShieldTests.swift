@@ -29,7 +29,7 @@ struct EngageShieldTests {
     ) -> [(ShieldSource, String)] {
         let recorder = Recorder()
         let previous = EngageShield.onFailure
-        EngageShield.onFailure = { source, error in
+        EngageShield.onFailure = { source, error, _ in
             recorder.items.append((source, ShieldErrorName.of(error)))
         }
         defer { EngageShield.onFailure = previous }
@@ -108,7 +108,7 @@ struct EngageShieldTests {
     func runAsyncSemantics() async {
         var seen: [(ShieldSource, String)] = []
         let previous = EngageShield.onFailure
-        EngageShield.onFailure = { source, error in
+        EngageShield.onFailure = { source, error, _ in
             seen.append((source, ShieldErrorName.of(error)))
         }
         defer { EngageShield.onFailure = previous }
@@ -153,5 +153,22 @@ struct EngageShieldTests {
         #expect(seen[0].0 == .cepCallback)
         #expect(seen[0].1 == "NSException.TestShieldPluginRaise")
         #expect(!seen[0].1.contains("s3cr3t"))
+    }
+
+    // Production line: `EngageShield.report`'s pass-through of `campaign` to
+    // the hook. Break-once validation: dropping the `campaign:` argument at
+    // the `onFailure?` call makes `reportForwardsCampaignHint` fail (the hook
+    // sees nil); restoring it makes the suite pass again.
+    @Test("report forwards the campaign hint to the hook")
+    func reportForwardsCampaignHint() {
+        final class Box { var campaign: String? = "unset" }
+        let box = Box()
+        let previous = EngageShield.onFailure
+        EngageShield.onFailure = { _, _, campaign in box.campaign = campaign }
+        defer { EngageShield.onFailure = previous }
+        EngageShield.report(.route, TestShieldError(message: "z"), campaign: "cep-9")
+        #expect(box.campaign == "cep-9")
+        EngageShield.report(.route, TestShieldError(message: "z"))
+        #expect(box.campaign == nil)
     }
 }

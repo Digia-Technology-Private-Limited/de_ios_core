@@ -106,6 +106,12 @@ public final class PresentationController {
     /// visibility twice cannot produce two impressions.
     public func markDisplaying() { backing.markDisplaying() }
 
+    /// Owner-side cancellation — the crash shield's backstop for a delivery
+    /// whose surface already tore down (or never started). Runs the ordered
+    /// teardown, then settles `cancelled`. Idempotent, safe in any state, and
+    /// a no-op once settled (G5).
+    func cancel() { backing.cancel() }
+
     /// Emits a `clicked` signal. A no-op once settled.
     public func emitClicked(elementId: String? = nil) {
         backing.emitClicked(elementId: elementId)
