@@ -143,7 +143,7 @@ final class UserContextManager {
     init(
         storage: LocalStorage,
         networkClient: any NetworkClient,
-        nowMs: @escaping () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
+        nowMs: @escaping () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) } // trap-safe: wall clock (~1.7e12) is far below Int64.max.
     ) {
         self.storage = storage
         self.networkClient = networkClient
@@ -228,7 +228,7 @@ final class UserContextManager {
         guard !typed.isEmpty else { return false }
         log.i("User attributes set (\(typed.keys.sorted().joined(separator: ", ")))")
         attributes.merge(typed) { _, new in new }
-        if let data = try? JSONSerialization.data(withJSONObject: attributes) {
+        if let data = JSONSafe.data(attributes) {
             storage.set(data, forKey: attributesKey)
         }
         return true
@@ -284,7 +284,7 @@ final class UserContextManager {
             clearCache()
             if userId != nil, !keptAttributes.isEmpty {
                 attributes = keptAttributes
-                if let data = try? JSONSerialization.data(withJSONObject: attributes) {
+                if let data = JSONSafe.data(attributes) {
                     storage.set(data, forKey: attributesKey)
                 }
             }
@@ -307,7 +307,7 @@ final class UserContextManager {
     /// is not mistaken for a change.
     private func fingerprint(_ attributes: [String: Any]) -> String {
         attributes.keys.sorted().map { key in
-            let data = try? JSONSerialization.data(withJSONObject: attributes[key] as Any, options: .fragmentsAllowed)
+            let data = JSONSafe.data(attributes[key] as Any, options: .fragmentsAllowed)
             return "\(key)=\(data.flatMap { String(data: $0, encoding: .utf8) } ?? "")"
         }.joined(separator: "|")
     }
@@ -345,6 +345,12 @@ final class UserContextManager {
         let fetchEnded = holdsCampaigns ? onFetchStarted?() : nil
         defer { fetchEnded?() }
         do {
+            // `attributes` accumulate host-typed values; a non-finite number
+            // would raise (uncatchable) instead of throwing — fail the fetch
+            // like a transport failure rather than abort the process.
+            guard JSONSerialization.isValidJSONObject(body) else {
+                throw DigiaError.invalidJSON
+            }
             let request = NetworkRequest(
                 url: url,
                 method: .post,
@@ -405,7 +411,7 @@ final class UserContextManager {
             )
             context = fresh
             log.d("User context ready (campaigns=\(fresh.campaigns.count), attributes=\(fresh.attributes.count))")
-            if let data = try? JSONSerialization.data(withJSONObject: fresh.json) {
+            if let data = JSONSafe.data(fresh.json) {
                 storage.set(data, forKey: contextKey)
             }
             storage.set(hash, forKey: sentHashKey)

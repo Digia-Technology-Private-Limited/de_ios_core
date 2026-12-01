@@ -64,8 +64,11 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     @Published private(set) var sdkState: SDKState = .notInitialized {
         didSet {
             guard sdkState != oldValue, let plugin = activePlugin, plugin !== pendingAttach else { return }
-            if sdkState == .ready { plugin.onHostReady() }
-            if sdkState == .failed { plugin.onHostInitFailed() }
+            // Plugin implementations wrap ObjC CEP SDKs: the call crosses into
+            // code that can raise NSException, so it goes over the trampoline
+            // and a raise is reported through the shield hook.
+            if sdkState == .ready { EngageShield.runPluginCall { plugin.onHostReady() } }
+            if sdkState == .failed { EngageShield.runPluginCall { plugin.onHostInitFailed() } }
         }
     }
     @Published private(set) var isHostMounted = false
@@ -225,6 +228,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     /// Assigned in `init()` — its callbacks close over `self`, so it can't be a
     /// plain no-arg stored property the way `surveyOrchestrator` is. Mirrors
     /// `events`'s identical implicitly-unwrapped-var pattern below.
+    /// trap-safe: set exactly once in `init()` and never reassigned (see the
+    /// lint allowlist); a `let` would forbid the self-capturing closures.
     var floaterOrchestrator: FloaterOrchestrator!
     /// Holds the single active story floater. Its own orchestrator rather than a mode of
     /// `floaterOrchestrator`: a PiP's whole design rests on owning an `AVPlayer` that
@@ -294,6 +299,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     // coarse CEP channel (`toCep`) and Digia's rich analytics (`toDigia`).
     // Campaign id/type are resolved from the store inside the Digia sink.
     let dwellTracker = DwellTracker()
+    // trap-safe: set exactly once in `init()` and never reassigned (see the
+    // lint allowlist); a `let` would forbid the self-capturing closures.
     var events: EngageEventEmitter!
     /// Forwards the gamification orchestrator's updates, so views observing
     /// this instance refresh when the rewards state changes.
@@ -446,6 +453,10 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     /// throws on a fetch failure: the SDK is left `failed` (SP4).
     func initialize(_ config: DigiaConfig) async throws {
         let calledAt = DispatchTime.now().uptimeNanoseconds
+        // The shield's hook is the SDK's, not the call's: install before any
+        // early return so a retried or repeated `initialize` keeps reporting
+        // through CrashShield. Idempotent.
+        CrashShield.install()
         LocalStorageMigrator.migrateIfNeeded(targetDefaults: defaults, standardDefaults: legacyDefaults)
         DigiaImagePipeline.configureIfNeeded()
         hostActionExecutor.configure(config.actionHandlers)
@@ -467,6 +478,13 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         // Pending mode (SP10): allowlisted records from here until `activate`
         // below are queued, not lost.
         healthSink.beginPending()
+        // Phase 4: a previous launch may have left crash records; they ride
+        // the health pipeline queued above, so this never blocks or fails
+        // `initialize`. Off the main thread: it is disk I/O. Idempotent —
+        // files are deleted after the first pass.
+        Task.detached(priority: .utility) {
+            CrashShield.uploadPendingCrashes()
+        }
         DigiaLogger.configure(config.logLevel)
         DigiaEndpoints.configure(config)
         let services = SDKServices(
@@ -897,10 +915,10 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         // A later `register` (or a reset) replaced it during the hop.
         guard activePlugin === plugin else { return }
         if pendingAttach === plugin { pendingAttach = nil }
-        plugin.attach(host: self)
-        if sdkState == .failed { plugin.onHostInitFailed() }
+        EngageShield.runPluginCall { plugin.attach(host: self) }
+        if sdkState == .failed { EngageShield.runPluginCall { plugin.onHostInitFailed() } }
         if let screen = _currentScreen {
-            plugin.onScreenChanged(screen)
+            EngageShield.runPluginCall { plugin.onScreenChanged(screen) }
         }
     }
 
@@ -1110,6 +1128,35 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         }
     }
 
+    /// What is on screen now, for the crash shield's attribution.
+    /// Main thread only: surface state is main-thread state, and the shield
+    /// reads it together with the dismissal. Never throws.
+    func occupantsForCrash() -> [SurfaceOccupant] {
+        surfaceOccupants()
+    }
+
+    /// Takes each of `ids` off every surface after a failure, keeping the SDK
+    /// running. Mirrors Android's `dismissCampaignsForCrash`: per campaign,
+    /// every surface takes its occupant down through its own close path (a
+    /// crashed survey ends through its close path, never the silent clear),
+    /// the CEP presentation is cancelled as a backstop (settled exactly once,
+    /// so the watchdog can neither hang nor double-report), and the
+    /// impression mark is forgotten so a re-trigger impresses afresh.
+    ///
+    /// Main thread only: the shield posts it, never runs it inside a render
+    /// pass. Synchronous. Every step is total, so one campaign failing can
+    /// never skip the rest. Emits no user-attributed analytics: the close
+    /// paths report `cancelled` (a system reason), never a close or a click.
+    func dismissCampaignsForFailure(_ ids: [String]) {
+        for id in ids {
+            for surface in surfaces {
+                surface.dismissForFailure(cepCampaignId: id)
+            }
+            coordinator.cancelCampaign(id)
+            events.resetImpression(id)
+        }
+    }
+
     /// The fetch returned campaigns, and the first screen change has not yet checked for a plugin.
     private var needsPlugin = false
     private var hostTriggersCampaigns = false
@@ -1130,7 +1177,9 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             dismissActiveCampaignsNotTargetingCurrentScreen()
         }
         if screenUpdateRevision == revision {
-            activePlugin?.onScreenChanged(screenName)
+            if let plugin = activePlugin {
+                EngageShield.runPluginCall { plugin.onScreenChanged(screenName) }
+            }
         }
         // Digia-owned rules need no plugin.
         engine.send(.screenViewed(screenName))
@@ -1774,6 +1823,9 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         do {
             try routeLiveTestCampaign(invocation)
         } catch {
+            // The invocation id is the delivery the failure belongs to, so it
+            // short-circuits attribution to exactly that campaign.
+            EngageShield.report(.route, error, campaign: liveTestCepId(invocation.testInvocationId))
             log.e("Live test failed — routing threw", error: error)
             // Through the context when one exists, so the single-fire guard
             // holds and the watchdog is disarmed; directly otherwise, because
@@ -2425,7 +2477,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         resetDecisionStateForTesting()
         if let plugin = activePlugin {
             coordinator.detach(owner: plugin.id)
-            plugin.detach()
+            EngageShield.runPluginCall { plugin.detach() }
         }
         activePlugin = nil
         pendingAttach = nil

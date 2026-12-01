@@ -866,10 +866,8 @@ private struct GuideCutoutShape: Shape {
 }
 
 private func guideDelayNanoseconds(_ milliseconds: Int) -> UInt64 {
-    let value = UInt64(milliseconds)
-    return value > UInt64.max / 1_000_000
-        ? UInt64.max
-        : value * 1_000_000
+    // Audit C-3: total — UInt64(negative) traps, so clamp first.
+    DigiaSafe.nanoseconds(ms: milliseconds)
 }
 
 private func guideColor(_ hex: String, fallback: Color) -> Color {

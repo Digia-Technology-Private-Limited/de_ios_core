@@ -211,7 +211,7 @@ final class GamificationOrchestrator: ObservableObject {
                 race.continuation = continuation
                 Task { @MainActor in await refresh.value; race.finish() }
                 Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: UInt64(Self.pageURLWaitSeconds * 1_000_000_000))
+                    try? await Task.sleep(nanoseconds: DigiaSafe.nanoseconds(seconds: Self.pageURLWaitSeconds))
                     race.finish()
                 }
             }

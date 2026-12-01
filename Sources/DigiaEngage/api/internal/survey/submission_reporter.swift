@@ -68,8 +68,11 @@ final class SubmissionReporter: @unchecked Sendable {
 
     private static func post(networkClient: any NetworkClient, body: [String: Any], campaignKey: String) async {
         guard let url = endpoint() else { return }
+        // Audit P1-02: JSONSafe — try does not catch the ObjC
+        // NSInvalidArgumentException a NaN raises; buildResponse no longer
+        // emits one, and this guard is the second line of defence.
+        guard let data = JSONSafe.data(body) else { return }
         do {
-            let data = try JSONSerialization.data(withJSONObject: body)
             let request = NetworkRequest(
                 url: url,
                 method: .post,
@@ -159,7 +162,15 @@ final class SubmissionReporter: @unchecked Sendable {
         switch block.type {
         case .nps, .rating, .number:
             if let n = answer.asNumber() {
-                if n.rounded() == n { obj["value"] = Int(n) } else { obj["value"] = n }
+                // Audit P1-01: total — a pasted 19-digit number (1e20), "inf",
+                // or a tapped option id "1e30" traps Int(); whole in-range
+                // values stay numbers, the rest degrade (non-finite to text,
+                // so post's JSON encode stays valid — audit P1-02/N-11b).
+                if let whole = DigiaSafe.int(n) {
+                    obj["value"] = whole
+                } else {
+                    obj["value"] = n.isFinite ? n : (answer.values.first ?? "")
+                }
             } else {
                 obj["value"] = answer.values.first ?? ""
             }
@@ -187,8 +198,10 @@ final class SubmissionReporter: @unchecked Sendable {
 
     private static func npsBucket(survey: SurveyConfigModel, answers: [String: SurveyAnswer]) -> String? {
         guard let npsNode = survey.nodes.first(where: { survey.blockFor($0)?.type == .nps }),
-              let score = answers[npsNode.id]?.asNumber() else { return nil }
-        let s = Int(score)
+              let score = answers[npsNode.id]?.asNumber(),
+              // Audit P1-01: Int(score) traps on huge/tapped scores.
+              let s = DigiaSafe.int(score)
+        else { return nil }
         if s >= 9 { return "promoter" }
         if s >= 7 { return "passive" }
         return "detractor"

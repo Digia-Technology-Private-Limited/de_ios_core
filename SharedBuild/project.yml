@@ -22,6 +22,18 @@ settings:
     BUILD_LIBRARY_FOR_DISTRIBUTION: YES
 
 targets:
+  # Shield trampoline — see FatBuild/project.yml: its own static library so the
+  # header never ships in the framework; reached via `internal import`.
+  DigiaEngageObjC:
+    type: library.static
+    platform: iOS
+    sources:
+      - path: ../Sources/DigiaEngageObjC
+    settings:
+      base:
+        DEFINES_MODULE: YES
+        SKIP_INSTALL: YES
+        CODE_SIGNING_ALLOWED: NO
   DigiaEngage:
     type: framework
     platform: iOS
@@ -35,3 +47,5 @@ targets:
         MACH_O_TYPE: mh_dylib
         SKIP_INSTALL: NO
         CODE_SIGNING_ALLOWED: NO
+    dependencies:
+      - target: DigiaEngageObjC

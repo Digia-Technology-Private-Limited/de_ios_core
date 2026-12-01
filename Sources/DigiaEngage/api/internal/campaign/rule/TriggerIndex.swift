@@ -46,6 +46,7 @@ struct TriggerIndex {
         var i = 0
         var j = 0
         while i < listening.count && j < unusable.count {
+            // trap-safe: both subscripts are under the loop's own bounds.
             if listening[i].0 < unusable[j].0 {
                 merged.append(listening[i])
                 i += 1

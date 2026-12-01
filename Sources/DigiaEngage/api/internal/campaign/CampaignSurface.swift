@@ -28,4 +28,12 @@ protocol CampaignSurface: AnyObject {
     /// identity, so a newer delivery of the same campaign stays, and emits
     /// nothing: the watchdog already settled or reported it.
     func dismiss(_ payload: CEPTriggerPayload)
+
+    /// Takes the crashed campaign `cepCampaignId` off this surface through its
+    /// own close path (the same `end(…, reason: .cancelled)` a CEP cancel
+    /// uses), so the CEP presentation settles `cancelled` and the impression
+    /// is forgotten. Matches by campaign id only: the shield attributes a
+    /// campaign, not a delivery. A no-op when nothing on this surface carries
+    /// the id. Never throws; never touches host-owned views.
+    func dismissForFailure(cepCampaignId: String)
 }

@@ -68,7 +68,9 @@ struct NudgeParser {
             verticalAlignment: props["verticalAlignment"] as? String ?? "top",
             sizingMode: props["sizingMode"] as? String ?? "wrap",
             overflow: props["overflow"] as? String ?? "visible",
-            maxLines: max(0, Int(parseDouble(props["maxLines"]) ?? 0)),
+            // Audit P0-01: clamp at parse — a finite-but-huge maxLines (1e20)
+            // traps Int(); non-finite already fell back to 0 in parseDouble.
+            maxLines: DigiaSafe.clampedInt(parseDouble(props["maxLines"]) ?? 0, 0, ClientLimits.maxLines, fallback: 0),
             lineHeight: (props["lineHeight"] as? Double).map { CGFloat($0) },
             spans: parseSpans(props["spans"])
         )
@@ -80,7 +82,8 @@ struct NudgeParser {
     /// absent. Empty/invalid entries are skipped.
     private func parseSpans(_ raw: Any?) -> [NudgeTextSpan] {
         guard let arr = raw as? [[String: Any]] else { return [] }
-        return arr.compactMap { item in
+        // Audit H-01: cap spans.
+        return Array(arr.prefix(ClientLimits.maxTextSpans)).compactMap { item in
             guard let text = item["text"] as? String, !text.isEmpty else { return nil }
             let style = (item["style"] as? [String: Any]) ?? [:]
             // Decoration (underline / lineThrough / colour / thickness) temporarily
@@ -197,7 +200,12 @@ struct NudgeParser {
             images: images,
             height: CGFloat(parseDouble(props["height"]) ?? 180),
             autoPlay: (props["autoPlay"] as? Bool) ?? true,
-            autoPlayIntervalMs: Int(parseDouble(props["autoPlayInterval"]) ?? 3000),
+            // Audit P0-02 + H-02: clamp at parse — Int() traps past 2^63 and a
+            // tiny/zero interval becomes a ~10 kHz main-thread timer storm.
+            autoPlayIntervalMs: DigiaSafe.clampedInt(
+                parseDouble(props["autoPlayInterval"]) ?? 3000,
+                Int(ClientLimits.minAutoPlayIntervalMs), Int(ClientLimits.maxAutoPlayIntervalMs),
+                fallback: 3000),
             loop: (props["infiniteScroll"] as? Bool) ?? true,
             showIndicator: (props["showIndicator"] as? Bool) ?? true
         )
@@ -252,14 +260,22 @@ struct NudgeParser {
     /// a numeric string. Mirrors Android's `org.json.optDouble` / Flutter's
     /// `optDouble`, which both parse string-encoded numbers — a raw `as? Double`
     /// cast silently drops those (e.g. a `"1"` borderWidth → 0 → no border).
+    ///
+    /// Returns `nil` for non-finite results: the backend is JS, so a real NaN
+    /// can only arrive as a *string* ("nan", "inf", "1e999" → inf), and every
+    /// downstream "clamp then `Int()`" keeps NaN (audit RC-3). `nil` lets the
+    /// caller's `?? fallback` run instead.
     private func parseDouble(_ value: Any?) -> Double? {
+        let raw: Double?
         switch value {
-        case let n as NSNumber: return n.doubleValue
-        case let d as Double: return d
-        case let i as Int: return Double(i)
-        case let s as String: return Double(s.trimmingCharacters(in: .whitespaces))
-        default: return nil
+        case let n as NSNumber: raw = n.doubleValue
+        case let d as Double: raw = d
+        case let i as Int: raw = Double(i)
+        case let s as String: raw = Double(s.trimmingCharacters(in: .whitespaces))
+        default: raw = nil
         }
+        guard let result = raw, result.isFinite else { return nil }
+        return result
     }
 
     /// Coerces a JSON value to a string, mirroring Flutter's `optString`/Android's
@@ -270,7 +286,7 @@ struct NudgeParser {
         case let s as String: return s
         case let n as NSNumber: return n.stringValue
         case nil: return fallback
-        default: return "\(value!)"
+        case let v?: return "\(v)"
         }
     }
 

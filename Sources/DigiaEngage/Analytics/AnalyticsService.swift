@@ -369,9 +369,17 @@ final class AnalyticsService {
 
         do {
             // Built off the main actor. Every stored payload was validated as
-            // JSON when it was queued.
+            // JSON when it was queued — re-checked here because a raise (not a
+            // throw) on a non-finite number would abort the process from the
+            // detached task, where nothing can catch it.
+            let track = Self.trackBody(batch)
+            guard JSONSerialization.isValidJSONObject(track) else {
+                log.e("Batch dropped — payload is not valid JSON")
+                retryAttempt = 0
+                return
+            }
             let body = try await Task.detached(priority: .utility) {
-                try JSONSerialization.data(withJSONObject: Self.trackBody(batch))
+                try JSONSerialization.data(withJSONObject: track)
             }.value
             guard let url = URL(string: DigiaEndpoints.track) else { return }
             let request = NetworkRequest(url: url, method: .post, headers: jsonHeaders, body: body)
@@ -494,7 +502,7 @@ final class AnalyticsService {
     private func retryDelayMs(_ attempt: Int) -> Int {
         // The test override is meant to give exact, deterministic timing, so it
         // deliberately bypasses jitter.
-        if let schedule = retryScheduleMs {
+        if let schedule = retryScheduleMs, !schedule.isEmpty {
             let idx = max(0, min(attempt - 1, schedule.count - 1))
             return schedule[idx]
         }

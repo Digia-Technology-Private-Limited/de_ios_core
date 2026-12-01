@@ -70,7 +70,8 @@ final class DigiaOverlayController: ObservableObject {
         guard nudgeAutoDismissTask == nil, let nudge = activeNudge else { return }
         let afterMs = nudge.config.surface.autoDismissAfterMs
         guard afterMs > 0 else { return }
-        let nanoseconds = UInt64(afterMs) * 1_000_000
+        // Audit P0-08/C-3: saturating — never UInt64(x) * 1e6 by hand.
+        let nanoseconds = DigiaSafe.nanoseconds(ms: afterMs)
         nudgeAutoDismissTask = Task { [weak self] in
             do { try await Task.sleep(nanoseconds: nanoseconds) }
             catch { return }

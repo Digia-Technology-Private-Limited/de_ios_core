@@ -239,6 +239,7 @@ final class EngageActionExecutor {
             if globalActionExecutor.execute(action) { return }
             try hostActionExecutor.execute(action, campaignKey: campaignKey)
         } catch {
+            EngageShield.report(.hostCallback, error)
             log.e("Action step failed", error: error.localizedDescription)
         }
     }

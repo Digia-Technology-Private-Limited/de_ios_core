@@ -830,7 +830,9 @@ enum SurveyParse {
         guard let value else { return nil }
         switch value {
         case .int(let i): return i
-        case .double(let d): return Int(d)
+        // Audit P0-03: Int() traps on finite-but-huge doubles (1e30, 20-digit
+        // integers arrive as .double); Int(exactly:) returns nil instead.
+        case .double(let d): return DigiaSafe.int(d)
         case .string(let s): return Int(s)
         default: return nil
         }
@@ -838,12 +840,17 @@ enum SurveyParse {
 
     static func double(_ value: JSONValue?) -> Double? {
         guard let value else { return nil }
+        let raw: Double?
         switch value {
-        case .double(let d): return d
-        case .int(let i): return Double(i)
-        case .string(let s): return Double(s)
-        default: return nil
+        case .double(let d): raw = d
+        case .int(let i): raw = Double(i)
+        case .string(let s): raw = Double(s)
+        default: raw = nil
         }
+        // Finite-only (audit RC-3/C-1): a string-typed "inf"/"nan"/"1e999"
+        // must fall back at the caller, never poison a downstream bound.
+        guard let result = raw, result.isFinite else { return nil }
+        return result
     }
 
     static func bool(_ value: JSONValue?) -> Bool? {

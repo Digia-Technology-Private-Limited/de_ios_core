@@ -39,8 +39,13 @@ private struct InlineCarouselView: View {
     /// too; with one clone a side, a strip that had just wrapped onto a clone
     /// showed an empty gap where the next slide should peek in.
     private var loopClones: Int {
-        let fraction = min(max(config.viewportFraction, 0.1), 1)
-        return Int(((1 - fraction) / (2 * fraction)).rounded(.up)) + 1
+        // Audit P0-13: parse clamps viewportFraction to 0.1…1, but this runs at
+        // render — a non-finite fraction makes min(max(NaN,…)) stay NaN and
+        // Int(NaN) traps. Same shape as the canvas strip's loopClones.
+        let fraction = config.viewportFraction
+        guard fraction.isFinite, fraction > 0 else { return 1 }
+        let peeking = ((1 - fraction) / (2 * fraction)).rounded(.up)
+        return Int(min(max(peeking, 0), 8)) + 1
     }
     private var pageCount: Int { loopEnabled ? items.count + 2 * loopClones : items.count }
     /// Maps a display index (over `pageCount`) to a real index into `items`. The
@@ -205,7 +210,10 @@ private struct InlineCarouselView: View {
 
     private func startAutoPlay() {
         guard config.autoPlay, items.count > 1 else { return }
-        let interval = TimeInterval(config.autoPlayInterval) / 1000
+        // Audit H-02/N-14: floor the timer — parse clamps to 500…600_000 ms,
+        // and the sink floors again so a hand-built config cannot storm.
+        let floor = Double(ClientLimits.carouselTimerFloorMs) / 1000
+        let interval = max(TimeInterval(config.autoPlayInterval) / 1000, floor)
         let transitionDuration = TimeInterval(config.animationDuration) / 1000
         autoPlayTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { _ in
             MainActor.assumeIsolated {

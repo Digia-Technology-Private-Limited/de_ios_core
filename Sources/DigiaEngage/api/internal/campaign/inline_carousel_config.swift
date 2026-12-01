@@ -85,16 +85,26 @@ struct InlineCarouselConfig: Equatable {
         let rawHeight = json.int("height", default: 180)
         let rawAspectRatio = json.double("aspectRatio", default: 0)
 
+        // Audit C-4/H-02: clamp at parse. long() saturates huge JSON to
+        // Int64.max; a zero/tiny interval becomes a ~10 kHz timer storm.
+        // double() is finite-only since C-1; the fraction range is enforced
+        // again at the loopClones sink (audit P0-13).
+        let autoPlayIntervalMs = min(
+            max(json.long("autoPlayInterval", default: 3000), ClientLimits.minAutoPlayIntervalMs),
+            ClientLimits.maxAutoPlayIntervalMs)
+        let animationDurationMs = min(max(json.int("animationDuration", default: 700), 0), ClientLimits.animationDurationMs)
+        let viewportFraction = min(max(json.double("viewportFraction", default: 0.88), 0.1), 1)
+
         return InlineCarouselConfig(
             slotKey: slotKey,
             items: items,
             height: rawHeight > 0 ? rawHeight : 180,
             aspectRatio: rawAspectRatio.isFinite && rawAspectRatio > 0 ? rawAspectRatio : 0,
             autoPlay: json.bool("autoPlay", default: true),
-            autoPlayInterval: json.long("autoPlayInterval", default: 3000),
-            animationDuration: json.int("animationDuration", default: 700),
+            autoPlayInterval: autoPlayIntervalMs,
+            animationDuration: animationDurationMs,
             infiniteScroll: json.bool("infiniteScroll", default: true),
-            viewportFraction: json.double("viewportFraction", default: 0.88),
+            viewportFraction: viewportFraction,
             itemSpacing: json.double("itemSpacing", default: 12),
             cornerRadius: json.double("cornerRadius", default: 12),
             indicator: indicator,

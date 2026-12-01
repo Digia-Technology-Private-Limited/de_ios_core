@@ -170,7 +170,7 @@ final class PresentationCoordinator {
             log.e(
                 "Dropped — acceptance watchdog fired, still pending; releasing the CEP hold "
                     + "and clearing the surface (presentationId=\(controller.id), "
-                    + "timeout=\(Int(window * 1000))ms)",
+                    + "timeout=\(DigiaSafe.clampedInt(window * 1000, 0, .max, fallback: 0))ms)",
                 campaign: controller.trigger.campaignKey
             )
             // HealthSink requires `surface_kind`; leaving it off keeps a window
@@ -183,7 +183,7 @@ final class PresentationCoordinator {
             }
             // Delivery detail names the surface even after a background stretch.
             if let surfaceKind { controller.noteDropDetail("surface_kind", surfaceKind) }
-            controller.noteDropDetail("timeout_ms", Int(window * 1000))
+            controller.noteDropDetail("timeout_ms", DigiaSafe.clampedInt(window * 1000, 0, .max, fallback: 0))
             controller.noteDropDetail("app_backgrounded", !stayedForeground)
             // Settle first, then take it off the surface (R3-D1), as the anchor
             // watchdog does: the settle is the decision and can't be undone by
@@ -225,7 +225,7 @@ final class PresentationCoordinator {
             let displaying = controller.state == .displaying
             log.e(
                 "Ended — anchor watchdog fired, no layout in "
-                    + "\(Int(self.anchorLayoutTimeout * 1000))ms "
+                    + "\(DigiaSafe.clampedInt(self.anchorLayoutTimeout * 1000, 0, .max, fallback: 0))ms "
                     + "(presentationId=\(controller.id), displaying=\(displaying))",
                 campaign: payload.campaignKey
             )
@@ -251,7 +251,7 @@ final class PresentationCoordinator {
                     : .dropped(
                         reason: .anchorNotRegistered,
                         detail: "the anchor did not yield a layout within "
-                            + "\(Int(self.anchorLayoutTimeout * 1000))ms"
+                            + "\(DigiaSafe.clampedInt(self.anchorLayoutTimeout * 1000, 0, .max, fallback: 0))ms"
                     )
             )
             self.onCancelSurface(payload)
@@ -368,12 +368,25 @@ final class PresentationCoordinator {
         live.removeAll()
     }
 
+    /// Cancels every live presentation of `cepCampaignId` — the crash
+    /// shield's backstop for a delivery whose surface already tore down (or
+    /// never started): `cancel()` runs the ordered teardown, then settles
+    /// `cancelled` exactly once (displayed → dismissed, pending → dropped).
+    /// Idempotent; a settled presentation is untouched (G1/G5), so calling
+    /// this after the surfaces already settled theirs is a no-op.
+    func cancelCampaign(_ cepCampaignId: String) {
+        for entry in live.values where entry.controller.trigger.cepCampaignId == cepCampaignId {
+            entry.controller.cancel()
+        }
+    }
+
     private func forget(_ id: String) {
         live.removeValue(forKey: id)?.disarm()
     }
 
     private func nanoseconds(_ seconds: TimeInterval) -> UInt64 {
-        UInt64(max(0, seconds) * 1_000_000_000)
+        // Audit P0-09/C-3: saturating — UInt64(s * 1e9) traps past ~1.8e13 ms.
+        DigiaSafe.nanoseconds(seconds: seconds, cap: 3_600_000 / 1_000)
     }
 }
 

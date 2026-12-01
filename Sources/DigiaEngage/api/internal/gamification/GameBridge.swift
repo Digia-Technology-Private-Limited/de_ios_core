@@ -278,9 +278,7 @@ final class GameBridge: GameBridgeProtocol {
 
     /// `message` as JSON, then as a JS string literal holding that JSON.
     static func stringLiteral(for message: [String: Any]) -> String? {
-        guard JSONSerialization.isValidJSONObject(message),
-              let data = try? JSONSerialization.data(
-                  withJSONObject: message, options: [.sortedKeys]),
+        guard let data = JSONSafe.data(message, options: [.sortedKeys]),
               let json = String(data: data, encoding: .utf8),
               let literalData = try? JSONEncoder().encode(json),
               let literal = String(data: literalData, encoding: .utf8)
@@ -355,7 +353,7 @@ final class GameBridge: GameBridgeProtocol {
     /// Android — never a reject, never a pass-through the logger maps to error.
     private static func validatedLogLevel(_ raw: String?) -> String {
         switch raw {
-        case "debug", "info", "warn", "error": return raw!
+        case "debug", "info", "warn", "error": return raw ?? "debug"
         default: return "debug"
         }
     }

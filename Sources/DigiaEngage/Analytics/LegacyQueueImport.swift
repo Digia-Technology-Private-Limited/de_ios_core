@@ -123,11 +123,15 @@ struct LegacyQueueImport {
                   let createdAt = (item["created_at"] as? NSNumber)?.doubleValue
             else { continue }
             // The legacy queue stored seconds; tolerate milliseconds as well.
+            // Audit P2-01: total — a corrupt created_at past ~9.2e18 traps
+            // Int64(); skip the row instead. (The trap precedes source.removeObject,
+            // so trapping here would loop every launch.)
             let seconds = createdAt > 100_000_000_000 ? createdAt / 1000 : createdAt
+            guard let createdAtMs = DigiaSafe.int64((seconds * 1000).rounded(.down)) else { continue }
             rows.append(Row(
                 eventId: eventId,
                 payloadJSON: payloadJSON,
-                createdAtMs: Int64(seconds * 1000),
+                createdAtMs: createdAtMs,
                 attempts: Int64((item["attempts"] as? NSNumber)?.intValue ?? 0)
             ))
         }

@@ -46,7 +46,13 @@ Pod::Spec.new do |s|
 
   # Compile from source (no vendored_frameworks). Sources/DigiaEngage is pure Swift —
   # resource bundles keep SDK-owned assets available to local source consumers.
-  s.source_files     = 'Sources/DigiaEngage/**/*.swift'
+  # Shield trampoline: the leaf-ObjC `@try/@catch` shim (Sources/DigiaEngageObjC)
+  # compiles into the same target, so Swift sees `DigiaTry` through the
+  # umbrella header with no import. The header is unavoidably public in this
+  # single-target dev-source build (a private header would be invisible to
+  # Swift); the published fat binary is built via FatBuild/project.yml, where
+  # the shim is a separate static library whose headers never ship.
+  s.source_files     = 'Sources/DigiaEngage/**/*.swift', 'Sources/DigiaEngageObjC/**/*.{h,m}'
   s.resource_bundles = {
     'DigiaEngage' => ['Sources/DigiaEngage/Resources/**/*']
   }

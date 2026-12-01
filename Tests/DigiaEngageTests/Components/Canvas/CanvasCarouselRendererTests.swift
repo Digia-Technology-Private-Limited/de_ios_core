@@ -66,8 +66,8 @@ struct CanvasCarouselRendererTests {
         let clampedWidget = try parsedCarousel([
             "viewportFraction": 0.05, // < 0.1 -> fallback 0.88
             "itemSpacing": -10, // < 0 -> fallback 12
-            "autoPlayInterval": -500, // <= 0 -> fallback 3000ms (3.0s)
-            "animationDuration": -100, // <= 0 -> fallback 700ms (0.7s)
+            "autoPlayInterval": -500, // < 500 -> floor 500ms (0.5s, shield H-02)
+            "animationDuration": -100, // < 0 -> clamp 0 (instant, shield C-4)
             "cornerRadius": -5, // < 0 -> fallback 12
             "dotWidth": 0, // <= 0 -> fallback 8
             "dotHeight": -2, // <= 0 -> fallback 8
@@ -88,8 +88,8 @@ struct CanvasCarouselRendererTests {
         #expect(fraction == 0.88)
         #expect(spacing == 12)
         #expect(autoPlay == true) // Default
-        #expect(autoPlayInterval == 3.0)
-        #expect(animationDuration == 0.7)
+        #expect(autoPlayInterval == 0.5)
+        #expect(animationDuration == 0.0)
         #expect(infiniteScroll == true) // Default
         #expect(cornerRadius == 12)
         #expect(showIndicator == true) // Default

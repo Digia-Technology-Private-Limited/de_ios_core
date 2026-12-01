@@ -24,6 +24,7 @@ private func tokenize(_ expr: String, _ context: VariableContext) -> [ExprToken]
     var i = expr.startIndex
 
     while i < expr.endIndex {
+        // trap-safe: every `expr[i]` below re-checks `i < expr.endIndex` first.
         let ch = expr[i]
 
         if ch == " " || ch == "\t" || ch == "\n" || ch == "\r" || ch == "\r\n" {

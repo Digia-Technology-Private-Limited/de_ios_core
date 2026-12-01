@@ -12,6 +12,7 @@ final class CampaignCanvasTheme: ObservableObject {
         Color(hex: isDark ? value.darkHex : value.lightHex) ?? .clear
     }
     func mediaURL(_ source: CampaignCanvasMediaSource, isDark: Bool) -> String {
-        isDark && !(source.darkUrl ?? "").isEmpty ? source.darkUrl! : source.url
+        if isDark, let darkUrl = source.darkUrl, !darkUrl.isEmpty { return darkUrl }
+        return source.url
     }
 }

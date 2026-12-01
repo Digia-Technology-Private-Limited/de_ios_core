@@ -192,7 +192,8 @@ enum LocalStorageMigrator {
         }
         let merged = Array((legacyOnly + targetEntries).suffix(maxEvents))
         guard !merged.isEmpty,
-              let data = try? JSONSerialization.data(withJSONObject: merged)
+              // Audit P0-17: JSONSafe — a legacy NaN would raise through try?.
+              let data = JSONSafe.data(merged)
         else { return nil }
         return String(data: data, encoding: .utf8)
     }

@@ -106,6 +106,12 @@ public final class PresentationController {
     /// visibility twice cannot produce two impressions.
     public func markDisplaying() { backing.markDisplaying() }
 
+    /// Owner-side cancellation — the crash shield's backstop for a delivery
+    /// whose surface already tore down (or never started). Runs the ordered
+    /// teardown, then settles `cancelled`. Idempotent, safe in any state, and
+    /// a no-op once settled (G5).
+    func cancel() { backing.cancel() }
+
     /// Emits a `clicked` signal. A no-op once settled.
     public func emitClicked(elementId: String? = nil) {
         backing.emitClicked(elementId: elementId)
@@ -212,11 +218,11 @@ private final class PresentationBacking: CampaignPresentation {
     }
 
     func emitClicked(elementId: String?) {
-        assert(
-            displayedEmitted || state == .settled,
-            "clicked emitted before displayed for presentation \(id) — G3 requires "
-                + "displayed to precede every other signal"
-        )
+        // A host/RN bridge can report `clicked` before `displayed` (Metro
+        // reload, torn-down anchor): that ordering is a designed race, not
+        // programmer error, so normalise through `markDisplaying()` first
+        // instead of asserting. No-op unless the presentation is still pending.
+        markDisplaying()
         guard state != .settled else { return }
         emit(.clicked(elementId: elementId))
     }

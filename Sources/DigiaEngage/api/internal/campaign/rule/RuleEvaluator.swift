@@ -119,7 +119,7 @@ enum RuleEvaluator {
             return names.contains(name)
         case (.event(let name, let whereClause), .event(let eventName, let properties)):
             return name == eventName
-                && (whereClause == nil || isTrue(whereClause!, values: [.prop: properties]))
+                && (whereClause.map { isTrue($0, values: [.prop: properties]) } ?? true)
         case (.anchorVisible(let keys), .anchorVisible(let key)):
             return keys.contains(key)
         case (.slotVisible(let slots), .slotVisible(let slot)):

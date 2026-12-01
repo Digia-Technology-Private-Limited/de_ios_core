@@ -923,7 +923,10 @@ private func validateNumber(_ input: String, min: Double?, max: Double?) -> Inpu
 }
 
 private func formatBound(_ v: Double) -> String {
-    v == Double(Int(v)) ? String(Int(v)) : String(v)
+    // Audit P1-03/N-12: total — the shared display formatter degrades instead
+    // of trapping Int() on bounds past 2^63. Parse already drops non-finite
+    // bounds (SurveyParse.double is finite-only).
+    DigiaSafe.displayNumber(v)
 }
 
 private func validateEmail(_ input: String) -> InputValidation {

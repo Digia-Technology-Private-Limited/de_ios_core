@@ -30,6 +30,8 @@ struct GameRewardChance: Equatable, Sendable {
 
     /// An expiry as an ISO-8601 string or an epoch (seconds or milliseconds).
     /// Anything else reads as nil and sorts last — never a dropped chance.
+    /// Epochs past ~year 2200 read as nil (audit P0-12): Date() itself never
+    /// traps, but such an epoch only reaches a trapping Int() downstream.
     static func expiry(_ raw: Any?) -> Date? {
         if let string = raw as? String {
             let formatter = ISO8601DateFormatter()
@@ -42,7 +44,9 @@ struct GameRewardChance: Equatable, Sendable {
         else { return nil }
         let value = number.doubleValue
         guard value.isFinite, value > 0 else { return nil }
-        return Date(timeIntervalSince1970: value > 1_000_000_000_000 ? value / 1000 : value)
+        let seconds = value > 1_000_000_000_000 ? value / 1000 : value
+        guard seconds <= 7_260_000_000 else { return nil }
+        return Date(timeIntervalSince1970: seconds)
     }
 
     /// A strict boolean: JSON booleans bridge to `NSNumber`, and so does every
@@ -223,8 +227,10 @@ struct GameRewardsResponse {
 /// least a minute; nil when the expiry is unknown or already past.
 func gameRewardsEndsIn(_ expiresAt: Date?, now: Date = Date()) -> String? {
     guard let expiresAt else { return nil }
-    let seconds = Int(expiresAt.timeIntervalSince(now))
-    guard seconds > 0 else { return nil }
+    // Audit P0-12: total — Int(huge interval) traps. Cap at ~127 years; the
+    // expiry() bound above already rejects absurd epochs, this is the belt.
+    let interval = expiresAt.timeIntervalSince(now)
+    guard let seconds = DigiaSafe.int(min(interval, 4_000_000_000)), seconds > 0 else { return nil }
     if seconds >= 86400 { return "Ends in \(seconds / 86400)d" }
     if seconds >= 3600 { return "Ends in \(seconds / 3600)h" }
     return "Ends in \(max(1, seconds / 60))m"

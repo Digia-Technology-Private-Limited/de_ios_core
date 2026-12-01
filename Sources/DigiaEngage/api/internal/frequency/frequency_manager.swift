@@ -117,12 +117,14 @@ enum FrequencyEvaluator {
     ) -> FrequencyState {
         let prev = state ?? FrequencyState()
         let w = policy.maxPerWindow
-        let fresh = w == nil || isWindowExpired(w!, prev, now, sessionId)
-        let isTimeWindow = w != nil && w!.window != "session"
-        let isSessionWindow = w != nil && w!.window == "session"
+        let fresh = w.map { isWindowExpired($0, prev, now, sessionId) } ?? true
+        let isTimeWindow = w.map { $0.window != "session" } ?? false
+        let isSessionWindow = w.map { $0.window == "session" } ?? false
         var next = prev
-        next.total = prev.total + 1
-        next.windowCount = fresh ? 1 : prev.windowCount + 1
+        // Audit P2-03: total — forged Int.max counters trap + 1; wrapping
+        // saturates at the top instead of crashing the next launch.
+        next.total = prev.total &+ 1
+        next.windowCount = fresh ? 1 : prev.windowCount &+ 1
         if isTimeWindow { next.windowAnchorAt = fresh ? now : prev.windowAnchorAt }
         if isSessionWindow { next.sessionId = sessionId }
         return next
@@ -145,7 +147,8 @@ enum FrequencyEvaluator {
         if w.window == "session" { return state.sessionId != sessionId }
         guard let ms = windowMs[w.window] else { return true }
         guard let anchor = state.windowAnchorAt else { return true }
-        return now - anchor >= ms
+        // Audit P2-03: total — forged Int64.min anchors trap now - anchor.
+        return now.subtractingReportingOverflow(anchor).partialValue >= ms
     }
 }
 
@@ -165,7 +168,7 @@ final class FrequencyManager {
     init(
         storage: LocalStorage,
         sessionIdProvider: @escaping () -> String?,
-        clock: @escaping () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
+        clock: @escaping () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) } // trap-safe: wall clock (~1.7e12) is far below Int64.max.
     ) {
         self.storage = storage
         self.sessionIdProvider = sessionIdProvider
@@ -224,7 +227,7 @@ final class FrequencyManager {
         if let anchor = state.windowAnchorAt { o["windowAnchorAt"] = anchor }
         if let sessionId = state.sessionId { o["sessionId"] = sessionId }
         if let stoppedAt = state.stoppedAt { o["stoppedAt"] = stoppedAt }
-        guard let data = try? JSONSerialization.data(withJSONObject: o),
+        guard let data = JSONSafe.data(o),
               let raw = String(data: data, encoding: .utf8)
         else { return }
         storage.set(raw, forKey: campaignKey)

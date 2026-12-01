@@ -62,6 +62,7 @@ private struct CanvasSurveyChoiceInputView: View {
                         ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                             HStack(alignment: .top, spacing: scaledGap) {
                                 ForEach(0..<columnCount, id: \.self) { column in
+                                    // trap-safe: `column` is under the row's own count.
                                     if column < row.count {
                                         tile(
                                             option: row[column],
@@ -173,6 +174,7 @@ private func maxSelectionsMessage(_ maximumSelections: Int) -> String {
 }
 
 private func optionRows(_ options: [CanvasSurveyOption], columns: Int) -> [[CanvasSurveyOption]] {
+    // trap-safe: `columnCount >= 1`, and each slice is clamped to `options.count`.
     let columnCount = max(1, columns)
     return stride(from: 0, to: options.count, by: columnCount).map { start in
         Array(options[start..<min(start + columnCount, options.count)])
@@ -783,7 +785,7 @@ private struct RatingScale: View {
             HStack(spacing: spacing) {
                 ForEach(values, id: \.self) { value in
                     let number = Double(value)
-                    let isSelected = selectedNumber != nil && number != nil && number! <= selectedNumber!
+                    let isSelected = selectedNumber.flatMap { sel in number.map { $0 <= sel } } ?? false
                     Button { onTap(value) } label: {
                         DashboardRatingStar(
                             color: CampaignCanvasTheme.shared.color(isSelected ? style.selectedFill : style.borderColor, isDark: isDark)
@@ -1036,11 +1038,14 @@ private func hostStyle(_ host: CanvasSurveyAnswerHostElement) -> CanvasSurveyInp
 }
 
 private func scaleValues(_ input: CanvasSurveyScaleInput) -> [String] {
-    let step = input.step <= 0 ? 1 : input.step
+    // Audit P0-06: total — an iterated minimum + k·step outside Int range
+    // trapped Int(); the shared display formatter degrades instead.
+    // NaN step would freeze the loop on one value; parse already bounds it.
+    let step = input.step.isFinite && input.step > 0 ? input.step : 1
     var values: [String] = []
     var value = input.minimum
     while value <= input.maximum && values.count < 100 {
-        values.append(value == Double(Int(value)) ? "\(Int(value))" : "\(value)")
+        values.append(DigiaSafe.displayNumber(value))
         value += step
     }
     return values

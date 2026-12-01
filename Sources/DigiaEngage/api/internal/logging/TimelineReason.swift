@@ -182,6 +182,12 @@ enum TimelineReason: String, CaseIterable, DiagnosticReason {
     /// present. Which one is in `extras` (`cause`).
     case storyPresentFailed = "story_present_failed"
 
+    /// A previous session's SDK crash, recorded on disk and uploaded at this
+    /// launch (Phase 4). Campaignless: the crash happened last launch, not in
+    /// a campaign delivery. Symbols only — never message text, never a stack
+    /// trace, never host frames.
+    case sdkCrash = "sdk_crash"
+
     // MARK: interaction
 
     /// The user tapped it. Which element is in `extras`.

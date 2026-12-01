@@ -78,6 +78,10 @@ enum HealthReasons {
         // Breakage (#262): the story viewer could not be presented. The story is not recorded as
         // open and sends no opened analytics, so nothing else reports it.
         "story_present_failed",
+        // An SDK crash recorded on disk by CrashShield in a previous session,
+        // uploaded at the next launch; symbols only — message and stack never
+        // leave (mirrors Android's `sdk_crash`, same wire shape).
+        "sdk_crash",
     ]
 
     /// Which `extras` keys each reason may send as `detail` — and nothing else.
@@ -128,6 +132,11 @@ enum HealthReasons {
         "survey_submission_failed": ["http_status"],
         "media_load_failed": ["media_kind", "cause"],
         "cep_bridge_unavailable": ["selector"],
+        // A previous-session CrashShield record: fixed error-type name, one
+        // frame summary, entry-point token and third-party flag — never
+        // message text. `attribution`, when the record carries it, stays on
+        // the timeline/console only (mirrors Android's `HEALTH_DETAIL_KEYS`).
+        "sdk_crash": ["exception_type", "stack_summary", "entry_point", "is_third_party"],
         "internal_error": ["exception_class"],
         "user_hash_unverified": ["cause"],
         "unsupported_feature": ["feature"],
@@ -155,6 +164,9 @@ enum HealthReasons {
         "app_event_rate_limited",
         "app_event_blocked",
         "app_event_queue_full",
+        // An app-wide fact, no campaign: the crash happened last session, not
+        // in one (mirrors Android).
+        "sdk_crash",
     ]
 
     /// The extra that makes one campaign's several instances of a reason
@@ -180,6 +192,9 @@ enum HealthReasons {
         "media_load_failed": ["media_kind", "cause"],
         "internal_error": ["exception_class"],
         "gated_trigger_expired": ["signal"],
+        // Two different crashes are two findings; the same crash twice in one
+        // session is one (mirrors Android's `HEALTH_DEDUP_EXTRAS`).
+        "sdk_crash": ["exception_type", "stack_summary", "entry_point"],
         // Campaignless, but per user and per cause: a second user, or the server
         // rejecting a hash after a missing one, is a new fact. `user_ref` is a
         // digest the manager stamps; it is not in `detailKeys`, so it never leaves.

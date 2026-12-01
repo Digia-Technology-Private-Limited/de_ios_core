@@ -43,6 +43,21 @@ settings:
     OTHER_LDFLAGS: "-ObjC"
 
 targets:
+  # Shield trampoline: the leaf-ObjC `@try/@catch` shim as its own static
+  # library, so its header never ships in DigiaEngage.framework/Headers (the
+  # public module). Swift reaches it through `internal import DigiaEngageObjC`,
+  # which keeps the dependency out of the .swiftinterface. DEFINES_MODULE vends
+  # the module from this target's headers at build time only.
+  DigiaEngageObjC:
+    type: library.static
+    platform: iOS
+    sources:
+      - path: ../Sources/DigiaEngageObjC
+    settings:
+      base:
+        DEFINES_MODULE: YES
+        SKIP_INSTALL: YES
+        CODE_SIGNING_ALLOWED: NO
   DigiaEngage:
     type: framework
     platform: iOS
@@ -62,6 +77,7 @@ targets:
         SKIP_INSTALL: NO
         CODE_SIGNING_ALLOWED: NO
     dependencies:
+      - target: DigiaEngageObjC
       - package: Lottie
         product: Lottie
       - package: SDWebImageSwiftUI

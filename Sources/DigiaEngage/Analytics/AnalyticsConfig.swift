@@ -28,7 +28,9 @@ public struct AnalyticsConfig: Sendable, Equatable {
         self.flushIntervalMs = flushIntervalMs
         self.flushBatchSize = flushBatchSize
         self.maxBatchSize = maxBatchSize
-        self.queueMaxEvents = queueMaxEvents
+        // Audit P2-05: a non-positive cap makes the memory fallback's
+        // removeFirst trap (see BoundedEntryBuffer.append).
+        self.queueMaxEvents = max(1, queueMaxEvents)
         self.sessionTimeoutMs = sessionTimeoutMs
     }
 }

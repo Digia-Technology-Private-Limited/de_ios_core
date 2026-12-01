@@ -20,8 +20,14 @@ let package = Package(
     ],
     targets: [
         .target(
+            name: "DigiaEngageObjC",
+            path: "Sources/DigiaEngageObjC",
+            publicHeadersPath: "include"
+        ),
+        .target(
             name: "DigiaEngage",
             dependencies: [
+                "DigiaEngageObjC",
                 .product(name: "Lottie", package: "lottie-spm"),
                 .product(name: "SDWebImageSwiftUI", package: "SDWebImageSwiftUI"),
                 .product(name: "SDWebImageSVGCoder", package: "SDWebImageSVGCoder"),

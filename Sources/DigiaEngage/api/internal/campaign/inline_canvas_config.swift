@@ -85,7 +85,11 @@ struct StatefulTimerConfig: Equatable {
         ) { _, trigger in trigger }
         guard let deadlineMs = deadline.resolve(variables) else { return nil }
         let startsAtMs = startsAt?.resolve(variables)
-        if startsAt != nil && (startsAtMs == nil || startsAtMs! >= deadlineMs) { return nil }
+        // A start without a deadline is a teaser; a deadline already passed is
+        // over. `startsAtMs.map` keeps the "no start" case total: nil means no
+        // constraint to violate, so only a start at/after the deadline degrades.
+        let startsAfterDeadline = startsAtMs.map { $0 >= deadlineMs } ?? true
+        if startsAt != nil, startsAfterDeadline { return nil }
         let now = timeAnchor.nowMs()
         let remainingMs = deadlineMs - now
         let remainingSeconds = (max(0, remainingMs) + 999) / 1_000
@@ -210,6 +214,7 @@ private func parseOffsetInstantMs(_ raw: String) -> Int64? {
     if value.range(of: javaScriptDate, options: .regularExpression) != nil {
         let parts = value.components(separatedBy: " ")
         let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+        // trap-safe: `parts.count >= 6`, so indices 1...5 below are in bounds.
         guard parts.count >= 6, let month = months.firstIndex(of: parts[1]) else { return nil }
         let monthText = String(format: "%02d", month + 1)
         let day = String(("0" + parts[2]).suffix(2))

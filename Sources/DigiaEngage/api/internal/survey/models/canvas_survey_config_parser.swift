@@ -585,6 +585,7 @@ enum CanvasSurveyConfigParser {
 
     private static func alphaComponent(_ hex: String) -> Double? {
         var value = hex.trimmingCharacters(in: .whitespacesAndNewlines)
+        // trap-safe: `first == "#"` implies non-empty.
         if value.first == "#" { value.removeFirst() }
         if value.count == 3 { return 1 }
         if value.count == 6 { return 1 }
