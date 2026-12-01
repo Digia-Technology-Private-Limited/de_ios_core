@@ -432,7 +432,9 @@ private struct NudgeCarouselView: View {
                 .frame(height: node.height)
                 .onAppear {
                     guard node.autoPlay, images.count > 1 else { return }
-                    let interval = TimeInterval(node.autoPlayIntervalMs) / 1000
+                    // Audit H-02/N-14: floor the timer (see inline renderer).
+                    let floor = Double(ClientLimits.carouselTimerFloorMs) / 1000
+                    let interval = max(TimeInterval(node.autoPlayIntervalMs) / 1000, floor)
                     autoPlayTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true)
                     { _ in
                         DispatchQueue.main.async {
@@ -649,11 +651,12 @@ extension View {
             )
             .clipShapeIfRadius(cornerRadius: box.borderRadius)
             .overlay(
-                (box.borderColor != nil && box.borderWidth > 0)
-                    ? AnyView(
+                Group {
+                    if let borderColor = box.borderColor, box.borderWidth > 0 {
                         RoundedRectangle(cornerRadius: box.borderRadius)
-                            .stroke(box.borderColor!, lineWidth: box.borderWidth))
-                    : AnyView(EmptyView())
+                            .stroke(borderColor, lineWidth: box.borderWidth)
+                    }
+                }
             )
             .padding(
                 EdgeInsets(

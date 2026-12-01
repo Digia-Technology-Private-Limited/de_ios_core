@@ -65,7 +65,8 @@ final class LiveTestSSEClient {
         }
 
         let bodyDict = deviceName().map { ["deviceName": $0] } ?? [:]
-        let bodyData = try? JSONSerialization.data(withJSONObject: bodyDict)
+        // Audit P0-17: JSONSafe for the whole class of live-test encodes.
+        let bodyData = JSONSafe.data(bodyDict)
 
         // Protocol headers only; the client adds Project-Id, Device-Id and
         // the device/SDK headers. Live test always connects as `debug`.
@@ -137,7 +138,7 @@ final class LiveTestSSEClient {
                     )))
         case "error":
             let raw = json?["message"] as? String
-            let message = (raw?.isEmpty == false) ? raw! : "live test stream error"
+            let message = (raw?.isEmpty == false ? raw : nil) ?? "live test stream error"
             onEvent(.streamError(message))
             handleDisconnect("server error event: \(message)")
         default:
@@ -182,7 +183,7 @@ final class LiveTestSSEClient {
         let delayMs = reconnectDelayMs(attempt: reconnectAttempt, jitterMs: Int.random(in: 0..<500))
         reconnectAttempt += 1
         reconnectTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(delayMs) * 1_000_000)
+            try? await Task.sleep(nanoseconds: DigiaSafe.nanoseconds(ms: delayMs))
             guard let self, !self.stopped else { return }
             self.connect()
         }

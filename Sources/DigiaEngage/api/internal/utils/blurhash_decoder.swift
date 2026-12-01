@@ -74,6 +74,8 @@ enum BlurHashDecoder {
     private static func composeImage(
         width: Int, height: Int, numX: Int, numY: Int, colors: [(Float, Float, Float)]
     ) -> UIImage? {
+        // trap-safe: `decode` guards the lengths, so `cosX`/`cosY`/`colors` are
+        // exactly `width`/`height`/`numX*numY` and every loop below stays inside.
         let bytesPerRow = width * 3
         guard let data = CFDataCreateMutable(kCFAllocatorDefault, bytesPerRow * height) else {
             return nil

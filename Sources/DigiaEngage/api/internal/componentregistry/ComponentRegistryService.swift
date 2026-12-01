@@ -163,7 +163,7 @@ final class ComponentRegistryService: ObservableObject {
 
         // Serialize before crossing into Task — [String: Any] isn't Sendable
         // under strict concurrency, so only Data/String cross the boundary.
-        guard let body = try? JSONSerialization.data(withJSONObject: ["components": [entry]]) else { return }
+        guard let body = JSONSafe.data(["components": [entry]]) else { return }
         let headers = ["Content-Type": "application/json"]
         send(body: body, headers: headers, key: key)
     }

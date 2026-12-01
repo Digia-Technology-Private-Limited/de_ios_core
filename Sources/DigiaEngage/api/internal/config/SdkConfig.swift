@@ -457,7 +457,11 @@ final class SdkConfigStore {
                 log.w("SDK config not applied: the response is not an object")
                 return nil
             }
-            if let saved = try? JSONSerialization.data(withJSONObject: payload),
+            // Audit P0-16: JSONSafe — a poisoned getSdkConfig body (-1e999 →
+            // -inf) raises through try? and loops every launch. Skip the cache
+            // write but still resolve: resolve(fetched:) already rejects
+            // non-finite values.
+            if let saved = JSONSafe.data(payload),
                let text = String(data: saved, encoding: .utf8) {
                 storage.set(text, forKey: key)
             }
@@ -500,7 +504,7 @@ final class SdkConfigStore {
         try await withThrowingTaskGroup(of: NetworkResponse.self) { group in
             group.addTask { try await call() }
             group.addTask {
-                try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                try await Task.sleep(nanoseconds: DigiaSafe.nanoseconds(seconds: seconds))
                 throw TimedOut()
             }
             defer { group.cancelAll() }

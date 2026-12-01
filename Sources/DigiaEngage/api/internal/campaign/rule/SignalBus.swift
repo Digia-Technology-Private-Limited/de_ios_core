@@ -24,6 +24,7 @@ final class SignalBus {
         draining = true
         defer { draining = false }
         while !queue.isEmpty {
+            // trap-safe: non-empty under the loop condition.
             let (signal, age) = queue.removeFirst()
             do {
                 try handle(signal, age)

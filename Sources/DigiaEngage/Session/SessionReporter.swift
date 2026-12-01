@@ -112,7 +112,7 @@ final class SessionReporter: @unchecked Sendable {
         if let uid = userId() {
             body["user_id"] = uid
         }
-        guard let data = try? JSONSerialization.data(withJSONObject: body) else { return nil }
+        guard let data = JSONSafe.data(body) else { return nil }
         return String(data: data, encoding: .utf8)
     }
 
@@ -142,7 +142,7 @@ final class SessionReporter: @unchecked Sendable {
 
     private func savePending(_ list: [String]) {
         guard !list.isEmpty,
-              let data = try? JSONSerialization.data(withJSONObject: list),
+              let data = JSONSafe.data(list),
               let raw = String(data: data, encoding: .utf8)
         else {
             storage.remove(forKey: Self.keyPendingReport)

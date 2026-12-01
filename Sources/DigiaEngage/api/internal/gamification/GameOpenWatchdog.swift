@@ -185,7 +185,7 @@ final class GameOpenWatchdog {
         let generation = bridge.beginLoading()
         phaseTask?.cancel()
         phaseTask = Task { @MainActor [weak self, weak bridge] in
-            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            try? await Task.sleep(nanoseconds: DigiaSafe.nanoseconds(seconds: seconds))
             guard !Task.isCancelled else { return }
             guard let self, let bridge else { return }
             self.phaseTask = nil

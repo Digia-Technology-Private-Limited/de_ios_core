@@ -23,6 +23,11 @@ struct CanvasSurveyInputParser {
                 sharedText: nil
             ))
         case .field:
+            // Audit P1-04: drop an inverted range at parse — it rejects every
+            // input and its bounds format through the same trapping path.
+            let parsedMinimum = canvasSurveyDouble(json["minimum"]) ?? canvasSurveyDouble(json["min"])
+            let parsedMaximum = canvasSurveyDouble(json["maximum"]) ?? canvasSurveyDouble(json["max"])
+            let inverted = parsedMinimum.flatMap { lo in parsedMaximum.map { lo > $0 } } ?? false
             return .field(CanvasSurveyFieldInput(
                 type: type,
                 required: required,
@@ -34,18 +39,23 @@ struct CanvasSurveyInputParser {
                 maximumDate: SurveyParse.string(json["maximumDate"]),
                 minLength: canvasSurveyInt(json["minLength"]),
                 maxLength: canvasSurveyInt(json["maxLength"]),
-                minimum: canvasSurveyDouble(json["minimum"]) ?? canvasSurveyDouble(json["min"]),
-                maximum: canvasSurveyDouble(json["maximum"]) ?? canvasSurveyDouble(json["max"]),
+                minimum: inverted ? nil : parsedMinimum,
+                maximum: inverted ? nil : parsedMaximum,
                 multilineRows: min(8, max(1, canvasSurveyInt(json["multilineRows"]) ?? 1))
             ))
         case .scale:
+            // Audit P0-06: bound min/max/step at parse — render iterates
+            // minimum + k·step and must never reach an out-of-Int-range value.
+            let rawMin = canvasSurveyDouble(json["minimum"]) ?? canvasSurveyDouble(json["min"]) ?? 1
+            let rawMax = canvasSurveyDouble(json["maximum"]) ?? canvasSurveyDouble(json["max"]) ?? 5
+            let rawStep = canvasSurveyDouble(json["step"]) ?? 1
             return .scale(CanvasSurveyScaleInput(
                 type: type,
                 required: required,
                 style: style,
-                minimum: canvasSurveyDouble(json["minimum"]) ?? canvasSurveyDouble(json["min"]) ?? 1,
-                maximum: canvasSurveyDouble(json["maximum"]) ?? canvasSurveyDouble(json["max"]) ?? 5,
-                step: canvasSurveyDouble(json["step"]) ?? 1,
+                minimum: min(max(rawMin, -1e15), 1e15),
+                maximum: min(max(rawMax, -1e15), 1e15),
+                step: rawStep.isFinite && rawStep > 0 ? min(rawStep, 1e15) : 1,
                 symbolSize: CGFloat(min(96, max(0, canvasSurveyDouble(json["symbolSize"]) ?? 0))),
                 numericNpsVariant: SurveyParse.string(json["numericNpsVariant"]) == "circle" ? .circle : .rounded
             ))
@@ -195,13 +205,17 @@ struct CanvasSurveyInputParser {
     }
 }
 
-private func canvasSurveyDouble(_ value: JSONValue?) -> Double? {
+// Shared by canvas_survey_input_parser and canvas_survey_host_elements (one
+// definition — audit P0-05 was a second private copy that a fix to the first
+// would have left live). Finite-only; Int(exactly:) returns nil past 2^63
+// instead of trapping (audit P0-04/P0-06 class).
+func canvasSurveyDouble(_ value: JSONValue?) -> Double? {
     guard let number = designNumber(unwrapLiteral(canvasSurveyJsonAny(value))), number.isFinite else {
         return nil
     }
     return number
 }
 
-private func canvasSurveyInt(_ value: JSONValue?) -> Int? {
-    canvasSurveyDouble(value).map(Int.init)
+func canvasSurveyInt(_ value: JSONValue?) -> Int? {
+    canvasSurveyDouble(value).flatMap(DigiaSafe.int)
 }

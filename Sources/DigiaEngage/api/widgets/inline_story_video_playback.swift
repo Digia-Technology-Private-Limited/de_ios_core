@@ -542,7 +542,9 @@ final class StoryVideoPlayback: ObservableObject {
 
     private func milliseconds(_ time: CMTime) -> Int64 {
         let seconds = time.seconds
-        return seconds.isFinite && seconds > 0 ? Int64(seconds * 1_000) : 0
+        // Clamp before converting: a crafted media container can report absurd
+        // durations, and a bare `Int64()` on those traps (audit P2-08).
+        return seconds.isFinite && seconds > 0 ? Int64(min(seconds * 1_000, 9e15)) : 0
     }
 
     private func currentPositionMs() -> Int64 {

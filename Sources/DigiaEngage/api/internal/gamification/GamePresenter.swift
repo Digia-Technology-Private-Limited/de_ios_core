@@ -565,7 +565,7 @@ final class GamePresentation: Identifiable, ObservableObject {
         cancelHttpWatchdog(id: id)
         let delay = httpWatchdogSeconds
         httpWatchdogs[id] = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            try? await Task.sleep(nanoseconds: DigiaSafe.nanoseconds(seconds: delay))
             guard !Task.isCancelled else { return }
             self?.httpWatchdogFired(id: id, path: path)
         }
@@ -800,7 +800,7 @@ final class GamePresentation: Identifiable, ObservableObject {
         // when the pushed subset changed, so the tick is one cheap collect.
         devicePollTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: UInt64(GameBridge.deviceFactsPollSeconds * 1_000_000_000))
+                try? await Task.sleep(nanoseconds: DigiaSafe.nanoseconds(seconds: GameBridge.deviceFactsPollSeconds))
                 guard let self else { return }
                 if self.bridge.state == .idle { self.pushDeviceIfChanged() }
             }

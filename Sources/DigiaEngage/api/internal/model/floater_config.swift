@@ -188,7 +188,9 @@ struct FloaterEntryAnimation: Equatable {
         return FloaterEntryAnimation(
             type: FloaterEntryAnimationType.from(j.nonBlankString("type")),
             from: FloaterFlyDirection.from(j.nonBlankString("from")),
-            durationMs: j.int("durationMs", default: 300)
+            // Audit P1-05 family: a negative duration traps UInt64(Int) at the
+            // dismiss sleep; a huge one overflows the * 1e6 multiply.
+            durationMs: min(max(j.int("durationMs", default: 300), 0), ClientLimits.exitAnimationMs)
         )
     }
 }
@@ -212,7 +214,9 @@ struct FloaterExitAnimation: Equatable {
         return FloaterExitAnimation(
             type: FloaterExitAnimationType.from(j.nonBlankString("type")),
             to: FloaterFlyDirection.from(j.nonBlankString("to")),
-            durationMs: j.int("durationMs", default: 200)
+            // Audit P1-05: UInt64(exit.durationMs) traps on negatives at the
+            // dismiss sleep; * 1_000_000 overflows past ~1.8e13.
+            durationMs: min(max(j.int("durationMs", default: 200), 0), ClientLimits.exitAnimationMs)
         )
     }
 }
@@ -336,7 +340,7 @@ struct FloaterExpandedConfig: Equatable {
             showPlaybackControls: j.bool("showPlaybackControls", default: false),
             showMute: j.bool("showMute", default: true),
             unmuteOnExpand: j.bool("unmuteOnExpand", default: false),
-            transitionMs: j.int("transitionMs", default: 500),
+            transitionMs: min(max(j.int("transitionMs", default: 500), 0), ClientLimits.exitAnimationMs),
             iconSize: CGFloat(j.double("iconSize", default: 20)).clamped(14, 32),
             // Wire key is `controlsMarginDp`, not `controlsMargin` — the dashboard's
             // `pipCampaignConfig.ts` follows the `...Dp` suffix convention every other
@@ -429,7 +433,10 @@ struct FloaterBehaviorConfig: Equatable {
             tapExpands: (onTap?.string("type", default: "expand") ?? "expand") == "expand",
             startExpanded: j.string("initialState", default: "collapsed") == "expanded",
             onMediaEnd: FloaterOnMediaEnd.from(j.nonBlankString("onMediaEnd")),
-            autoDismissAfterMs: j.positiveInt("autoDismissAfterMs"),
+            // Audit P0-08: NSNumber.intValue saturates huge JSON (1e300) to
+            // Int.max; UInt64(afterMs) * 1e6 then overflows. Same Int32.max cap
+            // as the nudge path.
+            autoDismissAfterMs: j.positiveInt("autoDismissAfterMs").map { min($0, ClientLimits.autoDismissAfterMs) },
             reshowOnReturn: j.bool("reshowOnReturn", default: false),
             pauseWhenObscured: j.bool("pauseWhenObscured", default: false)
         )

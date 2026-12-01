@@ -292,8 +292,11 @@ func updateThumbnailPlaybackEligibility(
     startWhenVisible: Double = startPlaybackWhenVisible,
     stopWhenBelow: Double = stopPlaybackWhenBelow
 ) -> Set<Int> {
-    precondition(startWhenVisible > stopWhenBelow)
     guard slotVisible else { return current }
+    // The dashboard authors these thresholds; a host-reported fraction outside
+    // them (or an inverted pair) disables autoplay switching rather than
+    // trapping — visibility calls arrive from UIKit, never from `throws` code.
+    guard startWhenVisible > stopWhenBelow else { return current }
     var next = current.filter { index in
         guard items.indices.contains(index) else { return false }
         let item = items[index]

@@ -61,7 +61,6 @@ enum DigiaEndpoints {
               let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
             throw DigiaTestKit.Error.invalidRootUrl(rootUrl)
         }
-        let scheme = components.scheme?.lowercased()
         let schemeDelimiter = "://"
         guard let range = candidate.range(of: schemeDelimiter) else {
             throw DigiaTestKit.Error.invalidRootUrl(rootUrl)
@@ -70,8 +69,6 @@ enum DigiaEndpoints {
         let authority = suffix.hasSuffix("/") ? String(suffix.dropLast()) : suffix
 
         guard !candidate.isEmpty,
-              scheme == "http" || scheme == "https",
-              let host = components.host, !host.isEmpty,
               components.user == nil || components.user?.isEmpty == true,
               components.password == nil,
               !authority.isEmpty,
@@ -84,12 +81,21 @@ enum DigiaEndpoints {
               components.path.isEmpty || components.path == "/",
               components.query == nil,
               components.fragment == nil,
-              components.port == nil || (components.port! >= 1 && components.port! <= 65535)
+              components.port.map({ 1...65535 ~= $0 }) ?? true
         else {
             throw DigiaTestKit.Error.invalidRootUrl(rootUrl)
         }
 
-        let portPart = components.port != nil ? ":\(components.port!)" : ""
-        return "\(scheme!)://\(host)\(portPart)"
+        // The ports and user/password/path checks above already rejected;
+        // unwrapping here keeps the interpolation below force-unwrap-free.
+        let port = components.port
+        guard let scheme = components.scheme?.lowercased(),
+              let host = components.host,
+              scheme == "http" || scheme == "https", !host.isEmpty
+        else {
+            throw DigiaTestKit.Error.invalidRootUrl(rootUrl)
+        }
+        let portPart = port.map { ":\($0)" } ?? ""
+        return "\(scheme)://\(host)\(portPart)"
     }
 }

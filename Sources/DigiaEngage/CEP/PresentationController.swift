@@ -212,11 +212,11 @@ private final class PresentationBacking: CampaignPresentation {
     }
 
     func emitClicked(elementId: String?) {
-        assert(
-            displayedEmitted || state == .settled,
-            "clicked emitted before displayed for presentation \(id) — G3 requires "
-                + "displayed to precede every other signal"
-        )
+        // A host/RN bridge can report `clicked` before `displayed` (Metro
+        // reload, torn-down anchor): that ordering is a designed race, not
+        // programmer error, so normalise through `markDisplaying()` first
+        // instead of asserting. No-op unless the presentation is still pending.
+        markDisplaying()
         guard state != .settled else { return }
         emit(.clicked(elementId: elementId))
     }

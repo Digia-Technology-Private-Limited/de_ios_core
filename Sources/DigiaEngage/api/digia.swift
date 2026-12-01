@@ -144,7 +144,13 @@ public enum Digia {
             log.w("initialize() ignored — Digia Engage requires iOS 17 or later")
             return
         }
-        try await SDKInstance.shared.initialize(config)
+        // The one public entry whose signature admits `throws` (the fetch
+        // itself never throws — failures settle the `failed` state instead).
+        // The shield reports a future throw here and returns normally, so the
+        // signature stays byte-identical while the hook sees every failure.
+        await EngageShield.runAsync(.publicAPI, fallback: {}) {
+            try await SDKInstance.shared.initialize(config)
+        }
     }
 
     /// Draws Digia Engage campaigns over a UIKit app. Call it once, with your window, after setting its

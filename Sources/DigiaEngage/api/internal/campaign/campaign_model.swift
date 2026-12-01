@@ -333,8 +333,7 @@ struct CampaignModel: Equatable {
     /// take the parse down with it — every other campaign in the bundle is still good.
     private static func encodeGuideTemplate(_ template: [String: Any]?) -> String? {
         guard let template,
-              JSONSerialization.isValidJSONObject(template),
-              let data = try? JSONSerialization.data(withJSONObject: template)
+              let data = JSONSafe.data(template)
         else { return nil }
         return String(data: data, encoding: .utf8)
     }
@@ -351,7 +350,9 @@ struct CampaignModel: Equatable {
 
         guard let template = json["templateConfig"] as? [String: Any],
               let steps = template["steps"] as? [Any],
-              let data = try? JSONSerialization.data(withJSONObject: json),
+              // Audit P0-15: JSONSafe — try? does not catch the ObjC
+              // NSInvalidArgumentException a -inf/NaN in the campaign JSON raises.
+              let data = JSONSafe.data(json),
               let copy = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               var copiedSteps = copy["templateConfig"] as? [String: Any],
               var copiedStepsArray = copiedSteps["steps"] as? [Any]
@@ -535,7 +536,7 @@ struct CampaignModel: Equatable {
                 ?? stepJson.string("_id")
             let configuredAnchorKey = stepJson.nonBlankString("anchorKey")
             let anchorlessTarget = stepJson.object("target")
-                .flatMap { try? JSONSerialization.data(withJSONObject: $0) }
+                .flatMap { JSONSafe.data($0) }
                 .flatMap(AnchorlessTarget.decode)
             let target: GuideTarget
             if let anchorKey = configuredAnchorKey, anchorlessTarget == nil {
@@ -574,9 +575,14 @@ struct CampaignModel: Equatable {
                     displayStyle: displayStyle ?? stepJson.string("displayStyle", default: "tooltip"),
                     widgetConfig: widgetConfig,
                     advanceTrigger: stepJson.string("advanceTrigger", default: "tap"),
-                    autoDelayMs: stepJson["autoDelayMs"] != nil ? stepJson.int("autoDelayMs", default: 0) : nil,
+                    // Audit P0-09/C-4: clamp at parse — NSNumber.intValue saturates
+                    // huge JSON numbers to Int.max, and the sink multiplies by
+                    // 1e9 (UInt64 overflow past ~2e13 ms). NaN is safe downstream
+                    // but still clamped to 0 here for one definition of "delay".
+                    autoDelayMs: stepJson["autoDelayMs"] != nil
+                        ? min(max(stepJson.int("autoDelayMs", default: 0), 0), ClientLimits.delayMs) : nil,
                     delayInMs: displayStyle != nil && stepJson["delayInMs"] != nil
-                        ? stepJson.int("delayInMs", default: 0)
+                        ? min(max(stepJson.int("delayInMs", default: 0), 0), ClientLimits.delayMs)
                         : nil,
                     passThroughTap: strictBool(stepJson["passThroughTap"]),
                     advanceOnTap: strictBool(stepJson["advanceOnTap"])

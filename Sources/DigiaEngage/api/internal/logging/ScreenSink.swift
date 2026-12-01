@@ -46,6 +46,7 @@ final class ScreenSink: ObservableObject, DiagnosticSink, @unchecked Sendable {
 
     func emit(_ record: TimelineRecord) {
         lock.lock()
+        // trap-safe: `capacity` is 100, so `records` is non-empty here.
         if records.count >= Self.capacity { records.removeFirst() }
         records.append(record)
         lock.unlock()

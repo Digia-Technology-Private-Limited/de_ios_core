@@ -1184,8 +1184,10 @@ final class InlineStoryPlayerContainer: UIView {
         nil
     }
 
-    var playerLayer: AVPlayerLayer {
-        layer as! AVPlayerLayer
+    /// `nil` only if a future refactor breaks the `layerClass` override below —
+    /// every caller degrades (no video) instead of trapping.
+    var playerLayer: AVPlayerLayer? {
+        layer as? AVPlayerLayer
     }
 
     func configure(
@@ -1194,7 +1196,7 @@ final class InlineStoryPlayerContainer: UIView {
         onReadyForDisplay: (() -> Void)?
     ) {
         self.onReadyForDisplay = onReadyForDisplay
-        playerLayer.videoGravity = gravity
+        playerLayer?.videoGravity = gravity
         guard observedPlayer !== player else {
             revealIfReady()
             return
@@ -1202,13 +1204,15 @@ final class InlineStoryPlayerContainer: UIView {
         readyObservation?.invalidate()
         observedPlayer = player
         didReportReady = false
-        playerLayer.opacity = 0
-        playerLayer.player = player
-        readyObservation = playerLayer.observe(
-            \.isReadyForDisplay,
-            options: [.initial, .new]
-        ) { [weak self] _, _ in
-            Task { @MainActor in self?.revealIfReady() }
+        playerLayer?.opacity = 0
+        playerLayer?.player = player
+        readyObservation = playerLayer.flatMap {
+            $0.observe(
+                \.isReadyForDisplay,
+                options: [.initial, .new]
+            ) { [weak self] _, _ in
+                Task { @MainActor in self?.revealIfReady() }
+            }
         }
     }
 
@@ -1218,13 +1222,13 @@ final class InlineStoryPlayerContainer: UIView {
         observedPlayer = nil
         onReadyForDisplay = nil
         didReportReady = false
-        playerLayer.opacity = 0
-        playerLayer.player = nil
+        playerLayer?.opacity = 0
+        playerLayer?.player = nil
     }
 
     private func revealIfReady() {
-        guard playerLayer.isReadyForDisplay else { return }
-        playerLayer.opacity = 1
+        guard playerLayer?.isReadyForDisplay == true else { return }
+        playerLayer?.opacity = 1
         guard !didReportReady else { return }
         didReportReady = true
         onReadyForDisplay?()

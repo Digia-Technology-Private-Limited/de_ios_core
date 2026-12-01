@@ -64,8 +64,11 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     @Published private(set) var sdkState: SDKState = .notInitialized {
         didSet {
             guard sdkState != oldValue, let plugin = activePlugin, plugin !== pendingAttach else { return }
-            if sdkState == .ready { plugin.onHostReady() }
-            if sdkState == .failed { plugin.onHostInitFailed() }
+            // Plugin implementations wrap ObjC CEP SDKs: the call crosses into
+            // code that can raise NSException, so it goes over the trampoline
+            // and a raise is reported through the shield hook.
+            if sdkState == .ready { EngageShield.runPluginCall { plugin.onHostReady() } }
+            if sdkState == .failed { EngageShield.runPluginCall { plugin.onHostInitFailed() } }
         }
     }
     @Published private(set) var isHostMounted = false
@@ -225,6 +228,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     /// Assigned in `init()` — its callbacks close over `self`, so it can't be a
     /// plain no-arg stored property the way `surveyOrchestrator` is. Mirrors
     /// `events`'s identical implicitly-unwrapped-var pattern below.
+    /// trap-safe: set exactly once in `init()` and never reassigned (see the
+    /// lint allowlist); a `let` would forbid the self-capturing closures.
     var floaterOrchestrator: FloaterOrchestrator!
     /// Holds the single active story floater. Its own orchestrator rather than a mode of
     /// `floaterOrchestrator`: a PiP's whole design rests on owning an `AVPlayer` that
@@ -294,6 +299,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     // coarse CEP channel (`toCep`) and Digia's rich analytics (`toDigia`).
     // Campaign id/type are resolved from the store inside the Digia sink.
     let dwellTracker = DwellTracker()
+    // trap-safe: set exactly once in `init()` and never reassigned (see the
+    // lint allowlist); a `let` would forbid the self-capturing closures.
     var events: EngageEventEmitter!
     /// Forwards the gamification orchestrator's updates, so views observing
     /// this instance refresh when the rewards state changes.
@@ -897,10 +904,10 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         // A later `register` (or a reset) replaced it during the hop.
         guard activePlugin === plugin else { return }
         if pendingAttach === plugin { pendingAttach = nil }
-        plugin.attach(host: self)
-        if sdkState == .failed { plugin.onHostInitFailed() }
+        EngageShield.runPluginCall { plugin.attach(host: self) }
+        if sdkState == .failed { EngageShield.runPluginCall { plugin.onHostInitFailed() } }
         if let screen = _currentScreen {
-            plugin.onScreenChanged(screen)
+            EngageShield.runPluginCall { plugin.onScreenChanged(screen) }
         }
     }
 
@@ -1130,7 +1137,9 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             dismissActiveCampaignsNotTargetingCurrentScreen()
         }
         if screenUpdateRevision == revision {
-            activePlugin?.onScreenChanged(screenName)
+            if let plugin = activePlugin {
+                EngageShield.runPluginCall { plugin.onScreenChanged(screenName) }
+            }
         }
         // Digia-owned rules need no plugin.
         engine.send(.screenViewed(screenName))
@@ -1774,6 +1783,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         do {
             try routeLiveTestCampaign(invocation)
         } catch {
+            EngageShield.report(.route, error)
             log.e("Live test failed — routing threw", error: error)
             // Through the context when one exists, so the single-fire guard
             // holds and the watchdog is disarmed; directly otherwise, because
@@ -2425,7 +2435,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         resetDecisionStateForTesting()
         if let plugin = activePlugin {
             coordinator.detach(owner: plugin.id)
-            plugin.detach()
+            EngageShield.runPluginCall { plugin.detach() }
         }
         activePlugin = nil
         pendingAttach = nil

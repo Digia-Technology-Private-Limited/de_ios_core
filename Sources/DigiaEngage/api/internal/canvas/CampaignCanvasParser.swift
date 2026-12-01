@@ -20,7 +20,13 @@ struct CampaignCanvasParser {
     /// Optional: a carousel with no readable slides, or a story with no readable
     /// pages or chrome, has nothing to draw. Dropping the widget is the right
     /// failure — the campaign renders without it rather than as a broken strip.
-    private var widgetParsers: [String: (CampaignCanvasBox, [String: Any]) throws -> CampaignCanvasWidget?] {
+    ///
+    /// Depth-aware (audit H-05/N-03): carousel/story/timer recurse, so the
+    /// nesting level threads through to `parse`, which degrades past
+    /// `ClientLimits.maxCanvasDepth` instead of overflowing the stack.
+    private func widgetParsers(depth: Int)
+        -> [String: (CampaignCanvasBox, [String: Any]) throws -> CampaignCanvasWidget?]
+    {
         [
             "digia/text": parseText,
             "digia/image": parseImage,
@@ -30,12 +36,12 @@ struct CampaignCanvasParser {
             "digia/videoPlayer": parseVideo,
             "digia/canvasContainer": parseContainer,
             "digia/styledHorizontalDivider": parseDivider,
-            "digia/canvasCarousel": parseCarousel,
-            "digia/canvasStory": parseStory,
+            "digia/canvasCarousel": { try self.parseCarousel($0, $1, depth: depth) },
+            "digia/canvasStory": { try self.parseStory($0, $1, depth: depth) },
             "digia/storyProgress": parseStoryProgress,
             "digia/storyClose": parseStoryClose,
             "digia/storyMute": parseStoryMute,
-            "digia/timer": parseTimer,
+            "digia/timer": { try self.parseTimer($0, $1, depth: depth) },
         ]
     }
 
@@ -45,17 +51,28 @@ struct CampaignCanvasParser {
     /// marketer a carousel quietly missing one, with no signal that anything went
     /// wrong. Slides recurse through `parse`, so a nested carousel is possible in
     /// principle and simply never authored.
-    private func parseCarousel(_ box: CampaignCanvasBox, _ props: [String: Any]) throws -> CampaignCanvasWidget? {
+    private func parseCarousel(_ box: CampaignCanvasBox, _ props: [String: Any], depth: Int) throws
+        -> CampaignCanvasWidget?
+    {
+        guard depth < ClientLimits.maxCanvasDepth else { return nil }
         guard let raw = props["slides"] as? [[String: Any]], !raw.isEmpty else { return nil }
         var slides: [CampaignCanvas] = []
-        for slide in raw {
-            guard let parsed = try? parse(slide) else { return nil }
+        // Audit H-01: cap slides — unbounded slides hang the renderer.
+        for slide in raw.prefix(ClientLimits.maxCarouselSlides) {
+            guard let parsed = try? parse(slide, depth: depth + 1) else { return nil }
             slides.append(parsed)
         }
         let fraction = CGFloat(propertyNumber(props["viewportFraction"]) ?? 0.88)
         let itemSpacing = CGFloat(propertyNumber(props["itemSpacing"]) ?? 12)
-        let autoPlayIntervalMs = propertyNumber(props["autoPlayInterval"]) ?? 3000
-        let animationDurationMs = propertyNumber(props["animationDuration"]) ?? 700
+        // Audit C-4/H-02: clamp at parse — propertyNumber is finite-only, but a
+        // zero/tiny interval becomes a ~10 kHz main-thread timer storm.
+        let autoPlayIntervalMs = min(
+            max(propertyNumber(props["autoPlayInterval"]) ?? 3000,
+                Double(ClientLimits.minAutoPlayIntervalMs)),
+            Double(ClientLimits.maxAutoPlayIntervalMs))
+        let animationDurationMs = min(
+            max(propertyNumber(props["animationDuration"]) ?? 700, 0),
+            Double(ClientLimits.animationDurationMs))
         let cornerRadius = CGFloat(propertyNumber(props["cornerRadius"]) ?? 12)
         let dotWidth = CGFloat(propertyNumber(props["dotWidth"]) ?? 8)
         let dotHeight = CGFloat(propertyNumber(props["dotHeight"]) ?? 8)
@@ -68,8 +85,9 @@ struct CampaignCanvasParser {
             viewportFraction: fraction >= 0.1 && fraction <= 1 ? fraction : 0.88,
             itemSpacing: itemSpacing >= 0 ? itemSpacing : 12,
             autoPlay: props["autoPlay"] as? Bool ?? true,
-            autoPlayInterval: (autoPlayIntervalMs > 0 ? autoPlayIntervalMs : 3000) / 1000,
-            animationDuration: (animationDurationMs > 0 ? animationDurationMs : 700) / 1000,
+            // Clamped above: always in 500…600_000 ms, so always positive.
+            autoPlayInterval: autoPlayIntervalMs / 1000,
+            animationDuration: animationDurationMs / 1000,
             infiniteScroll: props["infiniteScroll"] as? Bool ?? true,
             cornerRadius: cornerRadius >= 0 ? cornerRadius : 12,
             showIndicator: props["showIndicator"] as? Bool ?? true,
@@ -94,7 +112,7 @@ struct CampaignCanvasParser {
     /// Returns `nil` on the same terms `parseStory` does — no readable page, or no
     /// chrome to close the viewer with.
     func parseStandaloneStory(_ props: [String: Any]?) -> CampaignCanvasWidget? {
-        guard let props, let widget = try? parseStory(.none, props), case .story = widget else {
+        guard let props, let widget = try? parseStory(.none, props, depth: 0), case .story = widget else {
             return nil
         }
         return widget
@@ -104,18 +122,25 @@ struct CampaignCanvasParser {
     ///
     /// A story with no readable chrome would open with no way out, so it is
     /// rejected the way an unreadable page is.
-    private func parseStory(_ box: CampaignCanvasBox, _ props: [String: Any]) throws -> CampaignCanvasWidget? {
+    private func parseStory(_ box: CampaignCanvasBox, _ props: [String: Any], depth: Int) throws
+        -> CampaignCanvasWidget?
+    {
+        guard depth < ClientLimits.maxCanvasDepth else { return nil }
         guard let rawPages = props["pages"] as? [[String: Any]], !rawPages.isEmpty else { return nil }
         // Resolved once: a page that sets no duration of its own inherits this,
-        // exactly as a media story item does.
-        let fallbackSeconds = max(0.1, propertyNumber(props["defaultDurationSeconds"]) ?? 5)
+        // exactly as a media story item does. Clamped (audit P0-07/C-4):
+        // Int(seconds * 1000) traps past ~2^63 ms.
+        let fallbackSeconds = min(max(propertyNumber(props["defaultDurationSeconds"]) ?? 5, 0.1),
+                                  ClientLimits.storyDurationSeconds)
 
         var pages: [CampaignCanvasStoryPage] = []
-        for page in rawPages {
+        // Audit H-01: cap pages.
+        for page in rawPages.prefix(ClientLimits.maxStoryPages) {
             guard let canvasJSON = propertyObject(page["canvas"]),
-                  let canvas = try? parse(canvasJSON) else { return nil }
+                  let canvas = try? parse(canvasJSON, depth: depth + 1) else { return nil }
             let playback = propertyObject(page["thumbnailPlayback"]) ?? [:]
-            let seconds = propertyNumber(page["durationSeconds"]) ?? 0
+            let seconds = min(max(propertyNumber(page["durationSeconds"]) ?? 0, 0),
+                              ClientLimits.storyDurationSeconds)
             pages.append(
                 CampaignCanvasStoryPage(
                     thumbnailIsVideo: page["thumbnailType"] as? String == "video",
@@ -123,9 +148,13 @@ struct CampaignCanvasParser {
                     thumbnailFit: page["thumbnailFit"] as? String ?? "cover",
                     pageFit: page["pageFit"] as? String ?? "cover",
                     thumbnailPlayback: CampaignCanvasStoryThumbnailPlayback(
-                        startTime: max(0, (propertyNumber(playback["startTimeMs"]) ?? 0) / 1000),
+                        // Wire is milliseconds; clamp before the /1000 and the
+                        // Int64(seconds * 1000) sink conversion (audit P0-07).
+                        startTime: min(max(propertyNumber(playback["startTimeMs"]) ?? 0, 0),
+                                       ClientLimits.storyStartTimeMs) / 1000,
                         fixedDuration: playback["durationMode"] as? String == "fixed",
-                        duration: max(0.001, (propertyNumber(playback["durationMs"]) ?? 5000) / 1000)
+                        duration: max(0.001, min(max(propertyNumber(playback["durationMs"]) ?? 5000, 0),
+                                                 ClientLimits.storyDurationMs) / 1000)
                     ),
                     duration: seconds > 0 ? seconds : fallbackSeconds,
                     canvas: canvas
@@ -181,7 +210,12 @@ struct CampaignCanvasParser {
         )
     }
 
-    func parse(_ json: [String: Any]) throws -> CampaignCanvas {
+    func parse(_ json: [String: Any], depth: Int = 0) throws -> CampaignCanvas {
+        // Audit H-05/N-03: in-process dictionaries bypass JSONSerialization's own
+        // depth cap; degrade past the limit instead of overflowing the stack.
+        guard depth <= ClientLimits.maxCanvasDepth else {
+            throw DesignTokenError.invalid("Canvas nesting too deep")
+        }
         let version = json.isAbsent("version") ? 2 : (json["version"] as? NSNumber)?.intValue ?? -1
         guard try CampaignParseScope.acceptsVersion(version, supported: 2) else {
             throw DesignTokenError.invalid("Unsupported canvas version \(version)")
@@ -190,7 +224,9 @@ struct CampaignCanvasParser {
         let height = positive(propertyNumber(json["canvasHeight"]) ?? 420, fallback: 420)
         var children: [CampaignCanvasChild] = []
         // Each child is skipped on its own: a non-object entry must not drop its valid siblings.
-        for case let child as [String: Any] in json["children"] as? [Any] ?? [] {
+        // Audit H-01: cap children — 20k children renders ≥ 150 s at 3.3 GB (N-04).
+        let rawChildren = (json["children"] as? [Any] ?? []).prefix(ClientLimits.maxCanvasChildren)
+        for case let child as [String: Any] in rawChildren {
             guard let rectJSON = propertyObject(child["rect"]) else { continue }
             let rect = CampaignCanvasRect(
                 x: CGFloat(propertyNumber(rectJSON["x"]) ?? 0) * width,
@@ -205,7 +241,7 @@ struct CampaignCanvasParser {
                 let isPrimary = child["isPrimary"] as? Bool ?? false
                 if isPrimary || !actions.isEmpty { children.append(.tapRegion(id: id, rect: rect, actions: actions, isPrimary: isPrimary)) }
             case "widget":
-                if let widget = try parseWidget(child["widget"] as? [String: Any]) {
+                if let widget = try parseWidget(child["widget"] as? [String: Any], depth: depth) {
                     children.append(.widget(id: id, rect: rect, widget: widget))
                 }
             default: continue
@@ -218,9 +254,9 @@ struct CampaignCanvasParser {
         )
     }
 
-    private func parseWidget(_ json: [String: Any]?) throws -> CampaignCanvasWidget? {
+    private func parseWidget(_ json: [String: Any]?, depth: Int = 0) throws -> CampaignCanvasWidget? {
         guard let json, let type = json["type"] as? String else { return nil }
-        guard let parser = widgetParsers[type] else {
+        guard let parser = widgetParsers(depth: depth)[type] else {
             // The campaign still shows without this widget, so the scope stays unreported.
             if !type.isEmpty { log.w(
                 "Canvas widget skipped — unsupported type (type=\(type))",
@@ -239,7 +275,8 @@ struct CampaignCanvasParser {
 
     private func parseTimer(
         _ box: CampaignCanvasBox,
-        _ props: [String: Any]
+        _ props: [String: Any],
+        depth: Int = 0
     ) throws -> CampaignCanvasWidget? {
         let preset = props["preset"] as? String ?? "unitBoxes"
         guard preset == "text" || preset == "unitBoxes" else { return nil }
@@ -287,7 +324,7 @@ struct CampaignCanvasParser {
                     }
                 }
                 node["props"] = textProps
-                if let text = try? parseWidget(node) { textWidgets[unit, default: [:]][part] = text }
+                if let text = try? parseWidget(node, depth: depth) { textWidgets[unit, default: [:]][part] = text }
             }
         }
         return .timer(
@@ -300,11 +337,11 @@ struct CampaignCanvasParser {
             textWidgets: textWidgets,
             style: shared,
             unitOverrides: overrides,
-            layout: try parseTimerLayout(props)
+            layout: try parseTimerLayout(props, depth: depth)
         )
     }
 
-    private func parseTimerLayout(_ props: [String: Any]) throws -> CampaignCanvasTimerLayout {
+    private func parseTimerLayout(_ props: [String: Any], depth: Int = 0) throws -> CampaignCanvasTimerLayout {
         var layout = CampaignCanvasTimerLayout()
         func horizontal(_ raw: Any?) -> CampaignCanvasHorizontalAlign {
             switch raw as? String { case "left": .left; case "right": .right; default: .center }
@@ -312,7 +349,7 @@ struct CampaignCanvasParser {
         for unit in CampaignTimerUnit.allCases {
             if let node = propertyObject(propertyObject(props["unitContainers"])?[unit.rawValue]),
                node["type"] as? String == "digia/canvasContainer",
-               let container = try? parseWidget(node) {
+               let container = try? parseWidget(node, depth: depth) {
                 layout.containers[unit] = container
                 layout.padding[unit] = try parseBox(propertyObject(node["containerProps"])).padding
             }
@@ -397,7 +434,10 @@ struct CampaignCanvasParser {
             horizontalAlign: horizontal,
             textAlign: horizontalAlign(json["textAlign"] as? String ?? (json["horizontalAlign"] as? String ?? defaultHorizontal)),
             verticalAlign: verticalAlign(json["verticalAlign"] as? String ?? (buttonDefaults ? "center" : "top")),
-            maxLines: max(0, (json["maxLines"] as? NSNumber)?.intValue ?? (buttonDefaults ? 1 : 0)),
+            // Audit H-02/N-01 class: NSNumber.intValue saturates past 2^63;
+            // clamp so a huge maxLines cannot blow up layout.
+            maxLines: min(max((json["maxLines"] as? NSNumber)?.intValue ?? (buttonDefaults ? 1 : 0), 0),
+                          ClientLimits.maxLines),
             overflow: json["overflow"] as? String ?? (buttonDefaults ? "ellipsis" : "visible"),
             sizingMode: ["wrap", "hug", "fixed"].contains(json["sizingMode"] as? String ?? "wrap") ? (json["sizingMode"] as? String ?? "wrap") : "wrap",
             spans: try parseSpans((json["spans"] as? [Any])?.compactMap { $0 as? [String: Any] })
@@ -405,7 +445,8 @@ struct CampaignCanvasParser {
     }
 
     private func parseSpans(_ raw: [[String: Any]]?) throws -> [CampaignCanvasTextSpan] {
-        try (raw ?? []).compactMap { span in
+        // Audit H-01: cap spans.
+        try Array((raw ?? []).prefix(ClientLimits.maxTextSpans)).compactMap { span in
             guard let text = span["text"] as? String, !text.isEmpty else { return nil }
             return try parseSpan(span, text: text)
         }
@@ -590,7 +631,8 @@ struct CampaignCanvasParser {
     }
 
     private func parseStops(_ raw: [[String: Any]]?) throws -> [CampaignCanvasGradientStop] {
-        try (raw ?? []).compactMap { stop in
+        // Audit H-01: cap gradient stops.
+        try Array((raw ?? []).prefix(ClientLimits.maxGradientStops)).compactMap { stop in
             guard let color = try designTokens.resolveColor(stop["color"]) else { return nil }
             return CampaignCanvasGradientStop(color: color, offset: clamp(propertyNumber(stop["offset"]) ?? 0, 0, 1))
         }.sorted { $0.offset < $1.offset }
@@ -639,8 +681,10 @@ struct CampaignCanvasParser {
         if let list = raw as? [Any] { values = list.compactMap { designNumber($0).map { CGFloat($0) } } }
         else if let string = raw as? String { values = string.split(whereSeparator: { $0 == "," || $0 == " " }).compactMap { Double($0).map { CGFloat($0) } } }
         else { values = [] }
-        let positive = values.filter { $0 > 0 }
-        return positive.isEmpty ? [8, 4] : positive
+        // Audit H-01/H-03: cap entries and drop sub-point dashes — [1e-7] over a
+        // 360 pt line asks CoreGraphics for ~3.6e9 dashes.
+        let positive = values.filter { $0 >= ClientLimits.minDashLength }
+        return positive.isEmpty ? [8, 4] : Array(positive.prefix(ClientLimits.maxDashEntries))
     }
 
     private func horizontalAlign(_ value: String) -> CampaignCanvasHorizontalAlign { switch value { case "center": .center; case "right": .right; default: .left } }

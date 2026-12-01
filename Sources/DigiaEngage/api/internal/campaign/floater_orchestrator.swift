@@ -114,7 +114,10 @@ struct ActiveFloaterState: Equatable {
     /// before any screen was ever set, and is therefore not screen-scoped.
     let screenName: String?
 
-    var config: FloaterConfig { campaign.floaterConfig! }
+    /// Captured from `campaign` at `start()`, which returns `false` unless the
+    /// config is present — the state therefore never holds a campaign without
+    /// one, and reading it needs no force unwrap.
+    let config: FloaterConfig
 
     /// Dashboard defaults layered with the CEP trigger's values, resolved once at
     /// start. Every `{{ token }}` in the content — and in the media URL — reads
@@ -192,7 +195,7 @@ final class FloaterOrchestrator: ObservableObject {
 
     /// Overridable so tests can drive playback without a real `AVPlayer`/network.
     var playerFactory: ((String) -> AVPlayer)?
-    var now: () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
+    var now: () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) } // trap-safe: wall clock (~1.7e12) is far below Int64.max.
 
     private static let mediaTimeoutMs: Int64 = 10_000
 
@@ -228,7 +231,7 @@ final class FloaterOrchestrator: ObservableObject {
     func start(_ campaign: CampaignModel, payload: CEPTriggerPayload, screenName: String?) -> Bool {
         lastStartFailureReason = nil
         lastStartFailedBusy = false
-        guard campaign.campaignType == "floater", campaign.floaterConfig != nil else {
+        guard campaign.campaignType == "floater", let floaterConfig = campaign.floaterConfig else {
             lastStartFailureReason = "campaign is not a parsed floater"
             return false
         }
@@ -242,12 +245,12 @@ final class FloaterOrchestrator: ObservableObject {
             return false
         }
 
-        reportMissingVariables(campaign.floaterConfig?.variableSchemas ?? [], payload: payload)
+        reportMissingVariables(floaterConfig.variableSchemas, payload: payload)
         tokenCounter += 1
         let nowMs = now()
         let active = ActiveFloaterState(
             campaign: campaign, payload: payload, token: tokenCounter,
-            startedAtMs: nowMs, screenName: screenName
+            startedAtMs: nowMs, screenName: screenName, config: floaterConfig
         )
         let startsExpanded = active.config.behavior.startExpanded
         state = active
@@ -357,6 +360,7 @@ final class FloaterOrchestrator: ObservableObject {
         }
 
         mediaReadyTask = Task { [weak self] in
+            // trap-safe: `mediaTimeoutMs` is the 10_000 constant — far below overflow.
             try? await Task.sleep(nanoseconds: UInt64(Self.mediaTimeoutMs) * 1_000_000)
             guard !Task.isCancelled else { return }
             self?.abandonMedia(token: token, reason: "timed out")
@@ -500,7 +504,8 @@ final class FloaterOrchestrator: ObservableObject {
         autoDismissTask = nil
         guard let afterMs = state?.config.behavior.autoDismissAfterMs, surface != .expanded else { return }
         autoDismissTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(afterMs) * 1_000_000)
+            // Audit P0-08/C-3: saturating — never UInt64(x) * 1e6 by hand.
+            try? await Task.sleep(nanoseconds: DigiaSafe.nanoseconds(ms: afterMs))
             guard !Task.isCancelled else { return }
             self?.dismiss(.autoTimeout)
         }
@@ -649,7 +654,8 @@ final class FloaterOrchestrator: ObservableObject {
         closing = true
         player?.pause()
         exitTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(exit.durationMs) * 1_000_000)
+            // Audit P1-05/C-3: saturating — negatives clamp to 0, overflow to .max.
+            try? await Task.sleep(nanoseconds: DigiaSafe.nanoseconds(ms: exit.durationMs))
             guard !Task.isCancelled else { return }
             self?.finishDismiss()
         }

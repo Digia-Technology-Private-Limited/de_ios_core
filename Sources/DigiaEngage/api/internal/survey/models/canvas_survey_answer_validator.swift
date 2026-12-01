@@ -96,6 +96,8 @@ struct CanvasSurveyAnswerValidator {
     }
 
     private func formatNumber(_ value: Double) -> String {
-        return value.rounded() == value ? String(Int(value)) : String(value)
+        // Audit P1-04: total — see formatBound. Parse already drops non-finite
+        // minima/maxima (canvasSurveyDouble is finite-only).
+        DigiaSafe.displayNumber(value)
     }
 }
