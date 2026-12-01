@@ -80,4 +80,7 @@ extension Tag {
     @Tag static var gami: Self
     /// Page capture: view-tree walk, capture envelope, capture upload.
     @Tag static var capture: Self
+    /// Cross-SDK parity: P01–P10 machine checks every core runs against the
+    /// same shared vectors (`testkit/contracts/parity/`).
+    @Tag static var parity: Self
 }
