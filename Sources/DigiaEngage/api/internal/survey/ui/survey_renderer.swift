@@ -179,6 +179,7 @@ private struct SurveySession: View {
             }
             let delayNs = UInt64(max(0, survey.timeDelayMs + RENDER_DELAY_MS)) * 1_000_000
             try? await Task.sleep(nanoseconds: delayNs)
+            guard !Task.isCancelled else { return }
             visible = true
         }
         .onChange(of: vm.isComplete) { complete in
@@ -812,6 +813,14 @@ private struct SurveyBody: View {
         }
         .onChange(of: currentAnswer) { _ in
             scheduleAutoAdvanceIfNeeded()
+        }
+        .onDisappear {
+            // The survey left the screen: a pending auto-advance or timer tick
+            // must not advance or close a showing that no longer exists.
+            autoAdvanceTask?.cancel()
+            autoAdvanceTask = nil
+            timerTask?.cancel()
+            timerTask = nil
         }
     }
 

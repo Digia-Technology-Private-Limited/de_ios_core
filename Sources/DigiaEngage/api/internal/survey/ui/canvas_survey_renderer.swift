@@ -81,6 +81,12 @@ struct CanvasSurveyPanel: View {
         .onDisappear {
             sceneTransition.stop()
             performWithoutAnimation { previousFrame = nil }
+            // The survey left the screen: a pending auto-advance or timer tick
+            // must not advance or close a showing that no longer exists.
+            autoAdvanceTask?.cancel()
+            autoAdvanceTask = nil
+            timerTask?.cancel()
+            timerTask = nil
         }
     }
 
