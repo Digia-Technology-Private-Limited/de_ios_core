@@ -64,7 +64,9 @@ struct GameContainer: View {
             .contentShape(Rectangle())
             .onTapGesture {}
             .onChange(of: game.didFinish) { finished in
-                if finished { dismissCover() }
+                // Backstop only: a newer game that superseded this one (live-test
+                // supersede) owns the presenter now, and must not be closed here.
+                if finished, GamePresenter.isCurrentOrIdle(game) { dismissCover() }
             }
             .opacity(visible ? 1 : 0)
             .scaleEffect(visible || GameMotion.reduced ? 1 : GameMotion.startScale)

@@ -974,6 +974,13 @@ enum GamePresenter {
     /// open game so a re-trigger cannot start a second load.
     static var loading: GamePresentation?
 
+    /// False only when a different game is loading or on screen, so a finished
+    /// game's cover backstop never closes the game that replaced it.
+    static func isCurrentOrIdle(_ game: GamePresentation) -> Bool {
+        guard let current = SDKInstance.shared.controller.activeGame ?? loading else { return true }
+        return current === game
+    }
+
     /// True while a game is loading or on screen.
     static var isBusy: Bool {
         loading != nil || SDKInstance.shared.controller.activeGame != nil
