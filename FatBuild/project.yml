@@ -2,7 +2,7 @@
 #
 # Produces a single DYNAMIC DigiaEngage.framework whose binary statically
 # folds in its SPM dependencies (Lottie, SDWebImage, SDWebImageSVGCoder,
-# SDWebImageSwiftUI). Consumers vendor ONE xcframework and only `import DigiaEngage`.
+# SDWebImageSwiftUI, DigiaVideoEngine). Consumers vendor ONE xcframework and only `import DigiaEngage`.
 #
 # Why source packages (not the prebuilt xcframeworks):
 #   - SPM "library" products without an explicit type link STATICALLY into the
@@ -33,6 +33,9 @@ packages:
   SDWebImageSVGCoder:
     url: https://github.com/SDWebImage/SDWebImageSVGCoder.git
     from: "1.8.0"
+  # TODO(split-pin): local engine checkout until DigiaVideoEngine is tagged and published.
+  DigiaVideoEngine:
+    path: ../../media-cache
 
 settings:
   base:
@@ -68,5 +71,7 @@ targets:
         product: SDWebImageSwiftUI
       - package: SDWebImageSVGCoder
         product: SDWebImageSVGCoder
+      - package: DigiaVideoEngine
+        product: DigiaVideoEngine
     scheme:
       testTargets: []
