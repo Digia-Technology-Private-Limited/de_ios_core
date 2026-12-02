@@ -737,7 +737,7 @@ struct CanvasStoryRailRenderer: View {
     ) {
         let layer = storyLayer
         let insets = activeFloaterWindowSafeAreaInsets
-        layer.present(fadeIn: true) {
+        let started = layer.present(fadeIn: true) {
             StoryLayerEnvironment(environment).apply(to:
                 CanvasStoryViewer(
                     pages: pages,
@@ -758,6 +758,11 @@ struct CanvasStoryRailRenderer: View {
                 )
                 .ignoresSafeArea()
             )
+        }
+        if !started {
+            handover?.release()
+            openHandover = nil
+            openIndex = nil
         }
     }
 }
