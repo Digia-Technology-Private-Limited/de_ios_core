@@ -259,7 +259,7 @@ private struct MediaVideoContent: View {
                 }
                 // Only on a still with no player: a playing video and its controls keep their taps.
                 if video.tapToPlayWhenLost, showing.player == nil {
-                    MediaVideoTapToPlay(lost: showing.state == .waiting) { showing.setPlaying(true) }
+                    MediaVideoTapToPlay(lost: showing.state == .waiting) { showing.userPlay() }
                 }
             }
         }
@@ -268,7 +268,7 @@ private struct MediaVideoContent: View {
         .onDisappear { showing.close() }
         // The new spec comes in the argument: the closure may still see the old properties.
         .onChange(of: video.spec(url: video.url, key: video.playerKey)) { showing.show($0) }
-        .onChange(of: video.showAgain) { _ in showing.setPlaying(true) }
+        .onChange(of: video.showAgain) { _ in showing.userPlay() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
             if video.pausesInBackground { showing.setAppActive(false) }
         }

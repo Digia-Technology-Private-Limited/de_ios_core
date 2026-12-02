@@ -19,6 +19,23 @@ private final class CanvasDarkModel: ObservableObject {
     @Published var isDark = false
 }
 
+@MainActor
+private final class ShowAgainBox: ObservableObject {
+    @Published var tick = 0
+}
+
+/// A video with sound that a surface shows again by bumping `showAgain` (the PiP's expand or play).
+private struct ShowAgainHost: View {
+    @ObservedObject var box: ShowAgainBox
+    let url: String
+
+    var body: some View {
+        MediaVideo(
+            url: url, muted: false, volume: 0.01, autoplay: true, tapToPlayWhenLost: true, playerKey: "lost-user",
+            showAgain: box.tick)
+    }
+}
+
 private struct CanvasVideoHost: View {
     @ObservedObject var model: CanvasDarkModel
     let light: URL
@@ -230,6 +247,46 @@ struct MediaVideoRoutingTests {
 
         #expect(await waitUntilMedia { pool.heldPlayer(for: key) != nil }, "the tap borrowed a player again")
         #expect(await waitUntilMedia { Self.playButton(in: window) == nil }, "and the button is gone")
+    }
+
+    // Guards `showing.userPlay()` in `MediaVideoTapToPlay`'s tap and in `.onChange(of: video.showAgain)` of
+    // `MediaVideoContent`: a person playing a video again is the user's choice, so its sound takes the
+    // sound from another Digia video's user choice. With `setPlaying(true)` it would be authored and refused.
+    @Test("playing a lost video again, by a tap on its play button or by showing it again, takes the sound", arguments: ["tap", "showAgain"])
+    func playingAgainIsTheUsers(trigger: String) async throws {
+        defer { MediaOrigin.end() }
+        ComponentTestHost.enableAccessibilityAutomation()
+        MediaOrigin.install()
+        MediaServices.override(videoSession: MediaOrigin.session())
+        let video = MediaOrigin.url("lost-user-\(trigger).mp4")
+        let stuck = MediaOrigin.url("lost-user-busy.mp4")
+        MediaOrigin.set(.status(200, try testkitAsset("movie.mp4")), for: video)
+        MediaOrigin.set(.status(200, Data()), for: stuck, held: true)
+        let pool = MediaServices.current.videoPool
+        let box = ShowAgainBox()
+        let window = MediaStage.mount(ShowAgainHost(box: box, url: video.absoluteString))
+        defer { ComponentTestHost.unmount(window) }
+        #expect(await waitUntilMedia { pool.heldKeys.count == 1 })
+        let key = try #require(pool.heldKeys.first)
+        #expect(await waitUntilMedia { pool.sound.hasOwner }, "the video with sound plays and owns it")
+        let busy = MediaStage.mount(MediaVideo(url: stuck.absoluteString, autoplay: true, playerKey: "lost-busy"))
+        defer { ComponentTestHost.unmount(busy) }
+        #expect(await waitUntilMedia { pool.heldPlayer(for: "lost-busy") != nil })
+        simulateDecoderBusy(try #require(pool.heldPlayer(for: "lost-busy")))
+        #expect(await waitUntilMedia { pool.heldPlayer(for: key) == nil && !pool.sound.hasOwner }, "it lost its player and let go of the sound")
+        let rival = RivalSoundClaimant()
+        #expect(pool.sound.claim(rival, reason: .user))
+
+        if trigger == "tap" {
+            #expect(await waitUntilMedia { Self.playButton(in: window) != nil })
+            #expect(try #require(Self.playButton(in: window)).accessibilityActivate())
+        } else {
+            box.tick += 1
+        }
+
+        #expect(await waitUntilMedia { rival.timesTaken == 1 }, "the user's play took the sound from the other user's owner")
+        let player = try #require(pool.heldPlayer(for: key))
+        #expect(!player.avPlayer.isMuted)
     }
 
     // Guards the `tapToPlayWhenLost` condition in `MediaVideoContent` (default off): a video that did not

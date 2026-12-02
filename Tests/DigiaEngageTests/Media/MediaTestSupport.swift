@@ -247,10 +247,11 @@ final class CallCount: @unchecked Sendable {
 }
 
 /// Stands in for another Digia video: takes the sound from the pool's owner when it claims it, and
-/// does not mind losing it.
+/// does not mind losing it (it counts the times).
 @MainActor
 final class RivalSoundClaimant: SoundClaimant {
-    func soundTaken() {}
+    private(set) var timesTaken = 0
+    func soundTaken(by newOwner: SoundClaimant) { timesTaken += 1 }
 }
 
 /// Polls `condition` on drained runloops, like the canvas renderer suites.
