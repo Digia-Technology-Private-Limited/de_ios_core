@@ -423,9 +423,11 @@ final class FloaterOrchestrator: ObservableObject {
 
     private func observeRate(of player: DigiaVideoPlayer) {
         playingCancellables.removeAll()
-        player.avPlayer.publisher(for: \.rate)
+        // `timeControlStatus`, not `rate`: a player waiting for data (rate 0) still means to
+        // play, so the play/pause chrome must not flip to "paused" during a stall.
+        player.avPlayer.publisher(for: \.timeControlStatus)
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] rate in self?.isPlaying = rate > 0 }
+            .sink { [weak self] status in self?.isPlaying = status != .paused }
             .store(in: &playingCancellables)
     }
 
@@ -502,6 +504,11 @@ final class FloaterOrchestrator: ObservableObject {
                     if failure == .decoderBusy, !self.replacedForBusy {
                         self.replacedForBusy = true
                         if let fresh = pool.replaceForDecoderBusy(key: key, priority: .onScreen, replace: true) {
+                            // A new item resets the player to full volume, unmuted: put the
+                            // showing's level and mute back, or a muted PIP plays out loud.
+                            // The volume first: setting it clears a mute.
+                            fresh.setVolume(config.media.volume)
+                            fresh.setMuted(self.muted)
                             if !config.media.loop { self.observeEnd(of: fresh.avPlayer.currentItem, token: token) }
                             self.observeStatus(of: fresh.avPlayer.currentItem, config: config, token: token, pool: pool, key: key)
                             return
@@ -647,7 +654,7 @@ final class FloaterOrchestrator: ObservableObject {
             return
         }
         guard let player else { return }
-        if player.avPlayer.rate > 0 { player.pause() } else { player.play() }
+        if player.avPlayer.timeControlStatus != .paused { player.pause() } else { player.play() }
     }
 
     /// Records where the user left the window. Called once per drag release, not per
