@@ -222,11 +222,10 @@ struct InlineCampaignCanvasView: View {
             // On a large screen the card stops at its design frame x 1.15 and
             // sits centred in the slot instead of scaling to a tablet-wide one.
             // Phones get an unbounded cap, so nothing here changes for them.
-            let window = activeWindowSize
             let maxWidth = inlineCanvasMaxWidth(
                 designFrame: designFrame,
                 horizontalMargin: CGFloat(margin.horizontal),
-                largeScreen: isLargeScreen(shortestSide: min(window.width, window.height))
+                largeScreen: isLargeScreen(windowSize: activeWindowSize)
             )
             InlineCanvasCardLayout(
                 canvasHeight: canvas.height,

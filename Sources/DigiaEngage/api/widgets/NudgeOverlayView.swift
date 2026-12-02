@@ -645,6 +645,7 @@ struct NudgeDialogContainer: View {
     }
 }
 
+/// The window the SDK draws against: the test override, else the key window, else the screen.
 @MainActor var activeWindowSize: CGSize {
     if let override = activeFloaterWindowGeometryOverride { return override.bounds.size }
     return ViewControllerUtil.keyWindow()?.bounds.size ?? UIScreen.main.bounds.size

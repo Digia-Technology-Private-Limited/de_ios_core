@@ -98,6 +98,9 @@ struct FloaterOverlayView: View {
             .first
 }
 
+/// Most views `activeFloaterHostBottomBarInset` looks at before giving up.
+private let hostBottomBarSearchLimit = 1500
+
 /// How far up from the window's bottom edge the host app's own bottom tab bar reaches, or 0
 /// when there is none showing.
 ///
@@ -105,16 +108,23 @@ struct FloaterOverlayView: View {
 /// area lands on top of the bar and hides its last tab. Read from the real `UITabBar` (the
 /// SDK cannot know the host's chrome otherwise), and only a bar that is visible, spans most of
 /// the window's width and sits in its lower half counts: a tablet's top-floating tab bar,
-/// a hidden bar and an off-screen bar all give 0. Bounded in depth so a deep SwiftUI
-/// hierarchy cannot make a layout pass expensive; never throws, an unreadable hierarchy is 0.
+/// a hidden bar and an off-screen bar all give 0. Searched breadth-first, so the shallow bar
+/// of a `TabView` or a `UITabBarController` is found before the host's deep content, and
+/// bounded by `hostBottomBarSearchLimit` views so a huge hierarchy cannot make it expensive.
+/// Never throws, and a bar beyond the limit is 0 like no bar. Callers should cache the answer
+/// rather than ask on every frame.
 @MainActor func activeFloaterHostBottomBarInset() -> CGFloat {
     guard activeFloaterWindowGeometryOverride == nil, let window = activeFloaterWindow else {
         return 0
     }
     let bounds = window.bounds
     var top: CGFloat?
-    func visit(_ view: UIView, depth: Int) {
-        guard depth <= 12, !view.isHidden, view.alpha > 0.01 else { return }
+    var queue: [UIView] = [window]
+    var next = 0
+    while next < queue.count, next < hostBottomBarSearchLimit {
+        let view = queue[next]
+        next += 1
+        guard !view.isHidden, view.alpha > 0.01 else { continue }
         if let bar = view as? UITabBar {
             let frame = bar.convert(bar.bounds, to: window)
             if frame.width >= bounds.width * 0.5, frame.minY >= bounds.height * 0.5,
@@ -122,11 +132,10 @@ struct FloaterOverlayView: View {
             {
                 top = min(top ?? frame.minY, frame.minY)
             }
-            return
+            continue
         }
-        for subview in view.subviews { visit(subview, depth: depth + 1) }
+        queue.append(contentsOf: view.subviews)
     }
-    visit(window, depth: 0)
     guard let top else { return 0 }
     return max(0, bounds.height - top)
 }

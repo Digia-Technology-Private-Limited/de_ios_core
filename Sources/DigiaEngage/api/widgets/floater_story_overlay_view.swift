@@ -77,6 +77,9 @@ private struct FloaterStorySessionView: View {
     /// The page overlay and full-screen chrome appear only after the media aperture has landed.
     @State private var storyOverlaysVisible = false
     @State private var storyOverlayRevealToken = 0
+    /// The host's bottom bar inset for the current window size, so a drag, which re-evaluates the
+    /// body on every touch-move, does not search the host's view tree each time.
+    @State private var hostBarInsetCache = HostBarInsetCache()
 
     private var config: FloaterStoryConfig { state.config }
     private var isDark: Bool { canvasTheme.isDark(colorScheme) }
@@ -96,9 +99,8 @@ private struct FloaterStorySessionView: View {
             // otherwise cover. The full-screen story keeps the plain `safe`.
             let windowSafe = floaterStoryWindowSafeInsets(
                 safe: safe, screenSize: screenSize,
-                hostBottomBarInset: isLargeScreen(
-                    shortestSide: min(screenSize.width, screenSize.height))
-                    ? activeFloaterHostBottomBarInset() : 0
+                hostBottomBarInset: isLargeScreen(windowSize: screenSize)
+                    ? hostBarInsetCache.inset(for: screenSize) : 0
             )
             // In the device's own coordinates, so it means the same thing wherever the host app
             // put `DigiaHost`.
@@ -552,6 +554,8 @@ private struct FloaterStorySessionView: View {
         safe: EdgeInsets
     ) {
         guard !orchestrator.closing else { return }
+        // The host's bar may have come or gone since it was read; look again on the next pass.
+        hostBarInsetCache.invalidate()
         guard isDragging, hypot(translation.width, translation.height) > 6,
               config.controls.draggable
         else {
@@ -686,6 +690,24 @@ private func storyWindowRect(
         y: top.clampedToStoryRange(minY, maxY < minY ? minY : maxY),
         width: width, height: height
     )
+}
+
+/// Remembers `activeFloaterHostBottomBarInset()` for one window size. A class so that filling it
+/// from `body` does not invalidate the view; it re-reads when the window size changes (rotation,
+/// Split View) or after `invalidate()`.
+@MainActor private final class HostBarInsetCache {
+    private var size: CGSize?
+    private var value: CGFloat = 0
+
+    func inset(for windowSize: CGSize) -> CGFloat {
+        if size != windowSize {
+            size = windowSize
+            value = activeFloaterHostBottomBarInset()
+        }
+        return value
+    }
+
+    func invalidate() { size = nil }
 }
 
 /// The safe-area insets the small window is placed inside: the device's, with the bottom raised
