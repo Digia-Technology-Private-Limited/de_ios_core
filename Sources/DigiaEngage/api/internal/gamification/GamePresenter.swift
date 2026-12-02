@@ -61,7 +61,9 @@ final class GamePresentation: Identifiable, ObservableObject {
     /// Muted sends `device.soundAllowed = false`, so the skin goes quiet.
     @Published private(set) var isMuted = false
 
-    private var didFinish = false
+    /// True once the session settled. Published so the container can take itself off screen when a
+    /// session ends under it (a watchdog or failure teardown) instead of waiting for the cover alone.
+    @Published private(set) var didFinish = false
     private let haptics = GameHaptics()
     private let motion = GameMotionSource()
     private let storage: GameBridgeStorage

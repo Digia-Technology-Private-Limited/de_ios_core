@@ -25,12 +25,17 @@ struct GameContainer: View {
     var safeAreaInsets: UIEdgeInsets = .zero
 
     @State private var revealed = false
+    /// The cover's own dismiss: the backstop when the session ended (watchdog, failure) but the
+    /// controller-driven cover removal was dropped by UIKit mid-presentation.
+    @Environment(\.dismiss) private var dismissCover
     /// The window's insets re-read on every size change; the `safeAreaInsets` parameter was
     /// captured when `GameLayerView` last built and goes stale after a rotation.
     @State private var liveInsets: UIEdgeInsets?
     private var insets: UIEdgeInsets { liveInsets ?? safeAreaInsets }
 
-    private var visible: Bool { revealed && !game.isClosing }
+    /// A finished session shows nothing and takes no touches, so a cover that outlives it can never
+    /// leave a dimmed, tap-dead screen over the host.
+    private var visible: Bool { revealed && !game.isClosing && !game.didFinish }
 
     var body: some View {
         GeometryReader { geometry in
@@ -58,6 +63,9 @@ struct GameContainer: View {
                 }
             .contentShape(Rectangle())
             .onTapGesture {}
+            .onChange(of: game.didFinish) { finished in
+                if finished { dismissCover() }
+            }
             .opacity(visible ? 1 : 0)
             .scaleEffect(visible || GameMotion.reduced ? 1 : GameMotion.startScale)
             .animation(
