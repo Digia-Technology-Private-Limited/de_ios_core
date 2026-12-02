@@ -202,6 +202,119 @@ struct MediaVideoRoutingTests {
         #expect(await waitUntilMedia(timeout: 6) { ending.avPlayer.currentTime().seconds < 2 && ending.avPlayer.rate > 0 }, "it started over")
     }
 
+    // Guards `tapToPlayWhenLost: true` in `CanvasVideoRenderer` and `NudgeVideoView`, and `MediaVideoTapToPlay`
+    // in `MediaVideoContent`: a canvas or nudge video whose player another video took (a decoder-busy
+    // replacement) draws a play button on its still, and activating it borrows again, so the button goes.
+    // Fails if either surface drops the prop, the glyph is not drawn, or the tap stops calling
+    // `showing.setPlaying(true)`.
+    @Test("a canvas or nudge video that lost its player to another shows a play button, and a tap plays it again", arguments: ["canvas", "nudge"])
+    func lostVideoShowsPlayButtonAndTapPlaysAgain(surface: String) async throws {
+        defer { MediaOrigin.end() }
+        let (window, busy, busyPlayer, key) = try await mountLostVideoSurface(surface, tapToPlay: true)
+        defer { ComponentTestHost.unmount(window); ComponentTestHost.unmount(busy) }
+        let pool = MediaServices.current.videoPool
+        #expect(Self.playButton(in: window) == nil, "a video with its player has no play button")
+
+        simulateDecoderBusy(busyPlayer)
+
+        #expect(await waitUntilMedia { pool.heldPlayer(for: key) == nil }, "the busy video took its player")
+        #expect(await waitUntilMedia { Self.playButton(in: window) != nil }, "the lost video offers to play")
+        let button = try #require(Self.playButton(in: window))
+        let image = ComponentTestHost.renderImage(of: window)
+        #expect(
+            pixelColor(of: image, atX: Int(button.accessibilityFrame.midX), y: Int(button.accessibilityFrame.midY))
+                .map { colorsNearly($0, .white, tolerance: 0.1) } ?? false,
+            "with the glyph at the middle of its box, over the dark still")
+
+        #expect(button.accessibilityActivate())
+
+        #expect(await waitUntilMedia { pool.heldPlayer(for: key) != nil }, "the tap borrowed a player again")
+        #expect(await waitUntilMedia { Self.playButton(in: window) == nil }, "and the button is gone")
+    }
+
+    // Guards the `tapToPlayWhenLost` condition in `MediaVideoContent` (default off): a video that did not
+    // ask for it (a story page, a rail card) shows no play button when it loses its player.
+    @Test("a video that did not ask for tap to play shows no play button when it loses its player")
+    func noPlayButtonWithoutTapToPlay() async throws {
+        defer { MediaOrigin.end() }
+        let (window, busy, busyPlayer, key) = try await mountLostVideoSurface("plain", tapToPlay: false)
+        defer { ComponentTestHost.unmount(window); ComponentTestHost.unmount(busy) }
+        let pool = MediaServices.current.videoPool
+
+        simulateDecoderBusy(busyPlayer)
+
+        #expect(await waitUntilMedia { pool.heldPlayer(for: key) == nil }, "the busy video took its player")
+        _ = await waitUntilMedia(timeout: 0.5) { false }
+        #expect(Self.playButton(in: window) == nil)
+    }
+
+    /// A playing video of `surface` ("canvas", "nudge", or a bare `MediaVideo` for "plain"), and a second
+    /// video whose bytes never arrive, so its item is not ready when the OS says no decoder is free: the
+    /// player of the first is the one a decoder-busy replacement takes. Answers the first's window, the
+    /// second's window and player, and the first's pool key.
+    private func mountLostVideoSurface(_ surface: String, tapToPlay: Bool) async throws
+        -> (UIWindow, UIWindow, DigiaVideoPlayer, String)
+    {
+        ComponentTestHost.enableAccessibilityAutomation()
+        MediaOrigin.install()
+        MediaServices.override(videoSession: MediaOrigin.session())
+        let video = MediaOrigin.url("lost-\(surface).mp4")
+        let stuck = MediaOrigin.url("lost-busy.mp4")
+        MediaOrigin.set(.status(200, try testkitAsset("movie.mp4")), for: video)
+        MediaOrigin.set(.status(200, Data()), for: stuck, held: true)
+        let pool = MediaServices.current.videoPool
+        let window: UIWindow
+        switch surface {
+        case "canvas":
+            window = MediaStage.mount(canvasVideoStage(urls: [video.absoluteString], autoplay: true))
+        case "nudge":
+            let column = try #require(NudgeParser().parse([
+                "layout": [
+                    "type": "digia/column",
+                    "children": [[
+                        "type": "digia/videoPlayer",
+                        "props": ["url": video.absoluteString, "autoPlay": true, "height": 120],
+                    ] as [String: Any]],
+                ],
+            ]))
+            window = MediaStage.mount(NudgeColumnContent(column: column, onDismiss: {}))
+        default:
+            window = MediaStage.mount(MediaVideo(
+                url: video.absoluteString, autoplay: true, tapToPlayWhenLost: tapToPlay, playerKey: "lost-plain"))
+        }
+        #expect(await waitUntilMedia { pool.heldKeys.count == 1 })
+        let key = try #require(pool.heldKeys.first)
+        #expect(await waitUntilMedia { (pool.heldPlayer(for: key)?.avPlayer.currentTime().seconds ?? 0) > 0.3 }, "it is playing")
+        let busy = MediaStage.mount(MediaVideo(url: stuck.absoluteString, autoplay: true, playerKey: "lost-busy"))
+        #expect(await waitUntilMedia { pool.heldPlayer(for: "lost-busy") != nil })
+        return (window, busy, try #require(pool.heldPlayer(for: "lost-busy")), key)
+    }
+
+    /// The accessibility node of the play button in `window`, nil when none is offered.
+    private static func playButton(in window: UIWindow) -> NSObject? {
+        func find(_ root: Any) -> NSObject? {
+            if let object = root as? NSObject, object.accessibilityLabel == "Play video",
+               object.accessibilityTraits.contains(.button) {
+                return object
+            }
+            if let view = root as? UIView {
+                for element in view.accessibilityElements ?? [] {
+                    if let found = find(element) { return found }
+                }
+                for subview in view.subviews {
+                    if let found = find(subview) { return found }
+                }
+            }
+            for child in Mirror(reflecting: root).children where child.label == "children" {
+                for sub in child.value as? [NSObject] ?? [] {
+                    if let found = find(sub) { return found }
+                }
+            }
+            return nil
+        }
+        return window.rootViewController.flatMap { find($0.view as Any) }
+    }
+
     // Guards `key ?? ownKey` in `MediaVideoPlayback.open` and the `own` discard in `close` (OD-15):
     // a nudge has no node key, so it borrows under one of its own and its player is destroyed, not
     // parked, when the nudge goes.

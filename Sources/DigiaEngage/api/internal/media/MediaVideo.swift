@@ -108,7 +108,8 @@ struct MediaVideo: View {
     var showControls: Bool = false
     var pausesInBackground: Bool = false
     /// A tap on the still of a video whose player was taken (or whose decoder was busy) borrows
-    /// again and plays (rule 4). Off by default: other surfaces own their taps (the story pages,
+    /// again and plays (rule 4), and a video in that state shows a play button on its still. Canvas
+    /// and nudge video pass it. Off by default: other surfaces own their taps (the story pages,
     /// the rail opening the viewer, the PIP expanding).
     var tapToPlayWhenLost: Bool = false
     var groundAfterFirstFrame: Color = .black
@@ -178,6 +179,37 @@ struct MediaVideoFailedBox: View {
     }
 }
 
+/// The tap area over a video with no player (`tapToPlayWhenLost`). A video that had a player and
+/// lost it (`lost`: another video took it, its decoder was busy, or the OS reclaimed it) also draws a
+/// play button on its still, so the user can see it stopped and that a tap plays it again. Before its
+/// first borrow the area is invisible. The whole box takes the tap, not just the button.
+private struct MediaVideoTapToPlay: View {
+    let lost: Bool
+    let onTap: () -> Void
+
+    var body: some View {
+        Button(action: onTap) {
+            ZStack {
+                Color.clear
+                if lost {
+                    // The floater chrome's scrim (black at 55%) behind a white glyph.
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(.white)
+                        // The triangle's weight sits left of its box; nudge it so it reads centred.
+                        .offset(x: 2)
+                        .frame(width: 48, height: 48)
+                        .background(Circle().fill(Color.black.opacity(0.55)))
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Play video")
+        .accessibilityHidden(!lost)
+    }
+}
+
 /// Keeps one engine `VideoShowing` for a `MediaVideo` node, made on first use from the
 /// environment's pool. All the decisions live in the showing; the view only draws.
 @MainActor
@@ -227,9 +259,7 @@ private struct MediaVideoContent: View {
                 }
                 // Only on a still with no player: a playing video and its controls keep their taps.
                 if video.tapToPlayWhenLost, showing.player == nil {
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .onTapGesture { showing.setPlaying(true) }
+                    MediaVideoTapToPlay(lost: showing.state == .waiting) { showing.setPlaying(true) }
                 }
             }
         }

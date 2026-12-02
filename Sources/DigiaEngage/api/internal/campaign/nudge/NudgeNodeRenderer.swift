@@ -487,7 +487,8 @@ private struct NudgeVideoView: View {
             muted: node.muted,
             autoplay: node.autoplay,
             showControls: node.showControls,
-            pausesInBackground: true
+            pausesInBackground: true,
+            tapToPlayWhenLost: true
         )
         .modifier(CanvasMediaFrame(
             canvasMode: canvasMode,
