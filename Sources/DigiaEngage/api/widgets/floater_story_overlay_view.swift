@@ -20,11 +20,17 @@ import UIKit
 @MainActor
 struct FloaterStoryOverlayView: View {
     @ObservedObject private var orchestrator = SDKInstance.shared.floaterStoryOrchestrator
+    @ObservedObject private var controller = SDKInstance.shared.controller
 
     var body: some View {
-        if let state = orchestrator.state {
+        if let state = orchestrator.state, !orchestrator.awaitingArt {
             FloaterStorySessionView(state: state, orchestrator: orchestrator)
                 .id(state.token)
+                // The game cover has a clear background, so a gamification entry would show
+                // through it. Hidden, not removed: the window keeps its place, drag and timers
+                // and is back as the game closes.
+                .opacity(controller.activeGame == nil ? 1 : 0)
+                .allowsHitTesting(controller.activeGame == nil)
                 // Full-bleed, so `geo.size` below is the device's screen and not whatever region
                 // the host app happened to give `DigiaHost`. The window is then placed inside the
                 // real safe area explicitly, from `activeFloaterWindowSafeAreaInsets`. Letting the
