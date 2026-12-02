@@ -218,6 +218,22 @@ struct StoryViewerTests {
         #expect(inline.completed.isEmpty)
     }
 
+    // Guards `guard index == currentIndex` in `StoryViewerSession.pageMutedByOther`: the next page
+    // takes the sound while the page it replaces is still told it lost it, and that must not mute
+    // the viewer the person left on.
+    @Test("a page that is no longer on screen losing the sound does not mute the viewer; the page on screen does")
+    func onlyThePageOnScreenMutesTheViewer() {
+        let viewer = session([Self.video(), Self.video()])
+        viewer.advance(now: 1)
+        #expect(viewer.currentIndex == 1)
+
+        viewer.pageMutedByOther(index: 0)
+        #expect(!viewer.muted, "the page left behind")
+
+        viewer.pageMutedByOther(index: 1)
+        #expect(viewer.muted, "the page on screen")
+    }
+
     // Guards `if !isCompleted { reporter.onDismissed(...) }` in `reportDismissalIfOpen`.
     @Test("closing before the end reports the page left on, closing after the end reports nothing")
     func dismissal() {

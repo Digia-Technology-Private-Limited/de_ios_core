@@ -98,6 +98,14 @@ final class StoryViewerSession: ObservableObject {
         return resumes ? nil : 0
     }
 
+    /// A page's video lost the sound to another Digia video, or was refused it: the viewer shows
+    /// itself muted, but only for the page on screen. The next page takes the sound while the one
+    /// it replaces is still told, and that loss is not the viewer's.
+    func pageMutedByOther(index: Int) {
+        guard index == currentIndex else { return }
+        muted = true
+    }
+
     /// The page at `index` has its media up: a later remount of it may resume again.
     func pageReady(index: Int) {
         if arrivedIndex == index { arrivedIndex = nil }
@@ -465,7 +473,7 @@ struct StoryViewer<Chrome: View>: View {
                 },
                 onFailure: { giveUp(index) },
                 onLost: { giveUp(index) },
-                onMutedByOther: { session.muted = true }
+                onMutedByOther: { session.pageMutedByOther(index: index) }
             )
         } else {
             ImageStoryPage(item: item) {}
