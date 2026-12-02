@@ -353,6 +353,9 @@ final class GamificationOrchestrator: ObservableObject {
                 "Gamification chance granted (chanceId=\(chance.chanceId), show=\(chance.show)) — opening",
                 campaign: campaignKey
             )
+            // The acceptance window started at accept, before the grant: restart it so it
+            // covers only the open, not the grant round trip.
+            if config.entryKind == .direct { sdk.coordinator.restartAcceptance(payload) }
             prefetchGamificationBundle(config, campaignKey: campaignKey)
             sdk.gameSurface.open(
                 campaign: campaign, config: config, chanceId: chance.chanceId,
