@@ -51,6 +51,8 @@ final class GamePresentation: Identifiable, ObservableObject {
     /// wall plus the foreground-only load/ready phase timers. The per-skin-
     /// `http` ceiling (`httpWatchdogs`) stays separate, per in-flight call.
     private let watchdog: GameOpenWatchdog
+    /// Spinner for a user-asked open (entry, rewards) while the skin loads; see `GameOpenLoader`.
+    private let loader = GameOpenLoader()
 
     /// Set when `ready` arrives; the game is presented only after this.
     private(set) var isReady = false
@@ -226,7 +228,16 @@ final class GamePresentation: Identifiable, ObservableObject {
         }
         if !didCommitPage { request.timing.stage = GameOpenTiming.stageCommit }
         coordinator.start()
-        if !held { watchdog.arm(request: request) }
+        if !held {
+            watchdog.arm(request: request)
+            startLoaderIfAsked()
+        }
+    }
+
+    /// The spinner is for an open the user asked for; a direct game launches on its own.
+    private func startLoaderIfAsked() {
+        guard request.entry != GamificationEntryKind.direct.rawValue else { return }
+        loader.start(in: ViewControllerUtil.keyWindow())
     }
 
     /// True once the page committed: the load timer is done and the ready
@@ -283,6 +294,7 @@ final class GamePresentation: Identifiable, ObservableObject {
         // wall starts here and the phase timer with it, the page having
         // committed.
         watchdog.arm(request: request)
+        startLoaderIfAsked()
         // A held `ready` is replayed below and answered with `init` there.
         if pageFinished, heldReady == nil { sendInit() }
         // A skin that booted while held already sent its one `ready`.
@@ -888,6 +900,7 @@ final class GamePresentation: Identifiable, ObservableObject {
         isReady = true
         // Ready disarms the watchdog: the wall and the phase timer stop here.
         watchdog.signal(.ready)
+        loader.stop()
         // Hand the loaded web view to the container; it is never reloaded.
         webCoordinator?.view.removeFromSuperview()
         webCoordinator?.view.alpha = 1
@@ -907,6 +920,7 @@ final class GamePresentation: Identifiable, ObservableObject {
         // Terminal for the watchdog: `failed` and `closed` both settle here,
         // so the wall and the phase timer never outlive the session.
         watchdog.cancel()
+        loader.stop()
         cancelAllHttpWatchdogs()
         for task in httpTasks.values { task.cancel() }
         httpTasks.removeAll()
