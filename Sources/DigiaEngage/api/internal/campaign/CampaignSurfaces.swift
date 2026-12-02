@@ -135,29 +135,6 @@ final class GuideSurface: CampaignSurface {
         let campaign = request.campaign
         let payload = request.payload
         let key = campaign.campaignKey
-        if sdk.isClassicRNGuide(guideConfig) {
-            guard let renderViaJs = sdk.onGuideRenderRequest else {
-                let message = "React Native guide renderer is not registered"
-                request.driver.policy.onDropped(DropReason.hostNotMounted, message)
-                sdk.logNativeGuideStage("route", "result=dropped reason=js_renderer_missing campaign_key=\(key)")
-                return .dropped(reason: .hostNotMounted, detail: message)
-            }
-            sdk.activeExternalGuide = SDKInstance.ExternalGuide(campaign: campaign, payload: payload)
-            // `payload` was stamped by `coordinator.open()` before routing
-            // ever saw it, so this is only ever empty for a delivery that
-            // bypassed that stamp — a live test's synthesised payload. The
-            // fallback is a harmless dead id rather than a crash: it simply
-            // never resolves in `reportExternalGuideLifecycle`.
-            renderViaJs(
-                GuideRenderRequest(
-                    payload: payload,
-                    presentationId: payload.presentationId ?? "",
-                    campaignId: campaign.id,
-                    templateConfigJson: campaign.guideTemplateJson
-                )
-            )
-            return .accepted(payload: payload, kind: .modal)
-        }
         // Skip steps with no canvas, and show the rest.
         var canvasGuide = guideConfig
         canvasGuide.steps = guideConfig.steps.filter { $0.widgetConfig.canvas != nil }

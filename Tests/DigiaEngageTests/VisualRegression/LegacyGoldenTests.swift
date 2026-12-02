@@ -7,80 +7,13 @@ import UIKit
 @testable import DigiaEngage
 
 extension RenderedUITests {
-/// Pixel goldens for the pre-canvas campaign shapes iOS still renders: legacy nudges (a
-/// `templateConfig.layout` column tree, no `layoutMode`) and legacy block-based surveys (no
-/// `layoutMode: canvas`). Their fixtures live in `sdk_testing_fixtures/campaigns/legacy_nudge/`,
-/// `classic_nudge/` and `legacy_survey/`.
+/// Pixel goldens for the pre-canvas survey shape iOS still renders: legacy block-based surveys (no
+/// `layoutMode: canvas`). Their fixtures live in `sdk_testing_fixtures/campaigns/legacy_survey/`.
 ///
-/// One golden per fixture, of its first screen. A fixture added to either directory gets a golden
+/// One golden per fixture, of its first screen. A fixture added to the directory gets a golden
 /// with no code change (record it with `RECORD_SNAPSHOTS=true ./run-tests.sh survey`).
-@Suite("Legacy fixture goldens", .serialized, .tags(.nudge, .survey))
+@Suite("Legacy fixture goldens", .serialized, .tags(.survey))
 struct LegacyGoldenTests {
-
-    // MARK: - Legacy nudges
-
-    /// Decoded by `NudgeConfig.fromJson` (the legacy branch: `NudgeParser`) and drawn by the
-    /// production `NudgeOverlayView`, whose dialog and sheet put the column through
-    /// `NudgeColumnContent` / `NudgeNodeRenderer`. Variables resolve to their authored fallbacks,
-    /// as they do when the CEP sends none.
-    @Test("matches the legacy nudge fixture golden", .tags(.golden),
-          arguments: FixtureLoader.fixtureNames(campaignType: "legacy_nudge"))
-    @MainActor
-    func testLegacyNudgeFixtureGolden(fixture: String) async throws {
-        try await assertColumnTreeNudge(fixture, campaignType: "legacy_nudge")
-    }
-
-    /// One dialog per classic node widget (text, buttons, dividers, gaps, progress, images, carousel),
-    /// as Android's `ClassicNudgeGoldenTest`; same shape and path as the legacy nudges.
-    @Test("matches the classic nudge fixture golden", .tags(.golden),
-          arguments: FixtureLoader.fixtureNames(campaignType: "classic_nudge"))
-    @MainActor
-    func testClassicNudgeFixtureGolden(fixture: String) async throws {
-        try await assertColumnTreeNudge(fixture, campaignType: "classic_nudge")
-    }
-
-    @MainActor
-    private func assertColumnTreeNudge(_ fixture: String, campaignType: String) async throws {
-        await clearImageCaches()
-        let json = try #require(
-            FixtureLoader.loadFixture(campaignType: campaignType, fileName: fixture),
-            "Failed to load fixture \(campaignType)/\(fixture).json"
-        )
-        let templateConfig = try #require(json["templateConfig"] as? [String: Any], "Missing templateConfig")
-        let config = try #require(
-            try NudgeConfig.fromJson(templateConfig, designTokens: fixtureTokens(json)),
-            "Fixture must decode to a nudge")
-        try #require(config.canvas == nil, "A legacy fixture must take the column-tree path")
-
-        let window = ComponentTestHost.makeRealOverlayWindow(
-            nudgeConfig: config,
-            device: .engageGolden,
-            style: .striped
-        )
-        defer { ComponentTestHost.cleanupOverlayWindow(window) }
-        // The helper presents without variables; present again with the fixture's fallbacks so
-        // `{{first_name}}` reads as a user would see it.
-        let controller = SDKInstance.shared.controller
-        controller.forceNudgeDismiss()
-        ComponentTestHost.drainRunLoop(for: 0.3)
-        controller.showNudge(DigiaNudgePresentation(
-            config: config,
-            payload: CEPTriggerPayload(
-                cepCampaignId: "test_\(campaignType)_\(fixture)", campaignKey: keyOf(json), cepMetadata: [:]),
-            variables: buildVariableContext(schemas: config.variableSchemas, cepVars: nil)
-        ))
-        // Awaited, not a run-loop spin: the image, carousel and Lottie loads finish in main-actor
-        // tasks, which only resume while the test is suspended.
-        try await Task.sleep(nanoseconds: 2_500_000_000)
-
-        assertSurfaceGolden(
-            ComponentTestHost.settledImage(of: window),
-            surface: campaignType,
-            named: fixture,
-            precision: 1.0,
-            perceptualPrecision: 0.98
-        )
-    }
 
     // MARK: - Legacy surveys
 

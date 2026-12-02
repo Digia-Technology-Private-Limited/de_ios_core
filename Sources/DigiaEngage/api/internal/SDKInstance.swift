@@ -1578,8 +1578,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
 
     /// Every campaign routing accepted that has not settled yet (SR03), read
     /// from the surfaces at the moment of routing. A floater animating out
-    /// has already ended and is not an occupant. An RN classic guide
-    /// (`activeExternalGuide`) is a guide occupant (plan §2.4, owner decision).
+    /// has already ended and is not an occupant.
     private func surfaceOccupants() -> [SurfaceOccupant] {
         surfaces.flatMap { $0.occupants }
     }
@@ -1708,20 +1707,12 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
 
     /// A native guide keeps only the steps that carry a canvas, so a guide with
     /// none is dropped before the surface rule and a test with no content leaves
-    /// the screen as it was (§2.2). A classic guide handed to the RN renderer is
-    /// not filtered.
+    /// the screen as it was (§2.2).
     private func checkGuideCanvasContent(_ request: CampaignRequest) -> RoutingVerdict? {
-        guard let guide = request.campaign.guideConfig, !isClassicRNGuide(guide),
+        guard let guide = request.campaign.guideConfig,
             !guide.steps.contains(where: { $0.widgetConfig.canvas != nil })
         else { return nil }
         return request.invalidConfig("campaign has no valid Canvas guide content", cause: "empty_content")
-    }
-
-    func isClassicRNGuide(_ guide: GuideConfigModel) -> Bool {
-        !guide.isAnchorless
-            && config?.wrapperBinding == "react_native"
-            && !guide.steps.isEmpty
-            && guide.steps.allSatisfy { $0.widgetConfig.layoutMode != "canvas" }
     }
 
     /// Starts a campaign every gate has passed.
@@ -1843,18 +1834,6 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
                 invocation.testInvocationId, code: TimelineReason.campaignUnsupported,
                 message:
                     "campaign type '\(campaign.campaignType)' is not supported for live testing yet"
-            )
-            return
-        }
-
-        if let guideConfig = campaign.guideConfig,
-           !guideConfig.steps.isEmpty,
-           guideConfig.steps.allSatisfy({ $0.widgetConfig.layoutMode != "canvas" })
-        {
-            reporter.postFailed(
-                invocation.testInvocationId,
-                code: TimelineReason.campaignUnsupported,
-                message: "Classic Guides cannot be tested on a device"
             )
             return
         }
@@ -2042,7 +2021,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     // for chrome taps.
 
     /// The × while collapsed, and the expanded content's own dismiss action
-    /// (`onDismiss` threaded through `NudgeColumnContent`) both route here —
+    /// (`onDismiss` threaded through the canvas renderer) both route here —
     /// straight to dismissal, no Clicked report.
     func dismissFloater(_ reason: FloaterDismissReason) {
         floaterOrchestrator.dismiss(reason)

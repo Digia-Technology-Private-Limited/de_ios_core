@@ -110,8 +110,7 @@ struct NudgeCloseButtonConfig: Equatable {
 
 /// The presentation chrome for a nudge — everything *around* the content tree.
 /// Mirrors Flutter's `NudgeSurface` (`nudge_config.dart`): a pure value object,
-/// decoded from the `container` wire object. The content layout (spacing /
-/// alignment) lives on the `NudgeColumn`, so this only describes how the modal
+/// decoded from the `container` wire object. This only describes how the modal
 /// frame looks and behaves.
 struct NudgeSurface: Equatable {
     let displayType: NudgeDisplayType
@@ -221,8 +220,7 @@ struct NudgeSurface: Equatable {
 /// ([layout]) the renderer draws inside it. Mirrors Flutter's `NudgeConfig`.
 struct NudgeConfig: Equatable {
     let surface: NudgeSurface
-    let layout: NudgeColumn
-    let canvas: CampaignCanvas?
+    let canvas: CampaignCanvas
     let designWidth: CGFloat
     /// Dashboard-declared variable schemas (`templateConfig.variables`). Carries
     /// name, type, and fallbackValue for each declared variable; resolved against
@@ -236,36 +234,24 @@ struct NudgeConfig: Equatable {
         let rawDesignWidth = CGFloat(json.double("designWidth", default: Double(defaultCampaignCanvasDesignWidth)))
         let designWidth = rawDesignWidth.isFinite && rawDesignWidth > 0
             ? rawDesignWidth : defaultCampaignCanvasDesignWidth
-        let parser = NudgeParser()
-        let canvas: CampaignCanvas?
-        let layout: NudgeColumn
-        if json.string("layoutMode") == "canvas" {
-            guard let rawCanvas = json["canvas"] as? [String: Any] else { return nil }
-            do { canvas = try CampaignCanvasParser(designTokens: designTokens).parse(rawCanvas) }
-            catch let reported as ReportedParseFailure { throw reported }
-            catch {
-                log.e("Nudge rejected — canvas parse failed", error: error.localizedDescription)
-                return nil
-            }
-            layout = NudgeColumn(
-                crossAxisAlignment: .start,
-                mainAxisAlignment: .start,
-                children: []
-            )
-        } else {
-            guard NudgeDisplayType.from((json["container"] as? [String: Any])?["displayType"] as? String) != .fullScreen else {
-                log.e("Nudge rejected — full screen requires a canvas layout")
-                return nil
-            }
-            guard let parsedLayout = parser.parse(json) else { return nil }
-            canvas = nil
-            layout = parsedLayout
+        // Classic (stack) nudges were removed; only canvas nudges render. An old
+        // payload with a classic nudge is skipped, never thrown on.
+        guard json.string("layoutMode") == "canvas" else {
+            log.w("Nudge skipped — classic (stack) nudges are no longer supported")
+            return nil
+        }
+        guard let rawCanvas = json["canvas"] as? [String: Any] else { return nil }
+        let canvas: CampaignCanvas
+        do { canvas = try CampaignCanvasParser(designTokens: designTokens).parse(rawCanvas) }
+        catch let reported as ReportedParseFailure { throw reported }
+        catch {
+            log.e("Nudge rejected — canvas parse failed", error: error.localizedDescription)
+            return nil
         }
         return NudgeConfig(
             surface: NudgeSurface.fromJson(
-                json["container"] as? [String: Any], canvasMode: canvas != nil, designTokens: designTokens
+                json["container"] as? [String: Any], canvasMode: true, designTokens: designTokens
             ),
-            layout: layout,
             canvas: canvas,
             designWidth: designWidth,
             variableSchemas: parseVariableSchemas(json)
