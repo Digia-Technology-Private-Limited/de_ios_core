@@ -76,7 +76,18 @@ struct FloaterOverlayView: View {
 /// with `DigiaHost`.
 @MainActor var activeFloaterWindowGeometry: (bounds: CGRect, safeArea: EdgeInsets) {
     if let override = activeFloaterWindowGeometryOverride { return override }
-    let window = UIApplication.shared.connectedScenes
+    guard let window = activeFloaterWindow else { return (.zero, EdgeInsets()) }
+    let insets = window.safeAreaInsets
+    return (
+        window.bounds,
+        EdgeInsets(
+            top: insets.top, leading: insets.left, bottom: insets.bottom, trailing: insets.right)
+    )
+}
+
+/// The window the floating surfaces are placed against: the foreground-active one with a safe area.
+@MainActor private var activeFloaterWindow: UIWindow? {
+    UIApplication.shared.connectedScenes
         .compactMap { $0 as? UIWindowScene }
         .filter { $0.activationState == .foregroundActive }
         .flatMap(\.windows)
@@ -85,13 +96,39 @@ struct FloaterOverlayView: View {
             .compactMap { $0 as? UIWindowScene }
             .flatMap(\.windows)
             .first
-    guard let window else { return (.zero, EdgeInsets()) }
-    let insets = window.safeAreaInsets
-    return (
-        window.bounds,
-        EdgeInsets(
-            top: insets.top, leading: insets.left, bottom: insets.bottom, trailing: insets.right)
-    )
+}
+
+/// How far up from the window's bottom edge the host app's own bottom tab bar reaches, or 0
+/// when there is none showing.
+///
+/// A tab bar is not part of the window's safe area, so a floating window placed against that
+/// area lands on top of the bar and hides its last tab. Read from the real `UITabBar` (the
+/// SDK cannot know the host's chrome otherwise), and only a bar that is visible, spans most of
+/// the window's width and sits in its lower half counts: a tablet's top-floating tab bar,
+/// a hidden bar and an off-screen bar all give 0. Bounded in depth so a deep SwiftUI
+/// hierarchy cannot make a layout pass expensive; never throws, an unreadable hierarchy is 0.
+@MainActor func activeFloaterHostBottomBarInset() -> CGFloat {
+    guard activeFloaterWindowGeometryOverride == nil, let window = activeFloaterWindow else {
+        return 0
+    }
+    let bounds = window.bounds
+    var top: CGFloat?
+    func visit(_ view: UIView, depth: Int) {
+        guard depth <= 12, !view.isHidden, view.alpha > 0.01 else { return }
+        if let bar = view as? UITabBar {
+            let frame = bar.convert(bar.bounds, to: window)
+            if frame.width >= bounds.width * 0.5, frame.minY >= bounds.height * 0.5,
+               frame.minY < bounds.height
+            {
+                top = min(top ?? frame.minY, frame.minY)
+            }
+            return
+        }
+        for subview in view.subviews { visit(subview, depth: depth + 1) }
+    }
+    visit(window, depth: 0)
+    guard let top else { return 0 }
+    return max(0, bounds.height - top)
 }
 
 /// `SpringDescription(mass: 1, stiffness: 210, damping: 24)` in the Flutter

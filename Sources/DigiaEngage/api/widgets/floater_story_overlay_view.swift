@@ -91,10 +91,19 @@ private struct FloaterStorySessionView: View {
             let deviceGeometry = activeFloaterWindowGeometry
             let screenSize = deviceGeometry.bounds.size
             let safe = deviceGeometry.safeArea
+            // Where the small window may sit. On a large screen it also clears the host's bottom
+            // tab bar, which the window's safe area does not include and which the window would
+            // otherwise cover. The full-screen story keeps the plain `safe`.
+            let windowSafe = floaterStoryWindowSafeInsets(
+                safe: safe, screenSize: screenSize,
+                hostBottomBarInset: isLargeScreen(
+                    shortestSide: min(screenSize.width, screenSize.height))
+                    ? activeFloaterHostBottomBarInset() : 0
+            )
             // In the device's own coordinates, so it means the same thing wherever the host app
             // put `DigiaHost`.
             let resting = storyWindowRect(
-                config: config, screenSize: screenSize, safeInsets: safe,
+                config: config, screenSize: screenSize, safeInsets: windowSafe,
                 dragFraction: orchestrator.dragFraction
             )
             let delta = isDragging ? dragTranslation : settleResidual
@@ -166,7 +175,7 @@ private struct FloaterStorySessionView: View {
                                 predictedEndTranslation: predicted,
                                 resting: resting,
                                 screenSize: screenSize,
-                                safe: safe
+                                safe: windowSafe
                             )
                         },
                         onTap: openStory,
@@ -677,6 +686,20 @@ private func storyWindowRect(
         y: top.clampedToStoryRange(minY, maxY < minY ? minY : maxY),
         width: width, height: height
     )
+}
+
+/// The safe-area insets the small window is placed inside: the device's, with the bottom raised
+/// to the host's bottom bar when one reaches higher. `hostBottomBarInset` is 0 where the window
+/// should not make room (a phone, no bar), which returns `safe` unchanged. A bar taller than half
+/// the screen, or a non-finite value, is ignored rather than trusted.
+func floaterStoryWindowSafeInsets(
+    safe: EdgeInsets, screenSize: CGSize, hostBottomBarInset: CGFloat
+) -> EdgeInsets {
+    guard hostBottomBarInset.isFinite, hostBottomBarInset > safe.bottom,
+          hostBottomBarInset <= screenSize.height / 2
+    else { return safe }
+    return EdgeInsets(
+        top: safe.top, leading: safe.leading, bottom: hostBottomBarInset, trailing: safe.trailing)
 }
 
 extension Comparable {

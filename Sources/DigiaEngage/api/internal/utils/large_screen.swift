@@ -33,10 +33,17 @@ internal func nudgeSheetWidth(
     return min(screenWidth, max(designWidth, 1) * maxLargeScreenUpscale)
 }
 
+/// How far a story floater's small window grows past its authored size on a large
+/// screen. Taking the fraction of the screen width there made the window huge, and
+/// taking it of the bare design width made it look tiny beside a tablet's chrome;
+/// this is the modest step between, fixed so the window never tracks the screen.
+internal let floaterStoryLargeScreenUpscale: CGFloat = 1.4
+
 /// Width of a story floater's small window in points. Phones keep the authored
 /// fraction of the screen width. On a large screen that fraction is taken of the
-/// authored design width instead (never more than the screen), so the window stays
-/// the size the author drew on a phone rather than scaling with the tablet.
+/// authored design width instead, grown by `floaterStoryLargeScreenUpscale` and
+/// never more than the screen, so the window stays close to the size the author drew
+/// on a phone rather than scaling with the tablet.
 /// A missing or non-positive design width keeps the screen-width fraction.
 internal func floaterStoryWindowWidth(
     screenWidth: CGFloat,
@@ -45,7 +52,7 @@ internal func floaterStoryWindowWidth(
     largeScreen: Bool
 ) -> CGFloat {
     guard largeScreen, designWidth > 0 else { return screenWidth * widthFraction }
-    return min(screenWidth, designWidth) * widthFraction
+    return min(screenWidth, designWidth * floaterStoryLargeScreenUpscale) * widthFraction
 }
 
 /// Scale of a full-screen canvas. A phone covers the viewport with it. On a
