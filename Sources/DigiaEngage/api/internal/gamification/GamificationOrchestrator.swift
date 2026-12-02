@@ -381,6 +381,7 @@ final class GamificationOrchestrator: ObservableObject {
             // its cause (`not_shown`, `busy`, `denied`, ...) rather than only
             // the coarse drop reason.
             var deliveryDetail: [String: Any] = ["gamification_reason": reason]
+            var holdoutNote = ""
             switch reason {
             case PlayDropReason.denied:
                 dropReason = PlaySession.dropReason(forDenyReason: denyReason)
@@ -391,6 +392,14 @@ final class GamificationOrchestrator: ObservableObject {
             case PlayDropReason.notShown:
                 dropReason = .notEligible
                 detail = "chance granted without show"
+                // A grant answer that carries a holdout assignment is the holdout working as
+                // designed: say so, so the silent drop reads as intentional (the
+                // `Gamification Assigned` event was already sent above).
+                for case .assigned(let assigned) in decision.chanceEvents {
+                    deliveryDetail["holdout_group"] = assigned.group
+                    deliveryDetail["holdout_period"] = assigned.period.value
+                    holdoutNote = " (holdout group \(assigned.group), period \(assigned.period.value))"
+                }
             case PlayDropReason.busy:
                 dropReason = .surfaceBusy
                 detail = "busy"
@@ -398,7 +407,13 @@ final class GamificationOrchestrator: ObservableObject {
                 dropReason = .error
                 detail = reason
             }
-            log.d("Gamification chance not granted (reason=\(reason))", campaign: campaignKey)
+            if holdoutNote.isEmpty {
+                log.d("Gamification chance not granted (reason=\(reason))", campaign: campaignKey)
+            } else {
+                log.i(
+                    "Gamification not shown: this user is in the holdout, as designed\(holdoutNote)",
+                    campaign: campaignKey)
+            }
             sdk.liveTestContexts[cepCampaignId]?.reportFailed(dropReason, message: detail)
             // A failed grant call offered nothing to open, so it reports
             // `game_grant_failed`, not `game_open_failed`. A timeout reads
