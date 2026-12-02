@@ -161,10 +161,15 @@ struct GameDeviceInfo: Equatable, Sendable {
     }
 
     /// BCP 47 tag (`en-IN`), the shape the contract's `locale` needs.
-    static var deviceLocale: String {
-        let identifier = Locale.current.identifier
-        guard !identifier.isEmpty else { return "en" }
-        return identifier.replacingOccurrences(of: "_", with: "-")
+    static var deviceLocale: String { bcp47(identifier: Locale.current.identifier) }
+
+    /// `Locale.current.identifier` carries ICU keywords after `@` when the region or calendar
+    /// differs from the language (`en_US@rg=inzzzz`). A WebView's `Intl` rejects that tag, so
+    /// skins showed raw ISO dates; the keywords are dropped.
+    static func bcp47(identifier: String) -> String {
+        let base = identifier.split(separator: "@", maxSplits: 1, omittingEmptySubsequences: false).first ?? ""
+        guard !base.isEmpty else { return "en" }
+        return base.replacingOccurrences(of: "_", with: "-")
     }
 
     static func hapticsAllowedNow() -> Bool {
