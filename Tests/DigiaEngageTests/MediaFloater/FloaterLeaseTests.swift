@@ -258,6 +258,23 @@ struct FloaterLeaseTests {
         #expect(resumedAt >= takenAt - 0.1, "resumes at its kept playhead, not from 0")
     }
 
+    // Fails if: floater_overlay_view.swift `onMutedByOther: { orchestrator.setMuted(true) }` on
+    // `FloaterMediaView` is removed, or `FloaterMediaView` stops passing `onMutedByOther` to its
+    // `MediaVideo`. Another Digia video takes the PiP's sound, the engine mutes the player, and the
+    // mute chrome keeps showing "sound on".
+    @Test("a PiP whose sound another Digia video took shows itself muted")
+    func aPipWhoseSoundWasTakenShowsItselfMuted() async throws {
+        var cleanups: [() -> Void] = []
+        defer { cleanups.reversed().forEach { $0() } }
+        let showing = try await show([(["media", "startMuted"], false)], cleanups: &cleanups)
+        try await waitFor("the audible PiP owns the sound") { showing.pool.sound.hasOwner }
+        #expect(!showing.orchestrator.muted)
+
+        #expect(showing.pool.sound.claim(RivalSoundClaimant(), reason: .user))
+
+        try await waitFor("the PiP shows itself muted") { showing.orchestrator.muted }
+    }
+
     @Test("teardown releases the lease on both paths")
     func teardownReleasesTheLeaseOnBothPaths() async throws {
         var cleanups: [() -> Void] = []

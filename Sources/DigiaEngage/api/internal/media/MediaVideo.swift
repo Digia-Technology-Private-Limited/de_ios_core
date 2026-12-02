@@ -83,7 +83,10 @@ let mediaVideoBackdrop = Color(red: 0x1A / 255, green: 0x1A / 255, blue: 0x1A / 
 ///
 /// Callbacks (the same set on every stack): `onFirstFrame` once per opened URL (again after a
 /// handover to a new holder), `onEnded` when playback reaches the end and isn't looping,
-/// `onFailure` after health is reported.
+/// `onFailure` after health is reported, `onMutedByOther` when another Digia video took this
+/// one's sound, or this one was refused it (one video makes sound at a time). The engine has
+/// already muted the player; a surface that keeps its own mute state sets it to muted, without
+/// reporting a click.
 ///
 /// Story surfaces (T8) also use: `startMs`, where an opened player is put (nil keeps the pool's
 /// playhead, so a remount resumes); `onReady`, the player at its first frame (the story reads
@@ -122,6 +125,7 @@ struct MediaVideo: View {
     var replaceOnDecoderBusy: Bool = true
     var onEnded: (() -> Void)? = nil
     var onFailure: (() -> Void)? = nil
+    var onMutedByOther: (() -> Void)? = nil
     /// How long a bare backdrop waits for the first frame before showing a spinner. Tests
     /// lengthen it to capture the backdrop alone.
     var spinnerDelay: TimeInterval = MediaVideo.defaultSpinnerDelay
@@ -250,6 +254,7 @@ private struct MediaVideoContent: View {
         showing.onReady = video.onReady
         showing.onEnded = video.onEnded
         showing.onGiveUp = video.onLost
+        showing.onMutedByOther = video.onMutedByOther
         let onFailure = video.onFailure
         showing.onFailure = { [report] failure in
             let cause: String? = switch failure {

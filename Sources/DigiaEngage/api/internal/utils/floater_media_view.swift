@@ -23,6 +23,8 @@ struct FloaterMediaView: View {
     /// The orchestrator's already-decoded image, drawn in place of a `WebImage` load.
     var preloadedImage: UIImage? = nil
     var lottieSource: LottieAnimationSource? = nil
+    /// Another Digia video took the window's sound: the window shows itself muted.
+    var onMutedByOther: () -> Void = {}
 
     var body: some View {
         switch media.kind {
@@ -42,7 +44,8 @@ struct FloaterMediaView: View {
                 bare: true,
                 playerKey: videoPlayerKey,
                 poolPriority: .onScreen,
-                showAgain: videoShowAgain
+                showAgain: videoShowAgain,
+                onMutedByOther: onMutedByOther
             )
         case .lottie:
             lottieView

@@ -282,7 +282,9 @@ private struct FloaterSessionView: View {
                         muted: orchestrator.muted,
                         cover: !expanded || config.expanded.cover,
                         resolvedUrl: state.resolvedMediaUrl,
-                        lottieSource: orchestrator.lottieSource
+                        lottieSource: orchestrator.lottieSource,
+                        // Not a click: the mute chrome reports its own taps, this is not one.
+                        onMutedByOther: { orchestrator.setMuted(true) }
                     )
                     .environment(\.digiaCampaignKey, state.campaign.campaignKey)
                     .allowsHitTesting(false)

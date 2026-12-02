@@ -246,6 +246,13 @@ final class CallCount: @unchecked Sendable {
     var value = 0
 }
 
+/// Stands in for another Digia video: takes the sound from the pool's owner when it claims it, and
+/// does not mind losing it.
+@MainActor
+final class RivalSoundClaimant: SoundClaimant {
+    func soundTaken() {}
+}
+
 /// Polls `condition` on drained runloops, like the canvas renderer suites.
 @MainActor
 func waitUntilMedia(timeout: TimeInterval = 10.0, condition: () -> Bool) async -> Bool {

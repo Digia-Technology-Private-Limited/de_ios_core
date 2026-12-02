@@ -25,6 +25,8 @@ struct VideoStoryPage: View {
     let onEnded: () -> Void
     let onFailure: () -> Void
     let onLost: () -> Void
+    /// Another Digia video took this page's sound: the viewer's mute state becomes muted.
+    var onMutedByOther: () -> Void = {}
 
     var body: some View {
         ZStack {
@@ -42,7 +44,8 @@ struct VideoStoryPage: View {
                 onReady: onReady,
                 onEnded: onEnded,
                 onFailure: onFailure,
-                onLost: onLost
+                onLost: onLost,
+                onMutedByOther: onMutedByOther
             )
         }
     }

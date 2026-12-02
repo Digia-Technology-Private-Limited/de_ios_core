@@ -464,7 +464,8 @@ struct StoryViewer<Chrome: View>: View {
                     navigate { session.videoEnded() }
                 },
                 onFailure: { giveUp(index) },
-                onLost: { giveUp(index) }
+                onLost: { giveUp(index) },
+                onMutedByOther: { session.muted = true }
             )
         } else {
             ImageStoryPage(item: item) {}

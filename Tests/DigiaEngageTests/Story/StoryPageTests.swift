@@ -22,6 +22,12 @@ private final class FlippableSlowNetwork: SlowNetworkSource, @unchecked Sendable
     }
 }
 
+/// The mute state the viewer last handed its chrome.
+@MainActor
+private final class MuteProbe {
+    var muted: Bool?
+}
+
 @MainActor
 private final class SilentReporter: StoryViewerReporter {
     func onCompleted(total: Int, timeToCompleteMs: Int64) {}
@@ -191,6 +197,36 @@ struct StoryPageTests {
 
         #expect(pool.heldPlayer(for: keyFirst) === player, "page 0's player is kept for a swipe back")
         #expect(pool.heldPlayer(for: keySecond) != nil)
+    }
+
+    // Fails if: `onMutedByOther: { session.muted = true }` in `StoryViewer.page` is removed, or
+    // `MediaVideo.bindCallbacks` stops binding `showing.onMutedByOther`. Another Digia video takes
+    // the page's sound, the engine mutes the player, and the chrome's icon keeps saying "sound on".
+    @Test("a story page whose sound another Digia video took shows the viewer as muted")
+    func viewerShowsMutedWhenAnotherVideoTakesTheSound() async throws {
+        install()
+        defer { MediaOrigin.end() }
+        let video = MediaOrigin.url("sound-taken.mp4")
+        MediaOrigin.set(.status(200, try testkitAsset("movie.mp4")), for: video)
+        let pool = MediaServices.current.videoPool
+        let probe = MuteProbe()
+        let story = StoryItemConfig(type: .video, url: video.absoluteString, duration: nil)
+
+        let window = MediaStage.mount(
+            StoryViewer(entry: StoryViewerEntry(
+                stories: [story], startIndex: 0, restartOnCompleted: false, startMuted: false,
+                defaultDurationMs: 60_000, reporter: SilentReporter(), onDismiss: {}
+            )) { context in
+                let _ = (probe.muted = context.muted)
+                EmptyView()
+            })
+        defer { ComponentTestHost.unmount(window) }
+        #expect(await waitUntilMedia { pool.sound.hasOwner }, "the audible page owns the sound")
+        #expect(probe.muted == false, "and the chrome shows sound on")
+
+        #expect(pool.sound.claim(RivalSoundClaimant(), reason: .user))
+
+        #expect(await waitUntilMedia { probe.muted == true }, "the viewer shows itself muted")
     }
 
     // MARK: The download window, seen through the viewer

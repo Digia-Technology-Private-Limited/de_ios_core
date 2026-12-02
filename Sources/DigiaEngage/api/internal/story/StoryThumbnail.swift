@@ -125,6 +125,7 @@ struct StoryVideoSurface: View {
     var onEnded: () -> Void = {}
     var onFailure: () -> Void = {}
     var onLost: () -> Void = {}
+    var onMutedByOther: () -> Void = {}
 
     @State private var firstFrameShown = false
     @State private var failed = false
@@ -162,7 +163,8 @@ struct StoryVideoSurface: View {
                 onFailure: {
                     failed = true
                     onFailure()
-                }
+                },
+                onMutedByOther: onMutedByOther
             )
             if failed || (!bare && !firstFrameShown && item.thumbnail != nil) {
                 StoryThumbnailStill(item: item, fitOverride: stillFit)
