@@ -645,7 +645,7 @@ struct NudgeDialogContainer: View {
     }
 }
 
-@MainActor private var activeWindowSize: CGSize {
+@MainActor var activeWindowSize: CGSize {
     if let override = activeFloaterWindowGeometryOverride { return override.bounds.size }
     return ViewControllerUtil.keyWindow()?.bounds.size ?? UIScreen.main.bounds.size
 }

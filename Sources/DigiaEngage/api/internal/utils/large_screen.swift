@@ -33,6 +33,22 @@ internal func nudgeSheetWidth(
     return min(screenWidth, max(designWidth, 1) * maxLargeScreenUpscale)
 }
 
+/// Widest an inline canvas card may be, margin included. Phones are unbounded:
+/// the card fills the slot the developer sized. On a large screen a card that
+/// scales to a tablet-wide slot grows several times past its authored size and
+/// pushes the host's content off the page, so it stops at the dialog's cap, the
+/// same 1.15 over its design frame. A missing or non-positive design frame stays
+/// unbounded rather than collapsing the card. Mirrors Android's
+/// `inlineCanvasMaxWidth`.
+internal func inlineCanvasMaxWidth(
+    designFrame: CGFloat,
+    horizontalMargin: CGFloat,
+    largeScreen: Bool
+) -> CGFloat {
+    guard largeScreen, designFrame.isFinite, designFrame > 0 else { return .infinity }
+    return designFrame * maxLargeScreenUpscale + max(horizontalMargin, 0)
+}
+
 /// How far a story floater's small window grows past its authored size on a large
 /// screen. Taking the fraction of the screen width there made the window huge, and
 /// taking it of the bare design width made it look tiny beside a tablet's chrome;

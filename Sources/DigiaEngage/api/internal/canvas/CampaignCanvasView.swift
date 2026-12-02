@@ -219,13 +219,24 @@ struct InlineCampaignCanvasView: View {
         // initialization no-ops before iOS 17, so no campaign ever reaches a
         // slot on an older OS — the same gate the inline carousel renderer uses.
         if #available(iOS 16, *) {
+            // On a large screen the card stops at its design frame x 1.15 and
+            // sits centred in the slot instead of scaling to a tablet-wide one.
+            // Phones get an unbounded cap, so nothing here changes for them.
+            let window = activeWindowSize
+            let maxWidth = inlineCanvasMaxWidth(
+                designFrame: designFrame,
+                horizontalMargin: CGFloat(margin.horizontal),
+                largeScreen: isLargeScreen(shortestSide: min(window.width, window.height))
+            )
             InlineCanvasCardLayout(
                 canvasHeight: canvas.height,
                 designFrame: designFrame,
-                margin: margin
+                margin: margin,
+                maxWidth: maxWidth
             ) {
                 card
             }
+            .frame(maxWidth: maxWidth.isFinite ? .infinity : nil, alignment: .center)
         }
     }
 
@@ -269,6 +280,8 @@ private struct InlineCanvasCardLayout: Layout {
     let canvasHeight: CGFloat
     let designFrame: CGFloat
     let margin: InlineCanvasMargin
+    /// Widest the card may report, margin included; `.infinity` leaves it uncapped.
+    let maxWidth: CGFloat
 
     func sizeThatFits(
         proposal: ProposedViewSize,
@@ -297,9 +310,9 @@ private struct InlineCanvasCardLayout: Layout {
     /// answering 0 there would report a card with no height at all.
     private func resolvedWidth(_ proposal: ProposedViewSize) -> CGFloat {
         guard let width = proposal.width, width.isFinite else {
-            return designFrame + CGFloat(margin.horizontal)
+            return min(designFrame + CGFloat(margin.horizontal), maxWidth)
         }
-        return width
+        return min(width, maxWidth)
     }
 
     private func height(forWidth width: CGFloat) -> CGFloat {
