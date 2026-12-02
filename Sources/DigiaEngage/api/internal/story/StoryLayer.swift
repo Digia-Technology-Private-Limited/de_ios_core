@@ -43,18 +43,19 @@ final class StoryLayer {
     init() {}
 
     /// Presents `content`, replacing whatever this layer already shows. `onEscape` is the hardware
-    /// keyboard's ESC (e.g. simulator).
+    /// keyboard's ESC (e.g. simulator). Returns whether presentation actually began.
+    @discardableResult
     func present<Content: View>(
         fadeIn: Bool,
         onEscape: (() -> Void)? = nil,
         @ViewBuilder content: () -> Content
-    ) {
+    ) -> Bool {
         // Tear the old one down so it doesn't collide with the incoming present.
         dismiss()
 
         let container = storyLayerContainerOverride
         let presenter = container == nil ? ViewControllerUtil.topViewController() : nil
-        guard container != nil || presenter != nil else { return }
+        guard container != nil || presenter != nil else { return false }
 
         let host = StoryLayerHostingController(
             rootView: StoryLayerRoot(fadeIn: fadeIn, content: content()),
@@ -73,6 +74,7 @@ final class StoryLayer {
         } else {
             presenter?.present(host, animated: false)
         }
+        return true
     }
 
     func dismiss() {
