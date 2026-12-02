@@ -34,18 +34,18 @@ internal func nudgeSheetWidth(
 }
 
 /// Width of a story floater's small window in points. Phones keep the authored
-/// fraction of the screen width. On a large screen that fraction scales the
-/// window's canvas far past its authored size, so the window stops at the
-/// dialog's cap of its canvas width — never wider than the fraction gives.
+/// fraction of the screen width. On a large screen that fraction is taken of the
+/// authored design width instead (never more than the screen), so the window stays
+/// the size the author drew on a phone rather than scaling with the tablet.
+/// A missing or non-positive design width keeps the screen-width fraction.
 internal func floaterStoryWindowWidth(
     screenWidth: CGFloat,
     widthFraction: CGFloat,
-    canvasWidth: CGFloat,
+    designWidth: CGFloat,
     largeScreen: Bool
 ) -> CGFloat {
-    let fractionWidth = screenWidth * widthFraction
-    guard largeScreen, canvasWidth > 0 else { return fractionWidth }
-    return min(fractionWidth, canvasWidth * maxLargeScreenUpscale)
+    guard largeScreen, designWidth > 0 else { return screenWidth * widthFraction }
+    return min(screenWidth, designWidth) * widthFraction
 }
 
 /// Scale of a full-screen canvas. A phone covers the viewport with it. On a
