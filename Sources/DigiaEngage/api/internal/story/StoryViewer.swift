@@ -570,13 +570,24 @@ struct StoryViewer<Chrome: View>: View {
         let firstFrameShown = clock.runsOwnTime || clock.firstFrameShown
         let namespace = campaignKey
         let session = session
-        planDriver().update(
-            actions: StoryDownloadPlan.plan(
-                stories: stories.map { StoryDownloadPlan.Item(isVideo: $0.type == .video) },
-                currentIndex: index,
-                firstFrameShown: firstFrameShown,
-                slowNetwork: slow
-            ),
+        let store = mediaServices.videoStore
+        let driver = planDriver()
+        let currentURL = mediaUsableURL(stories[index].url)
+        Task { @MainActor in
+            // Range support is per server; the playing page's fetch has already recorded its
+            // server's answer. Unknown (nothing fetched yet) keeps the previous default.
+            var rangeSupported = true
+            if let currentURL, let info = await store.contentInfo(for: currentURL) {
+                rangeSupported = info.byteRangeAccessSupported
+            }
+            driver.update(
+                actions: StoryDownloadPlan.plan(
+                    stories: stories.map { StoryDownloadPlan.Item(isVideo: $0.type == .video) },
+                    currentIndex: index,
+                    firstFrameShown: firstFrameShown,
+                    slowNetwork: slow,
+                    rangeSupported: rangeSupported
+                ),
             urlOf: { stories[$0].url },
             isVideoOf: { stories[$0].type == .video },
             keyOf: { session.pageKey(index: $0, namespace: namespace) },
@@ -584,7 +595,8 @@ struct StoryViewer<Chrome: View>: View {
             // side keep the players they hold. After it, the plan alone decides (a slow network
             // drops the next page's player).
             keepPlayersFor: firstFrameShown ? [] : [index - 1, index + 1]
-        )
+            )
+        }
     }
 
     private func planDriver() -> StoryPlanDriver {
