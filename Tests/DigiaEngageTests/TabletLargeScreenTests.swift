@@ -47,7 +47,7 @@ struct TabletLargeScreenTests {
             "canvas": ["version": 2, "canvasWidth": 0, "canvasHeight": 180, "children": []],
         ]))
         #expect(config.designWidth == defaultCampaignCanvasDesignWidth)
-        #expect(config.canvas?.width == 360)
+        #expect(config.canvas.width == 360)
     }
 
     // MARK: - nudgeSheetWidth (pins large_screen.swift nudgeSheetWidth)

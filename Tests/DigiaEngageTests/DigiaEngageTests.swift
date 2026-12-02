@@ -1052,55 +1052,6 @@ struct DigiaEngageTests {
         SDKInstance.shared.surveyReporter.reportSurveyStartClicked()
         #expect(recorder.clickedElementIds == ["welcome_start"])
     }
-
-    @Test("classic nudge CTA clicks use the parsed primary marker, not button style", arguments: ["bottom_sheet", "dialog"])
-    func classicNudgeCTAClicks(displayType: String) throws {
-        SDKInstance.shared.resetForTesting()
-        defer { SDKInstance.shared.resetForTesting() }
-        Digia.register(TestPlugin(id: "plugin"))
-        let config = try #require(try NudgeConfig.fromJson([
-            "container": ["displayType": displayType],
-            "layout": [
-                "type": "digia/column", "props": [:],
-                "children": [
-                    ["type": "digia/button", "props": ["variant": "fill"]],
-                    ["type": "digia/button", "props": ["variant": "fill", "isPrimary": false]],
-                    ["type": "digia/button", "props": ["variant": "text", "isPrimary": true]],
-                ],
-            ],
-        ]))
-        let recorder = PresentationRecorder(
-            payload: CEPTriggerPayload(
-                cepCampaignId: "nudge", campaignKey: "nudge", cepMetadata: [:]),
-            kind: .modal)
-        let payload = recorder.payload
-        SDKInstance.shared.controller.showNudge(
-            DigiaNudgePresentation(config: config, payload: payload, variables: nil))
-
-        SDKInstance.shared.nudgeOrchestrator.reportPrimaryCTAClick(elementId: "secondary", isPrimary: false)
-        #expect(recorder.clickedElementIds.isEmpty)
-        let buttons = config.layout.children.compactMap { node -> NudgeButton? in
-            if case .button(let button) = node { return button }
-            return nil
-        }
-        #expect(buttons.map(\.isPrimary) == [false, false, true])
-        for button in buttons {
-            SDKInstance.shared.nudgeOrchestrator.reportPrimaryCTAClick(elementId: "cta_primary", isPrimary: button.isPrimary)
-        }
-        #expect(recorder.clickedElementIds == ["cta_primary"])
-
-        let canvasConfig = try #require(try NudgeConfig.fromJson([
-            "container": ["displayType": displayType],
-            "layoutMode": "canvas",
-            "canvas": ["version": 2, "canvasWidth": 360, "canvasHeight": 180, "children": []],
-        ]))
-        SDKInstance.shared.controller.showNudge(
-            DigiaNudgePresentation(config: canvasConfig, payload: payload, variables: nil))
-        SDKInstance.shared.nudgeOrchestrator.reportPrimaryCTAClick(elementId: "secondary", isPrimary: false)
-        #expect(recorder.clickedElementIds.count == 1)
-        SDKInstance.shared.nudgeOrchestrator.reportPrimaryCTAClick(elementId: "primary", isPrimary: true)
-        #expect(recorder.clickedElementIds == ["cta_primary", "primary"])
-    }
 }
 }
 

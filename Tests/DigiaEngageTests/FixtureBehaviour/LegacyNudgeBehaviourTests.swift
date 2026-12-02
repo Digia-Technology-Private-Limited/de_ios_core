@@ -3,27 +3,21 @@ import Testing
 @testable import DigiaEngage
 
 extension RenderedUITests {
-/// Legacy (pre-canvas) nudges the SDK must refuse before anything is drawn: a `templateConfig.layout`
-/// column tree with no `layoutMode`, parsed by `NudgeParser`. Fixture: `legacy_nudge/legacy_nudge_dialog`,
-/// edited in the test. Showing and closing a legacy nudge is the sample app's `LegacyNudgeBehaviourTests`.
-///
-/// iOS only: Flutter no longer reads this shape, so there is no Flutter test to port.
-@Suite("Legacy nudge (column tree): rejected shapes", .serialized, .tags(.integration, .behaviour, .nudge))
+/// Classic (pre-canvas) nudges were removed. An old payload that still carries one (a
+/// `templateConfig.layout` column tree, no `layoutMode: canvas`) must be skipped before anything is
+/// drawn, never thrown on. Fixture: `legacy_nudge/legacy_nudge_dialog`.
+@Suite("Classic nudge (column tree): skipped", .serialized, .tags(.integration, .behaviour, .nudge))
 @MainActor
 struct LegacyNudgeBehaviourTests {
 
     private static let dialogKey = "test_legacy_nudge_dialog"
     private static let dialogTitle = "Hi Asha, your reward is ready"
 
-    // Fails if the `guard ... != .fullScreen` in `NudgeConfig.fromJson`'s legacy branch is removed:
-    // a full screen with no canvas would be stored and shown with nothing to draw it.
-    @Test("a legacy full-screen nudge is rejected at parse and never shows")
-    func legacyFullScreenIsRejected() async throws {
-        let campaign = try legacyFixture("legacy_nudge/legacy_nudge_dialog") { config in
-            var container = config["container"] as? [String: Any] ?? [:]
-            container["displayType"] = "full_screen"
-            config["container"] = container
-        }
+    // Fails if `NudgeConfig.fromJson` stops rejecting a non-canvas nudge: the classic payload
+    // would be stored and shown (or crash the renderer) instead of being skipped.
+    @Test("a classic nudge payload is skipped at parse and never shows")
+    func classicNudgeIsSkipped() async throws {
+        let campaign = try legacyFixture("legacy_nudge/legacy_nudge_dialog") { _ in }
         let sdk = try await SdkHarness.legacyStart([campaign])
         defer { sdk.tearDown() }
 

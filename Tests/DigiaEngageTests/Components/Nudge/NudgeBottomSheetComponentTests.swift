@@ -236,8 +236,7 @@ struct NudgeBottomSheetComponentTests {
         )
         let configNoClose = NudgeConfig(
             surface: surfaceNoClose,
-            layout: NudgeColumn(crossAxisAlignment: .start, mainAxisAlignment: .start, children: []),
-            canvas: nil,
+            canvas: CampaignCanvas(version: 1, width: 375, height: 200, background: .solid(.literal("#FFFFFFFF")), children: []),
             designWidth: 375,
             variableSchemas: []
         )
@@ -270,8 +269,7 @@ struct NudgeBottomSheetComponentTests {
         )
         let configUnplaced = NudgeConfig(
             surface: surfaceUnplaced,
-            layout: NudgeColumn(crossAxisAlignment: .start, mainAxisAlignment: .start, children: []),
-            canvas: nil,
+            canvas: CampaignCanvas(version: 1, width: 375, height: 200, background: .solid(.literal("#FFFFFFFF")), children: []),
             designWidth: 375,
             variableSchemas: []
         )
@@ -310,8 +308,7 @@ struct NudgeBottomSheetComponentTests {
         )
         let configPlaced = NudgeConfig(
             surface: surfacePlaced,
-            layout: NudgeColumn(crossAxisAlignment: .start, mainAxisAlignment: .start, children: []),
-            canvas: nil,
+            canvas: CampaignCanvas(version: 1, width: 375, height: 200, background: .solid(.literal("#FFFFFFFF")), children: []),
             designWidth: 375,
             variableSchemas: []
         )

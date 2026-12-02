@@ -223,7 +223,8 @@ struct NudgeFullScreenView: View {
                 if surface.safeAreaMode == .insetSurface {
                     nudgeScrimColor(surface, colorScheme)
                 }
-                if let canvas = presentation.config.canvas {
+                do {
+                    let canvas = presentation.config.canvas
                     let canvasView = CampaignCanvasView(
                         canvas: canvas,
                         surface: surface,
@@ -311,7 +312,7 @@ struct NudgeSheetView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     private var authoredSurface: NudgeSurface { presentation.config.surface }
-    private var canvas: CampaignCanvas? { presentation.config.canvas }
+    private var canvas: CampaignCanvas { presentation.config.canvas }
     private var runtimeSize: CGSize { activeWindowSize }
     /// Tablets cap the sheet at the dialog's width instead of stretching it to
     /// the full window. Phones keep today's full-width sheet.
@@ -329,13 +330,13 @@ struct NudgeSheetView: View {
         sheetWidth < runtimeSize.width ? sheetWidth : nil
     }
     private var naturalScale: CGFloat {
-        canvas == nil ? 1 : sheetWidth / max(presentation.config.designWidth, 1)
+        sheetWidth / max(presentation.config.designWidth, 1)
     }
     private var surface: NudgeSurface {
-        canvas == nil ? authoredSurface : authoredSurface.scaled(naturalScale)
+        authoredSurface.scaled(naturalScale)
     }
     private var hostPaintsCanvasBackground: Bool {
-        canvas != nil && surface.bottomSafeAreaMode == .insetContent
+        surface.bottomSafeAreaMode == .insetContent
     }
     private func dismiss() { SDKInstance.shared.nudgeOrchestrator.markNudgeDismissed() }
 
@@ -343,22 +344,21 @@ struct NudgeSheetView: View {
         DigiaBottomSheet(
             config: DigiaBottomSheetConfig(
                 cornerRadius: surface.cornerRadius,
-                background: canvas == nil ? (surface.backgroundColor ?? .white) : .clear,
+                background: .clear,
                 scrimColor: nudgeScrimColor(surface, colorScheme),
                 showHandle: surface.showHandle,
                 allowBackdropDismiss: surface.backdropDismissible,
                 allowDragDismiss: surface.draggable,
-                heightCapFraction: canvas == nil ? 0.85 : 1,
-                handleOverlaysContent: canvas != nil,
-                bottomPadding: canvas == nil ? 8 : 0,
-                bottomSafeAreaMode: canvas == nil ? .none : surface.bottomSafeAreaMode,
+                heightCapFraction: 1,
+                handleOverlaysContent: true,
+                bottomPadding: 0,
+                bottomSafeAreaMode: surface.bottomSafeAreaMode,
                 bottomSafeAreaInset: activeWindowSafeAreaInsets.bottom,
                 cardMaxWidth: sheetMaxWidth
             ),
-            scrollable: canvas == nil,
+            scrollable: false,
             onDismiss: dismiss,
             content: {
-                if let canvas {
                     HStack(spacing: 0) {
                         Spacer(minLength: 0)
                         CampaignCanvasView(
@@ -391,15 +391,12 @@ struct NudgeSheetView: View {
                     }
                     .environment(\.digiaVariables, presentation.variables)
                     .environment(\.digiaCampaignKey, presentation.payload.campaignKey)
-                } else {
-                    renderedContent.padding(surface.padding)
-                }
             },
             cardBackground: hostPaintsCanvasBackground
-                ? canvas.map { AnyView(CampaignCanvasBackgroundView(paint: $0.background)) }
+                ? AnyView(CampaignCanvasBackgroundView(paint: canvas.background))
                 : nil,
             cardOverlay: cardCloseButton,
-            viewportOverlay: canvas != nil && surface.showCloseButton
+            viewportOverlay: surface.showCloseButton
                 && surface.closeButton.placement?.mode == .outside
                 ? { bounds, viewport in
                     AnyView(CanvasNudgeCloseOverlay(
@@ -433,15 +430,6 @@ struct NudgeSheetView: View {
             }
         )
     }
-
-    /// The typed content column, rendered with the trigger variables in scope so
-    /// `{{ placeholder }}` copy interpolates (mirrors Flutter's
-    /// `VariableScopeProvider`).
-    private var renderedContent: some View {
-        NudgeColumnContent(column: presentation.config.layout, onDismiss: dismissNudgeFromCta)
-            .environment(\.digiaVariables, presentation.variables)
-            .environment(\.digiaCampaignKey, presentation.payload.campaignKey)
-    }
 }
 
 // MARK: - Center dialog (custom overlay)
@@ -469,11 +457,9 @@ struct NudgeDialogContainer: View {
         let insets = surface.useSafeArea ? safeAreaInsets : .zero
         let width = max(1, viewportSize.width - insets.left - insets.right)
         let height = max(1, viewportSize.height - insets.top - insets.bottom)
-        let closeButton = presentation.config.canvas == nil
-            ? surface.closeButton
-            : surface.closeButton.scaled(
-                min(width / max(presentation.config.designWidth, 1), 1.15)
-            )
+        let closeButton = surface.closeButton.scaled(
+            min(width / max(presentation.config.designWidth, 1), 1.15)
+        )
 
         ZStack {
             scrimColor
@@ -481,7 +467,8 @@ struct NudgeDialogContainer: View {
                 .onTapGesture { handleBackdropTap() }
 
             Group {
-                if let canvas = presentation.config.canvas {
+                do {
+                    let canvas = presentation.config.canvas
                     let designWidth = max(presentation.config.designWidth, 1)
                     let horizontalMargin = min(
                         max(authoredSurface.minHorizontalMargin, 0),
@@ -529,12 +516,6 @@ struct NudgeDialogContainer: View {
                     } else {
                         panel.frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
-                } else {
-                    dialogPanel(
-                        width: width * surface.widthFraction,
-                        maxHeight: height
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
             .frame(width: width, height: height)
@@ -607,41 +588,6 @@ struct NudgeDialogContainer: View {
         .anchorPreference(key: NudgeCloseContainerBoundsKey.self, value: .bounds) {
             surface.closeButton.placement?.mode == .outside ? $0 : nil
         }
-    }
-
-    /// Mirrors Flutter's `_DialogFrame`: centred, width-constrained, fully
-    /// rounded surface that sizes to its content up to the available area, with
-    /// an optional close button.
-    func dialogPanel(width: CGFloat, maxHeight: CGFloat) -> some View {
-        ZStack(alignment: .topTrailing) {
-            ScrollView {
-                VStack(spacing: 0) { renderedContent }
-                    .padding(surface.padding)
-                    // A column narrower than the panel starts at its leading edge.
-                    .frame(width: width, alignment: .leading)
-                    .background(
-                        GeometryReader { geometry in
-                            Color.clear.preference(
-                                key: DialogHeightKey.self, value: geometry.size.height)
-                        }
-                    )
-            }
-            .frame(width: width, height: min(contentHeight, maxHeight))
-
-            if surface.showCloseButton {
-                NudgeCloseButton(config: surface.closeButton, action: dismiss)
-            }
-        }
-        .background(backgroundColor)
-        .clipShape(RoundedRectangle(cornerRadius: surface.cornerRadius))
-        .contentShape(RoundedRectangle(cornerRadius: surface.cornerRadius))
-        .transition(.opacity)
-    }
-
-    private var renderedContent: some View {
-        NudgeColumnContent(column: presentation.config.layout, onDismiss: dismissNudgeFromCta)
-            .environment(\.digiaVariables, presentation.variables)
-            .environment(\.digiaCampaignKey, presentation.payload.campaignKey)
     }
 }
 

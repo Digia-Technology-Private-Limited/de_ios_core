@@ -258,49 +258,5 @@ struct NudgeDialogComponentTests {
         let hiddenConfig = try #require(try NudgeConfig.fromJson(templateConfig))
         #expect(!hiddenConfig.surface.showCloseButton)
     }
-
-    @Test("dialogPanel clamps overflow content within maxHeight constraint", .tags(.unit)) @MainActor
-    func testNudgeDialogPanelOverflowSizing() throws {
-        // Construct a non-canvas (legacy column layout) config to exercise dialogPanel
-        var json: [String: Any] = [
-            "displayType": "dialog",
-            "container": [
-                "displayType": "dialog",
-                "cornerRadius": 16,
-                "padding": 20,
-                "showCloseButton": true
-            ],
-            "layout": [
-                "type": "column",
-                "children": [
-                    ["type": "text", "text": "Header", "fontSize": 24],
-                    ["type": "text", "text": "Long long content line 1", "fontSize": 16],
-                    ["type": "text", "text": "Long long content line 2", "fontSize": 16],
-                    ["type": "text", "text": "Long long content line 3", "fontSize": 16],
-                    ["type": "text", "text": "Long long content line 4", "fontSize": 16]
-                ]
-            ]
-        ]
-        let config = try #require(try NudgeConfig.fromJson(json))
-        #expect(config.canvas == nil)
-
-        let presentation = DigiaNudgePresentation(
-            config: config,
-            payload: CEPTriggerPayload(cepCampaignId: "test_dialog_overflow", campaignKey: "test_dialog_overflow", cepMetadata: [:]),
-            variables: nil
-        )
-        let container = NudgeDialogContainer(
-            presentation: presentation,
-            viewportSize: CGSize(width: 390, height: 844),
-            safeAreaInsets: .zero
-        )
-
-        // dialogPanel should build successfully and clamp to maxHeight
-        let panelView = container.dialogPanel(width: 300, maxHeight: 150)
-        let hostingController = UIHostingController(rootView: AnyView(panelView))
-        hostingController.view.frame = CGRect(x: 0, y: 0, width: 300, height: 150)
-        hostingController.view.layoutIfNeeded()
-        #expect(hostingController.view != nil)
-    }
 }
 }

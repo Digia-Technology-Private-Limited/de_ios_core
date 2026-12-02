@@ -219,8 +219,8 @@ struct CampaignCanvasContractTests {
             Issue.record("Expected parsed canvas container")
             return
         }
-        #expect(config.canvas?.children.count == 1)
-        guard case .widget(_, _, .container(_, _, _, let shadow)) = config.canvas?.children.first else {
+        #expect(config.canvas.children.count == 1)
+        guard case .widget(_, _, .container(_, _, _, let shadow)) = config.canvas.children.first else {
             Issue.record("Expected parsed canvas container")
             return
         }

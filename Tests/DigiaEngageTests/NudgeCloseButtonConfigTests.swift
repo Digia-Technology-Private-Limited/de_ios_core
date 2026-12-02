@@ -4,14 +4,11 @@ import Testing
 
 @Suite("Nudge close button configuration", .tags(.nudge, .contract))
 struct NudgeCloseButtonConfigTests {
-    private func config(container: [String: Any] = [:], spacing: Any = 24) throws -> NudgeConfig {
+    private func config(container: [String: Any] = [:]) throws -> NudgeConfig {
         try #require(try NudgeConfig.fromJson([
             "container": container,
-            "layout": [
-                "type": "digia/column",
-                "props": ["spacing": spacing],
-                "children": [],
-            ],
+            "layoutMode": "canvas",
+            "canvas": ["version": 2, "canvasWidth": 360, "canvasHeight": 180, "children": []],
         ]))
     }
 
@@ -111,13 +108,6 @@ struct NudgeCloseButtonConfigTests {
         ]).surface.closeButton
 
         #expect(close == .defaults)
-    }
-
-    @Test("legacy column spacing is ignored")
-    func ignoresSpacing() throws {
-        let legacy = try config(spacing: 42)
-        let zeroSpacing = try config(spacing: 0)
-        #expect(legacy.layout == zeroSpacing.layout)
     }
 
     // MARK: - Table-Driven Close Button Placement Math
