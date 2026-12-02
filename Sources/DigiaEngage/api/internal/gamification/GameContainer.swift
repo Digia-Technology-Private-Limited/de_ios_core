@@ -25,6 +25,10 @@ struct GameContainer: View {
     var safeAreaInsets: UIEdgeInsets = .zero
 
     @State private var revealed = false
+    /// The window's insets re-read on every size change; the `safeAreaInsets` parameter was
+    /// captured when `GameLayerView` last built and goes stale after a rotation.
+    @State private var liveInsets: UIEdgeInsets?
+    private var insets: UIEdgeInsets { liveInsets ?? safeAreaInsets }
 
     private var visible: Bool { revealed && !game.isClosing }
 
@@ -49,8 +53,8 @@ struct GameContainer: View {
                             GameCloseButton { GamePresenter.dismiss() }
                         }
                     }
-                    .padding(.top, safeAreaInsets.top + GameChrome.top - GameChrome.hitInset)
-                    .padding(.trailing, safeAreaInsets.right + GameChrome.trailing - GameChrome.hitInset)
+                    .padding(.top, insets.top + GameChrome.top - GameChrome.hitInset)
+                    .padding(.trailing, insets.right + GameChrome.trailing - GameChrome.hitInset)
                 }
             .contentShape(Rectangle())
             .onTapGesture {}
@@ -68,12 +72,14 @@ struct GameContainer: View {
                 revealed = true
                 game.pushViewportIfChanged(
                     size: geometry.size,
-                    safeArea: GameSafeArea.fullScreen(system: safeAreaInsets))
+                    safeArea: GameSafeArea.fullScreen(system: insets))
             }
             .onChange(of: geometry.size) { size in
+                let fresh = activeWindowSafeAreaInsets
+                liveInsets = fresh
                 game.pushViewportIfChanged(
                     size: size,
-                    safeArea: GameSafeArea.fullScreen(system: safeAreaInsets))
+                    safeArea: GameSafeArea.fullScreen(system: fresh))
             }
             .onChange(of: safeAreaInsets) { insets in
                 game.pushViewportIfChanged(
