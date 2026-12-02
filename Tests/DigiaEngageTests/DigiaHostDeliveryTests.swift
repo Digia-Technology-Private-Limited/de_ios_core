@@ -107,9 +107,9 @@ extension DigiaEngageTests {
         @Test("a resolved trigger sends Triggered, and Dropped with the same impression only if it drops")
         func deliveryEventsPairByImpression() async throws {
             let suite = { UserDefaults(suiteName: "digia.test.\(UUID().uuidString)")! }
-            let sdk = SDKInstance(
+            let sdk = { let instance = SDKInstance(
                 defaults: suite(), legacyDefaults: suite(), makeNetworkClient: { _ in MockNetworkClient() }
-            )
+            ); instance.onHostMounted(SDKInstance.testHostId); return instance }()
             try await sdk.initialize(DigiaConfig(apiKey: "test_key"))
             sdk.setCampaignsForTesting([
                 try #require(try CampaignModel.fromJson(nudgeJson("help-only", targetScreenNames: ["Help"]))),
@@ -124,8 +124,8 @@ extension DigiaEngageTests {
             let dropped = deliver("help-only")
             _ = deliver("not-in-bundle")
             let shown = deliver("shown")
-            sdk.reportNudgeImpression()
-            sdk.markNudgeDismissed()
+            sdk.nudgeOrchestrator.reportNudgeImpression()
+            sdk.nudgeOrchestrator.markNudgeDismissed()
             try? await Task.sleep(nanoseconds: 100_000_000)
 
             let events = await (try #require(sdk.services?.analyticsService)).queue.peek(maxCount: 100)
@@ -161,8 +161,8 @@ extension DigiaEngageTests {
                 _ = sdk.deliver(CEPTriggerPayload(cepCampaignId: "cep-\(key)", campaignKey: key, cepMetadata: [:]))
             }
             deliver("once")
-            sdk.reportNudgeImpression()
-            sdk.markNudgeDismissed()
+            sdk.nudgeOrchestrator.reportNudgeImpression()
+            sdk.nudgeOrchestrator.markNudgeDismissed()
             deliver("once")
             deliver("survey-a")
             deliver("survey-b")
@@ -185,9 +185,9 @@ extension DigiaEngageTests {
 
         private func initializedInstance() async throws -> SDKInstance {
             let suite = { UserDefaults(suiteName: "digia.test.\(UUID().uuidString)")! }
-            let sdk = SDKInstance(
+            let sdk = { let instance = SDKInstance(
                 defaults: suite(), legacyDefaults: suite(), makeNetworkClient: { _ in MockNetworkClient() }
-            )
+            ); instance.onHostMounted(SDKInstance.testHostId); return instance }()
             try await sdk.initialize(DigiaConfig(apiKey: "test_key"))
             return sdk
         }

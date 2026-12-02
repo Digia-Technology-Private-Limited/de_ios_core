@@ -314,9 +314,11 @@ private struct FloaterStorySessionView: View {
             isDark: isDark,
             showBackground: true,
             onAction: runCanvasAction,
-            // Empty canvas falls through to the shield below, which opens the story;
-            // a button or tap region on the same canvas still takes its own touch,
-            // because children opt into hit testing individually.
+            // Only elements act: an empty canvas falls through to the shield
+            // below, which opens the story when this window has one and does
+            // nothing when it is a gamification entry; a button or tap region
+            // on the same canvas still takes its own touch, because children
+            // opt into hit testing individually.
             backgroundTakesTouches: false
         )
         .frame(width: config.canvas.width, height: config.canvas.height, alignment: .topLeading)
@@ -336,7 +338,7 @@ private struct FloaterStorySessionView: View {
     /// it to go, and an affordance that moves per campaign is one the user has to re-find.
     private var closeButton: some View {
         Button {
-            SDKInstance.shared.reportFloaterStoryClicked(
+            SDKInstance.shared.floaterStoryReporter.reportFloaterStoryClicked(
                 elementId: "floater_close", actionType: "close", ctaRole: "secondary"
             )
             orchestrator.dismiss(.userClose)
@@ -359,7 +361,11 @@ private struct FloaterStorySessionView: View {
 
     private func openStory() {
         guard !orchestrator.storyOpen, !orchestrator.closing else { return }
-        SDKInstance.shared.reportFloaterStoryClicked(
+        // No whole-card tap: only an authored `Action.showStory` on an element
+        // opens the story. A window with no story (a gamification entry) does
+        // nothing here — its elements open the game through `Action.openGame`.
+        guard config.story != nil else { return }
+        SDKInstance.shared.floaterStoryReporter.reportFloaterStoryClicked(
             elementId: "floater_window", actionType: "show_story", ctaRole: "primary"
         )
         orchestrator.openStory()
@@ -367,8 +373,10 @@ private struct FloaterStorySessionView: View {
 
     /// Runs an authored action from the window's canvas or from inside a story.
     ///
-    /// `Action.showStory` can open this floater's story at an authored page; window taps
-    /// without an authored action still open the story through `openStory()` above.
+    /// `Action.showStory` opens this floater's story at an authored page, and
+    /// `Action.openGame` opens the game of the gamification campaign this
+    /// window is the entry of. A tap on the window itself does nothing — there
+    /// is no whole-card tap, only element actions.
     private func runCanvasAction(_ request: CampaignCanvasActionRequest) {
         let action = request.actions.first?.resolved(with: state.variableContext)
         // Which level of the funnel this tap belongs to, decided by where it came from.
@@ -383,7 +391,7 @@ private struct FloaterStorySessionView: View {
         // runner reported a step click of its own, put two identically-named "Digia Step Clicked"
         // events on the wire for a single tap on a story page.
         if let step = request.step, step.kind == .storyPage {
-            SDKInstance.shared.reportStoryStepClicked(
+            SDKInstance.shared.storyReporter.reportStoryStepClicked(
                 state.payload,
                 itemIndex: step.index + 1,
                 ctaLabel: request.label,
@@ -391,7 +399,7 @@ private struct FloaterStorySessionView: View {
                 actionUrl: action?.analyticsURL
             )
         } else {
-            SDKInstance.shared.reportFloaterStoryClicked(
+            SDKInstance.shared.floaterStoryReporter.reportFloaterStoryClicked(
                 elementId: request.elementId,
                 actionType: action?.analyticsType ?? "",
                 ctaRole: request.isPrimary ? "primary" : "secondary",
@@ -566,13 +574,13 @@ private struct FloaterStoryHeroLayer: View {
                 let payload = state.payload
                 switch interaction {
                 case let .storyPageViewed(index, total):
-                    SDKInstance.shared.reportStoryStepViewed(
+                    SDKInstance.shared.storyReporter.reportStoryStepViewed(
                         payload, itemIndex: index + 1, itemTotal: total
                     )
                 case let .storyPageDismissed(index, _):
-                    SDKInstance.shared.reportStoryStepDismissed(payload, itemIndex: index + 1)
+                    SDKInstance.shared.storyReporter.reportStoryStepDismissed(payload, itemIndex: index + 1)
                 case let .storyCompleted(total, ms):
-                    SDKInstance.shared.reportStoryCompleted(
+                    SDKInstance.shared.storyReporter.reportStoryCompleted(
                         payload, itemTotal: total, timeToCompleteMs: ms.map(Int64.init)
                     )
                     // And the floater's own serving signal, which is what a

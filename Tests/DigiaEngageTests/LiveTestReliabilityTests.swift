@@ -19,6 +19,7 @@ struct LiveTestReliabilityTests {
 
     // MARK: - The ACK wire
 
+    // dmc-case: dmc.drop_reason.blocker_reported_with_wire_name
     @Test("pins every Phase-B reason wire the live-test path can send")
     func pinsPhaseBReasonWires() {
         // Longhand on purpose: every entry here needs a copy entry on the
@@ -339,6 +340,16 @@ private actor FakeSender: NetworkClient {
         case .failure(let error):
             throw error
         }
+    }
+
+    func executeCapped(request: NetworkRequest, maxBytes: Int) async throws -> NetworkResponse {
+        let response = try await execute(request: request)
+        guard let body = response.body, body.count > maxBytes else { return response }
+        return NetworkResponse(
+            statusCode: response.statusCode,
+            headers: response.headers,
+            body: Data(body.prefix(maxBytes + 1)),
+            isSuccessful: response.isSuccessful)
     }
 
     func executeMultipart(request: MultipartUploadRequest) async throws -> NetworkResponse {

@@ -176,7 +176,7 @@ private struct InlineCarouselView: View {
             }
             .contentShape(Rectangle())
             .onTapGesture {
-                SDKInstance.shared.reportClassicCarouselContainerClicked(payload)
+                SDKInstance.shared.inlineReporter.reportClassicCarouselContainerClicked(payload)
             }
         } else {
             EmptyView()
@@ -188,7 +188,7 @@ private struct InlineCarouselView: View {
         let item = items[realIndex]
         let actions = item.actions
         let reportedAction = actions.first?.resolved(with: variables)
-        SDKInstance.shared.reportCarouselStepClicked(
+        SDKInstance.shared.inlineReporter.reportCarouselStepClicked(
             payload: payload,
             itemIndex: realIndex + 1,
             action: reportedAction
@@ -233,7 +233,7 @@ private struct InlineCarouselItemImage: View {
     var body: some View {
         MediaImage(
             url: item.imageUrl,
-            fit: MediaFit(rawValue: item.fit.rawValue) ?? .cover,
+            fit: MediaFit(authored: item.fit.rawValue),
             blurHash: item.placeholder?.stillBlurHash
         )
             .frame(width: width, height: height)

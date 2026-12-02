@@ -19,9 +19,19 @@ enum CampaignConfigModel: Equatable {
     case story(InlineStoryConfig)
     case survey(SurveyConfigModel)
     case floater(FloaterConfig)
+    case gamification(GamificationConfig)
     /// The floater family's second member: a small floating **canvas** window that opens
     /// a full-screen story on tap. Shares the PiP's window vocabulary and none of its media.
     case floaterStory(FloaterStoryConfig)
+    /// A campaign whose type this SDK recognises but cannot render. Kept in
+    /// the store for diagnostics rather than dropped, so the store mirrors the
+    /// full set of campaigns the backend returned.
+    case unsupported(UnsupportedCampaignConfig)
+}
+
+/// Why a campaign type cannot be rendered here.
+struct UnsupportedCampaignConfig: Equatable {
+    let reason: String
 }
 
 struct CampaignModel: Equatable {
@@ -30,9 +40,27 @@ struct CampaignModel: Equatable {
     let campaignType: String
     var config: CampaignConfigModel
     let targetScreenNames: [String]
+    /// The variables the campaign declares, whatever its kind.
+    ///
+    /// Read once from the authored JSON at parse time rather than gathered back out of
+    /// the per-kind config, so a new kind cannot forget to expose them. Android and
+    /// Flutter model it the same way.
+    var variableSchemas: [VariableSchema] = []
     // Opaque capping policy from the dashboard; nil = "No cap" / inline.
     // Used natively for nudge + survey only (guides cap in JS on RN).
     var frequency: FrequencyPolicy? = nil
+    /// Whether this campaign may only be shown to certain people.
+    ///
+    /// The bundle says *that* a campaign is targeted, never at whom — audience
+    /// names never reach the device. Which of them apply to the current user
+    /// comes from ``UserContextManager``.
+    var audienceGated: Bool = false
+    /// The compiled DMC rule, when Digia owns the decision to show it.
+    ///
+    /// Nil means another engagement platform owns it: it fires only when that
+    /// platform calls in. Non-nil means the SDK evaluates the rule on each
+    /// signal and fires the campaign itself.
+    var rule: CampaignRule? = nil
     /// The campaign's authored guide JSON, verbatim, retained for guide campaigns only.
     ///
     /// The React Native renderer draws tooltips and spotlights in JS from this exact
@@ -75,6 +103,70 @@ struct CampaignModel: Equatable {
     var floaterConfig: FloaterConfig? {
         if case let .floater(value) = config { return value }
         return nil
+    }
+
+    var gamificationConfig: GamificationConfig? {
+        if case let .gamification(value) = config { return value }
+        return nil
+    }
+
+    /// A gamification campaign's floating entry, shaped as the story floater it
+    /// reuses (same key, so payloads, caps and analytics stay the campaign's own).
+    /// Nil unless this campaign carries a floating entry canvas.
+    var floatingEntryCampaign: CampaignModel? {
+        guard case .floating(let floater)? = gamificationConfig?.entryCanvas else { return nil }
+        return CampaignModel(
+            id: id,
+            campaignKey: campaignKey,
+            campaignType: "floater",
+            config: .floaterStory(floater),
+            targetScreenNames: targetScreenNames,
+            variableSchemas: variableSchemas,
+            frequency: frequency,
+            audienceGated: audienceGated,
+            rule: rule
+        )
+    }
+
+    /// The inline slot this campaign fills; nil for any other campaign.
+    var inlineSlotKey: String? {
+        switch config {
+        case .inline(let value): return value.slotKey
+        case .story(let value): return value.slotKey
+        case .banner(let value): return value.slotKey
+        case .inlineCanvas(let value): return value.slotKey
+        case .gamification(let value):
+            if case .inline(let entry)? = value.entryCanvas { return entry.slotKey }
+            return nil
+        default: return nil
+        }
+    }
+
+    /// The rule priority when Digia decides this campaign; nil otherwise.
+    var rulePriority: Double? {
+        if case .valid(let rule) = rule { return rule.priority }
+        return nil
+    }
+
+    /// Whether this campaign may render while the host is on `currentScreen`.
+    ///
+    /// An untargeted campaign (empty ``targetScreenNames``) always passes. A
+    /// targeted one requires an exact match, so a nil current screen — the host
+    /// never called `setCurrentScreen`, or cleared it — drops it.
+    func allowsScreen(_ currentScreen: String?) -> Bool {
+        if targetScreenNames.isEmpty { return true }
+        guard let currentScreen else { return false }
+        return targetScreenNames.contains(currentScreen)
+    }
+
+    /// Whether this campaign may be shown to the current user.
+    ///
+    /// An untargeted campaign always passes. A targeted one must appear in
+    /// `eligibleCampaigns`, which the backend worked out for this user — so an
+    /// unidentified user, or one whose context never arrived, sees no targeted
+    /// campaign at all.
+    func allowsUser(_ eligibleCampaigns: [String]) -> Bool {
+        !audienceGated || eligibleCampaigns.contains(campaignKey)
     }
 
     static func fromJson(
@@ -181,12 +273,24 @@ struct CampaignModel: Equatable {
                 ) else { return nil }
                 config = .floater(floaterConfig)
             }
+        case "gamification":
+            guard let templateConfig = selectedJson.object("templateConfig"),
+                  let gamificationConfig = GamificationConfig.fromJson(
+                      templateConfig, campaignLevel: selectedJson, designTokens: designTokens)
+            else { return nil }
+            config = .gamification(gamificationConfig)
         default:
-            throw CampaignParseScope.report(
-                "Campaign skipped — unknown campaign type (type=\(campaignType))",
-                reason: TimelineReason.campaignUnsupported,
-                extras: ["type": campaignType]
-            )
+            config = .unsupported(
+                UnsupportedCampaignConfig(
+                    reason: "\(campaignType) rendering is not supported in this SDK"))
+        }
+
+        let frequency = FrequencyPolicy.fromJson(selectedJson.object("frequency"))
+        var rule = selectedJson["rule"].flatMap { $0 is NSNull ? nil : parseRule($0) }
+        // A window this SDK cannot count must not show uncapped, so the campaign
+        // is unsupported, the same as an unknown operator.
+        if case .valid? = rule, let window = frequency?.maxPerWindow, !window.isSupported {
+            rule = .invalid(InvalidRule(reason: .unsupportedFeature, detail: "frequency window \(window.window)"))
         }
 
         return CampaignModel(
@@ -195,7 +299,10 @@ struct CampaignModel: Equatable {
             campaignType: campaignType,
             config: config,
             targetScreenNames: targetScreenNames,
-            frequency: FrequencyPolicy.fromJson(selectedJson.object("frequency")),
+            variableSchemas: parseCampaignVariableSchemas(selectedJson),
+            frequency: frequency,
+            audienceGated: selectedJson["audienceGated"] as? Bool == true,
+            rule: rule,
             guideTemplateJson: campaignType == "guide"
                 // Authored under either key depending on the campaign's age; both carry
                 // the same `{ templateType, steps, variables }` shape the JS renderer reads.
@@ -204,6 +311,18 @@ struct CampaignModel: Equatable {
                 )
                 : nil
         )
+    }
+
+    /// The variables a campaign declares, from whichever authored block carries them:
+    /// `templateConfig`, else `guideConfig`, else `surveyConfig` (Android's order).
+    private static func parseCampaignVariableSchemas(_ json: [String: Any]) -> [VariableSchema] {
+        for key in ["templateConfig", "guideConfig", "surveyConfig"] {
+            if let block = json.object(key) {
+                let schemas = NudgeConfig.parseVariableSchemas(block)
+                if !schemas.isEmpty { return schemas }
+            }
+        }
+        return []
     }
 
     /// Re-serialises the authored guide object for the out-of-process renderer.
@@ -458,7 +577,9 @@ struct CampaignModel: Equatable {
                     autoDelayMs: stepJson["autoDelayMs"] != nil ? stepJson.int("autoDelayMs", default: 0) : nil,
                     delayInMs: displayStyle != nil && stepJson["delayInMs"] != nil
                         ? stepJson.int("delayInMs", default: 0)
-                        : nil
+                        : nil,
+                    passThroughTap: strictBool(stepJson["passThroughTap"]),
+                    advanceOnTap: strictBool(stepJson["advanceOnTap"])
                 )
             )
         }
@@ -482,6 +603,14 @@ struct CampaignModel: Equatable {
             variableSchemas: variableSchemas
         )
     }
+}
+
+/// A JSON boolean, strictly: a number (`1`), a string or anything else is `false`.
+private func strictBool(_ value: Any?) -> Bool {
+    guard let number = value as? NSNumber,
+          CFGetTypeID(number) == CFBooleanGetTypeID()
+    else { return false }
+    return number.boolValue
 }
 
 // MARK: - [String: Any] → JSONValue bridge (survey config)

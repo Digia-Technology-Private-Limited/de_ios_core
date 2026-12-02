@@ -1,5 +1,7 @@
 import SwiftUI
 
+internal import Lottie
+
 /// The PIP window's content, shared by both states. This view is only ever a child of the one
 /// container in `FloaterSessionView` that animates size and position; it must never itself be
 /// swapped for a different view identity between states (see that file's top comment), so the
@@ -19,7 +21,8 @@ struct FloaterMediaView: View {
     let cover: Bool
     let resolvedUrl: String
     /// The orchestrator's already-decoded image, drawn in place of a `WebImage` load.
-    let preloadedImage: UIImage?
+    var preloadedImage: UIImage? = nil
+    var lottieSource: LottieAnimationSource? = nil
 
     var body: some View {
         switch media.kind {
@@ -48,31 +51,20 @@ struct FloaterMediaView: View {
         }
     }
 
-    @ViewBuilder
     private var lottieView: some View {
-        if !resolvedUrl.isEmpty, !resolvedUrl.contains("{{") {
-            MediaLottie(
-                url: resolvedUrl,
-                fit: cover ? .cover : .contain,
-                loop: media.loop,
-                autoplay: media.autoplay
-            )
-        }
+        MediaLottie(
+            url: resolvedUrl,
+            fit: cover ? .cover : .contain,
+            loop: media.loop,
+            autoplay: media.autoplay,
+            preloadedSource: lottieSource
+        )
     }
 
-    @ViewBuilder
     private var imageView: some View {
-        // Nothing here handles a load failure, by design. The orchestrator only
-        // reveals the window once its media is decoded, and drops the campaign
-        // outright when it is not — so by the time this composes, the asset is
-        // already fetchable (though not necessarily SDWebImage-cache-warm; see
-        // FloaterOrchestrator.preloadImage's kdoc on the plain-URLSession trade-off).
-        if let preloadedImage {
-            Image(uiImage: preloadedImage)
-                .resizable()
-                .aspectRatio(contentMode: cover ? .fill : .fit)
-        } else if !resolvedUrl.isEmpty, !resolvedUrl.contains("{{") {
-            MediaImage(url: resolvedUrl, fit: cover ? .cover : .contain)
-        }
+        // The orchestrator only reveals the window once its media has loaded into the cache
+        // `MediaImage` reads, and drops the campaign outright when it could not, so a failure
+        // here is rare, and leaves the box empty.
+        MediaImage(url: resolvedUrl, fit: cover ? .cover : .contain)
     }
 }

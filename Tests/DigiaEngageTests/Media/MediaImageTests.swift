@@ -61,8 +61,8 @@ struct MediaImageComponentTests {
         MediaOrigin.release(target)
     }
 
-    @Test("shows the error placeholder, not the blur, when the picture was never uploaded", .tags(.golden))
-    func placeholderWhenNeverUploaded() async {
+    @Test("keeps the blur when the picture was never uploaded", .tags(.golden))
+    func blurStaysWhenNeverUploaded() async {
         MediaOrigin.install()
         defer { MediaOrigin.end() }
         let target = MediaOrigin.url("never-uploaded.jpg")
@@ -76,6 +76,21 @@ struct MediaImageComponentTests {
 
         #expect(MediaOrigin.requests(for: target).count == 1)
         MediaStage.assertGolden(window, named: "image_error_placeholder")
+    }
+
+    @Test("draws nothing when the picture fails and no blur is authored", .tags(.golden))
+    func nothingWhenFailingWithoutBlur() async {
+        MediaOrigin.install()
+        defer { MediaOrigin.end() }
+        let target = MediaOrigin.url("never-uploaded-no-blur.jpg")
+        MediaOrigin.set(.status(404, Data("not found".utf8)), for: target)
+        let failures = CallCount()
+
+        let window = mount(url: target.absoluteString, onFailure: { failures.value += 1 })
+        defer { ComponentTestHost.unmount(window) }
+        #expect(await waitUntilMedia { failures.value > 0 })
+
+        MediaStage.assertGolden(window, named: "image_loading_no_blur")
     }
 
     @Test("leaves no blur behind a loaded picture", .tags(.golden))
@@ -159,9 +174,9 @@ struct MediaImageComponentTests {
         defer { MediaOrigin.end() }
         let target = MediaOrigin.url("cached.png")
         let picture = try #require(UIImage(data: halfTransparentPNG()))
-        SDImageCache.shared.storeImage(toMemory: picture, forKey: target.absoluteString)
-        defer { SDImageCache.shared.removeImageFromMemory(forKey: target.absoluteString) }
-        try #require(SDImageCache.shared.imageFromMemoryCache(forKey: target.absoluteString) != nil)
+        DigiaImagePipeline.imageCache.storeImage(toMemory: picture, forKey: target.absoluteString)
+        defer { DigiaImagePipeline.imageCache.removeImageFromMemory(forKey: target.absoluteString) }
+        try #require(DigiaImagePipeline.imageCache.imageFromMemoryCache(forKey: target.absoluteString) != nil)
         let successes = CallCount()
 
         let window = mount(
@@ -200,7 +215,9 @@ struct MediaImageComponentTests {
 
     @Test("a server error or a lost connection reports nothing", arguments: [
         MediaOrigin.Reply.status(503, Data("busy".utf8)),
+        MediaOrigin.Reply.status(500, Data("boom".utf8)),
         MediaOrigin.Reply.fail(.notConnectedToInternet),
+        MediaOrigin.Reply.fail(.timedOut),
     ])
     func serverAndNetworkFailuresReportNothing(reply: MediaOrigin.Reply) async {
         MediaOrigin.install()
@@ -271,8 +288,30 @@ struct MediaImageDecisionTests {
     @Test("a blurhash decodes once")
     func blurHashDecodesOnce() {
         let hash = "LEHV6nWB2yk8pyo0adR*.7kCMdnj"
-        let first = BlurHashCache.image(for: hash, size: BlurHashPlaceholderView.decodeSize)
-        let second = BlurHashCache.image(for: hash, size: BlurHashPlaceholderView.decodeSize)
+        let first = BlurHashCache.image(for: hash, size: BlurHashCache.decodeSize)
+        let second = BlurHashCache.image(for: hash, size: BlurHashCache.decodeSize)
         #expect(first != nil && first === second)
+    }
+
+    // Fails if digia_cached_image.swift changes the namespace (the path no longer ends in
+    // `DigiaEngageImages`), lowers the disk cap, or stops threading the owned manager through
+    // `MediaImage.loadContext` (WebImage then reads the host's shared cache, not this one).
+    @Test("pictures live in the owned 100 MiB disk cache every image path reads")
+    func ownedImageCacheIsCapped() {
+        #expect(DigiaImagePipeline.diskCacheNamespace == "DigiaEngageImages")
+        #expect(DigiaImagePipeline.maxDiskSize == 100 * 1024 * 1024)
+        #expect(DigiaImagePipeline.imageCache.config.maxDiskSize == 100 * 1024 * 1024)
+        #expect(DigiaImagePipeline.imageCache.config.maxDiskAge == 7 * 24 * 3600)
+        #expect(DigiaImagePipeline.imageCache.diskCachePath.hasSuffix("DigiaEngageImages"))
+        #expect(
+            (MediaImage.loadContext[.customManager] as? SDWebImageManager)
+                === DigiaImagePipeline.imageManager)
+        #expect(
+            (DigiaImagePipeline.imageManager.imageCache as? SDImageCache)
+                === DigiaImagePipeline.imageCache)
+        #expect(
+            DigiaImagePipeline.imagePrefetcher.manager === DigiaImagePipeline.imageManager)
+        // The shared cache the host app uses stays unbounded: the cap touches only the owned one.
+        #expect(SDImageCache.shared.config.maxDiskSize == 0)
     }
 }

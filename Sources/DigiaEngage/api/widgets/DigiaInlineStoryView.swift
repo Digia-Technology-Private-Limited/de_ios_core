@@ -29,14 +29,15 @@ struct DigiaInlineStoryView: View {
     }
 
     private func openStory(at index: Int, handover: StoryHandover?) {
-        SDKInstance.shared.reportStoryOpened(payload)
-        SDKInstance.shared.reportClassicStoryOpened(payload, index: index)
-        SDKInstance.shared.controller.showStoryOverlay(
+        // Reported only for a story that was shown.
+        guard SDKInstance.shared.controller.showStoryOverlay(
             config: config,
             initialIndex: index,
             payload: payload,
             handover: handover
-        )
+        ) else { return }
+        SDKInstance.shared.storyReporter.reportStoryOpened(payload)
+        SDKInstance.shared.storyReporter.reportClassicStoryOpened(payload, index: index)
     }
 
     private var rail: some View {
@@ -60,7 +61,7 @@ private struct SingleImageStoryPreview: View {
 
     var body: some View {
         let media = Color.black
-            .overlay(StoryRemoteImage(urlString: image.url, fit: image.boxFit))
+            .overlay(StoryRemoteImage(urlString: image.url, fit: image.boxFit, blurHash: image.placeholder?.stillBlurHash))
             .clipShape(RoundedRectangle(cornerRadius: CGFloat(image.cornerRadius), style: .continuous))
         Group {
             if image.aspectRatio > 0 {
@@ -85,11 +86,11 @@ private struct InlineStoryReporter: StoryViewerReporter {
     let payload: CEPTriggerPayload
 
     func onCompleted(total: Int, timeToCompleteMs: Int64) {
-        SDKInstance.shared.reportStoryCompleted(payload, itemTotal: total, timeToCompleteMs: timeToCompleteMs)
+        SDKInstance.shared.storyReporter.reportStoryCompleted(payload, itemTotal: total, timeToCompleteMs: timeToCompleteMs)
     }
 
     func onDismissed(index: Int) {
-        SDKInstance.shared.reportStoryStepDismissed(payload, itemIndex: index + 1)
+        SDKInstance.shared.storyReporter.reportStoryStepDismissed(payload, itemIndex: index + 1)
     }
 }
 
@@ -118,7 +119,7 @@ struct InlineStoryOverlayContent: View {
             onDismiss: { SDKInstance.shared.controller.dismissStoryOverlay() },
             // Step Viewed fires for each frame that becomes visible, the first included.
             onPageShown: { index in
-                SDKInstance.shared.reportStoryStepViewed(payload, itemIndex: index + 1, itemTotal: total)
+                SDKInstance.shared.storyReporter.reportStoryStepViewed(payload, itemIndex: index + 1, itemTotal: total)
             },
             tapLayout: .edges(width: 88),
             reportsCompletionOnLoop: false,
@@ -211,7 +212,7 @@ struct InlineStoryOverlayContent: View {
         let actions = item.actions
         let reportedAction = actions.first?.resolved(with: variables)
         let label = item.ctaText.map { interpolate($0, context: variables) }
-        SDKInstance.shared.reportStoryStepClicked(
+        SDKInstance.shared.storyReporter.reportStoryStepClicked(
             state.payload,
             itemIndex: index + 1,
             ctaLabel: label,
@@ -240,25 +241,42 @@ struct InlineStoryOverlayContent: View {
 /// the box it was given — enough to grow the enclosing stack and push the
 /// story's chrome off the top of the screen.
 @MainActor
+/// The rail card's fill for a picture that failed to load (#1A1A1A); other story surfaces pass no
+/// ground and show their own.
+let storyRailFailureGround = Color(red: 0.10, green: 0.10, blue: 0.10)
+
 struct StoryRemoteImage: View {
     let urlString: String
     let fit: StoryMediaFit
 
-    @ViewBuilder
+    /// Drawn while the picture loads and after a failure, when given: the rail card passes the
+    /// failure fill, every other story surface none (its own ground shows). Once the picture has
+    /// drawn, a letterbox shows what is behind the card, as it always did.
+    var ground: Color? = nil
+    /// The authored blurred preview, drawn while the picture loads and after a failure.
+    var blurHash: String? = nil
+    @State private var loaded = false
+
     var body: some View {
-        if let url = URL(string: urlString) {
-            let image = DigiaCachedImageView(
-                url: url,
-                placeholder: AnyView(Color(red: 0.10, green: 0.10, blue: 0.10))
+        // The picture is stretched to the box it is given (`.fill`): this view applies the story's
+        // own aspect rule below, as it did around the cached image view.
+        let image = ZStack {
+            if !loaded, let ground { ground }
+            MediaImage(
+                url: urlString,
+                fit: .fill,
+                blurHash: blurHash,
+                onSuccess: { loaded = true }
             )
+        }
+        Group {
             if fit.stretchesImage {
                 image.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 image.aspectRatio(contentMode: fit.imageContentMode)
             }
-        } else {
-            Color(red: 0.16, green: 0.16, blue: 0.16)
         }
+        .onChange(of: urlString) { _ in loaded = false }
     }
 }
 

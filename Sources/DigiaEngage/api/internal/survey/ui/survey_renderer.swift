@@ -126,7 +126,7 @@ private struct SurveySession: View {
                             survey: survey,
                             accent: accent,
                             onClose: { finish(completed: false) },
-                            onCompletedClose: { SDKInstance.shared.dismissCompletedSurvey() },
+                            onCompletedClose: { SDKInstance.shared.surveyReporter.dismissCompletedSurvey() },
                             showCloseButton: display.dialog.showCloseButton,
                             paintCanvasBackground: true,
                             canvasWelcomeDone: $canvasWelcomeDone
@@ -153,7 +153,7 @@ private struct SurveySession: View {
                     survey: survey,
                     accent: accent,
                     onClose: { finish(completed: false) },
-                    onCompletedClose: { SDKInstance.shared.dismissCompletedSurvey() },
+                    onCompletedClose: { SDKInstance.shared.surveyReporter.dismissCompletedSurvey() },
                     showCloseButton: display.bottomSheet.showCloseButton,
                     paintCanvasBackground: survey.canvasSurvey == nil,
                     canvasWelcomeDone: $canvasWelcomeDone
@@ -193,14 +193,14 @@ private struct SurveySession: View {
     private func reportVisible() {
         guard !impressionReported else { return }
         impressionReported = true
-        SDKInstance.shared.reportSurveyStarted()
+        SDKInstance.shared.surveyReporter.reportSurveyStarted()
     }
 
     private func finish(completed: Bool) {
         if completed {
-            SDKInstance.shared.markSurveyCompleted(response: vm.responsePayload(), answers: vm.answers)
+            SDKInstance.shared.surveyReporter.markSurveyCompleted(response: vm.responsePayload(), answers: vm.answers)
         } else {
-            SDKInstance.shared.markSurveyDismissed(
+            SDKInstance.shared.surveyReporter.markSurveyDismissed(
                 abandonedAtItem: vm.currentItemIndex,
                 answeredCount: vm.answers.values.filter { $0.isAnswered }.count
             )
@@ -217,7 +217,21 @@ private struct SurveySession: View {
                 visible && !vm.isComplete
                     && state.config.settings.display.type == .bottomSheet
             },
-            set: { presented in if !presented { finish(completed: false) } }
+            // As the nudge cover: SwiftUI clears this only when the system tears the cover down (the sheet's
+            // own drag/backdrop/close call `finish` directly), so it ends the survey as cancelled, not as
+            // the user's close. On the next turn, unless the survey already ended.
+            set: { presented in
+                guard !presented else { return }
+                let token = state.token
+                DispatchQueue.main.async {
+                    guard orchestrator.state?.token == token else { return }
+                    SDKInstance.shared.surveyReporter.markSurveyDismissed(
+                        abandonedAtItem: vm.currentItemIndex,
+                        answeredCount: vm.answers.values.filter { $0.isAnswered }.count,
+                        reason: .cancelled
+                    )
+                }
+            }
         )
     }
 }
@@ -749,8 +763,8 @@ private struct SurveyBody: View {
             Button {
                 // The welcome "Start" tap is the survey's start-engagement signal
                 // ("Digia Experience Clicked" / welcome_start).
-                SDKInstance.shared.reportSurveyWelcomeStart()
-                SDKInstance.shared.reportSurveyStartClicked()
+                SDKInstance.shared.surveyReporter.reportSurveyWelcomeStart()
+                SDKInstance.shared.surveyReporter.reportSurveyStartClicked()
                 welcomeDone = true
             } label: {
                 Text(cta.startLabel)
@@ -896,9 +910,9 @@ private struct SurveyBody: View {
                 onNext: {
                     if !block.type.isContent {
                         if let ans = vm.answers[node.id], ans.isAnswered {
-                            SDKInstance.shared.reportSurveyAnswered(stepId: node.id, answer: ans.toMap())
+                            SDKInstance.shared.surveyReporter.reportSurveyAnswered(stepId: node.id, answer: ans.toMap())
                         } else {
-                            SDKInstance.shared.reportSurveyQuestionSkipped(nodeId: node.id, itemIndex: vm.currentItemIndex)
+                            SDKInstance.shared.surveyReporter.reportSurveyQuestionSkipped(nodeId: node.id, itemIndex: vm.currentItemIndex)
                         }
                     }
                     reportCompletionIfResultIsNext()
@@ -914,8 +928,8 @@ private struct SurveyBody: View {
         switch block.type {
         case .welcome:
             Button {
-                SDKInstance.shared.reportSurveyWelcomeStart()
-                SDKInstance.shared.reportSurveyStartClicked()
+                SDKInstance.shared.surveyReporter.reportSurveyWelcomeStart()
+                SDKInstance.shared.surveyReporter.reportSurveyStartClicked()
                 vm.advance()
             } label: {
                 Text(cta.startLabel)
@@ -943,7 +957,7 @@ private struct SurveyBody: View {
                 .buttonStyle(.plain)
             }
         case .textMedia:
-            if !block.media.hasUrl { MediaPlaceholder() }
+            EmptyView()
         default:
             SurveyQuestionContent(
                 block: block,
@@ -952,7 +966,7 @@ private struct SurveyBody: View {
                 onAnswer: { vm.setAnswer(node.id, $0) }
             )
             .onAppear {
-                SDKInstance.shared.reportSurveyQuestionViewed(nodeId: node.id, itemIndex: vm.currentItemIndex)
+                SDKInstance.shared.surveyReporter.reportSurveyQuestionViewed(nodeId: node.id, itemIndex: vm.currentItemIndex)
             }
         }
     }
@@ -969,7 +983,7 @@ private struct SurveyBody: View {
             try? await Task.sleep(nanoseconds: 250_000_000)
             if Task.isCancelled { return }
             guard vm.currentNode?.id == node.id else { return }
-            SDKInstance.shared.reportSurveyAnswered(stepId: node.id, answer: ans.toMap())
+            SDKInstance.shared.surveyReporter.reportSurveyAnswered(stepId: node.id, answer: ans.toMap())
             reportCompletionIfResultIsNext()
             vm.advance()
         }
@@ -977,7 +991,7 @@ private struct SurveyBody: View {
 
     private func reportCompletionIfResultIsNext() {
         if !completionReported && vm.nextBlockIsResultPage() {
-            SDKInstance.shared.reportSurveyCompleted(response: vm.responsePayload(), answers: vm.answers)
+            SDKInstance.shared.surveyReporter.reportSurveyCompleted(response: vm.responsePayload(), answers: vm.answers)
             completionReported = true
         }
     }
@@ -1101,57 +1115,18 @@ private struct BlockTitleView: View {
 private struct BlockMediaImage: View {
     let media: BlockMedia
 
-    private var fit: MediaFit {
-        switch media.boxFit {
-        case "contain": return .contain
-        case "fill": return .fill
-        default: return .cover
-        }
-    }
-
     var body: some View {
         if media.hasUrl {
-            SurveyMediaImage(url: media.url, fit: fit, placeholder: media.placeholder)
+            MediaImage(
+                url: media.url,
+                fit: MediaFit(authored: media.boxFit),
+                blurHash: media.placeholder?.stillBlurHash
+            )
             .frame(height: 176)
             .frame(maxWidth: .infinity)
             .clipShape(RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).stroke(SurveyTokens.border, lineWidth: 1))
         }
-    }
-}
-
-/// A survey picture: the image wrapper over the survey's sunken fill, which shows until the
-/// picture draws (so a loading picture is a sunken box with its BlurHash on it, and a failed one the
-/// bare sunken box).
-struct SurveyMediaImage: View {
-    let url: String
-    let fit: MediaFit
-    let placeholder: ImagePlaceholder?
-    @State private var loaded = false
-
-    var body: some View {
-        ZStack {
-            if !loaded { SurveyTokens.surfaceSunken }
-            MediaImage(
-                url: url,
-                fit: fit,
-                blurHash: placeholder?.stillBlurHash,
-                onSuccess: { loaded = true },
-                errorContent: AnyView(Color.clear)
-            )
-        }
-        .onChange(of: url) { _ in loaded = false }
-    }
-}
-
-private struct MediaPlaceholder: View {
-    var body: some View {
-        Text("— image / video —")
-            .font(surveyFont(size: 12))
-            .foregroundColor(SurveyTokens.textTertiary)
-            .frame(maxWidth: .infinity)
-            .frame(height: 96)
-            .background(RoundedRectangle(cornerRadius: 10).fill(SurveyTokens.surfaceSunken))
     }
 }
 

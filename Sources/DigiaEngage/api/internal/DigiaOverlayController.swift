@@ -21,12 +21,19 @@ final class DigiaOverlayController: ObservableObject {
         didSet {
             nudgeAutoDismissTask?.cancel()
             nudgeAutoDismissTask = nil
+            nudgeImpressed = false
         }
     }
     private var nudgeAutoDismissTask: Task<Void, Never>?
+    /// Whether this presentation already reported its impression. SwiftUI can run
+    /// `onAppear` more than once for one presentation; Viewed is sent once.
+    var nudgeImpressed = false
     @Published private(set) var activeStoryOverlay: InlineStoryOverlayState?
     /// The classic inline story's own layer (the one `StoryLayer` every story opens in).
     private let storyLayer = StoryLayer()
+    /// The open gamification game, if any. Separate from `activeNudge`: a game
+    /// owns the surface through `GamePresenter`, not the nudge presentation.
+    @Published private(set) var activeGame: GamePresentation?
 
     var onAction: ((_ actionType: String, _ url: String, _ payload: CEPTriggerPayload) -> Bool)?
 
@@ -51,6 +58,21 @@ final class DigiaOverlayController: ObservableObject {
         activeNudge = nil
     }
 
+    /// Sets the game state. Impression/dismissal analytics are emitted by
+    /// ``SDKInstance``, not here — same split as `showNudge`.
+    func showGame(_ presentation: GamePresentation) {
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) {
+            activeGame = presentation
+        }
+    }
+
+    func dismissGame() {
+        guard activeGame != nil else { return }
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) {
+            activeGame = nil
+        }
+    }
+
     /// Starts on appearance and stays owned by this nudge when child views appear.
     /// Any authored auto-dismiss is honored on every surface. The dashboard
     /// authors it for full-screen nudges only; the SDK stays ready for more.
@@ -63,13 +85,19 @@ final class DigiaOverlayController: ObservableObject {
             do { try await Task.sleep(nanoseconds: nanoseconds) }
             catch { return }
             guard !Task.isCancelled, self?.activeNudge?.id == nudge.id else { return }
-            SDKInstance.shared.markNudgeDismissed(reason: .autoTimeout)
+            SDKInstance.shared.nudgeOrchestrator.markNudgeDismissed(reason: .autoTimeout)
         }
     }
 
+    /// Opens the story viewer, answering whether it was shown.
+    ///
+    /// The "story open" state is recorded only once the story layer began presenting: a story that
+    /// could not be shown (no screen to present from) would otherwise leave the SDK believing a story
+    /// is open with nothing on screen. That failure is recorded as `story_present_failed`.
+    @discardableResult
     func showStoryOverlay(
         config: InlineStoryConfig, initialIndex: Int, payload: CEPTriggerPayload, handover: StoryHandover? = nil
-    ) {
+    ) -> Bool {
         // A story already showing gives up any handover it never used.
         activeStoryOverlay?.handover?.release()
         let state = InlineStoryOverlayState(
@@ -79,10 +107,23 @@ final class DigiaOverlayController: ObservableObject {
             handover: handover
         )
         activeStoryOverlay = state
-        storyLayer.present(fadeIn: true, onEscape: { [weak self] in self?.dismissStoryOverlay() }) {
+        let presented = storyLayer.present(fadeIn: true, onEscape: { [weak self] in self?.dismissStoryOverlay() }) {
             InlineStoryOverlayContent(state: state)
                 .environment(\.digiaCampaignKey, state.payload.campaignKey)
         }
+        guard presented else {
+            storyLog.w(
+                "Story not shown — no screen to present from",
+                campaign: payload.campaignKey,
+                stage: .render,
+                reason: TimelineReason.storyPresentFailed,
+                extras: ["cause": "no screen to present from"]
+            )
+            state.handover?.release()
+            activeStoryOverlay = nil
+            return false
+        }
+        return true
     }
 
     func dismissStoryOverlay() {
@@ -91,4 +132,11 @@ final class DigiaOverlayController: ObservableObject {
         activeStoryOverlay = nil
         storyLayer.dismiss()
     }
+
+    /// The story viewer was taken down outside the SDK; only the state is left to clear.
+    func storyOverlayEnded() {
+        activeStoryOverlay = nil
+    }
 }
+
+private let storyLog = DigiaLogger()

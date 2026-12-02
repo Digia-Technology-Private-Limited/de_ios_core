@@ -1,49 +1,19 @@
 import SwiftUI
 import Combine
 import UIKit
-internal import SDWebImageSVGCoder
+internal import SDWebImageSwiftUI
 
-/// SVG data as a bitmap image, or nil when it is not a drawable SVG.
-///
-/// Without a pixel size the SVG coder returns a vector-backed image, which `Image(uiImage:)`
-/// draws as an empty box. Asking for a pixel size makes the coder rasterize it, like PNG and WebP.
-private func svgBitmap(from data: Data) -> UIImage? {
-    let coder = SDImageSVGCoder.shared
-    guard let vector = coder.decodedImage(with: data, options: nil),
-          vector.size.width > 0, vector.size.height > 0
-    else { return nil }
-    let scale = UIScreen.main.scale
-    let pixelSize = CGSize(width: vector.size.width * scale, height: vector.size.height * scale)
-    return coder.decodedImage(with: data, options: [.decodeThumbnailPixelSize: pixelSize]) ?? vector
-}
+/// The spotlight image is drawn by `MediaImage`; the guide shows only once it has drawn, and is
+/// dropped when it has not within this long.
+private let anchorlessImageLoadTimeout: TimeInterval = 3
 
+/// Warms the owned image cache `MediaImage` reads, so the next step's picture is ready when it starts.
 @MainActor
-private enum AnchorlessImageLoader {
-    private static let cache = NSCache<NSURL, UIImage>()
-    private static let imageLoadTimeout: TimeInterval = 3
-
-    /// On failure, returns the health cause from the HTTP status.
-    static func image(for url: URL) async -> (image: UIImage?, failureCause: String?) {
-        DigiaImagePipeline.configureIfNeeded()
-        if let cached = cache.object(forKey: url as NSURL) { return (cached, nil) }
-        var request = URLRequest(url: url)
-        request.timeoutInterval = imageLoadTimeout
-        request.setValue(DIGIA_IMAGE_USER_AGENT, forHTTPHeaderField: "User-Agent")
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              !Task.isCancelled
-        else { return (nil, nil) }
-        let status = (response as? HTTPURLResponse)?.statusCode
-        guard let status, (200..<300).contains(status),
-              let image = UIImage(data: data) ?? svgBitmap(from: data)
-        else { return (nil, mediaFailureCause(httpStatus: status)) }
-        cache.setObject(image, forKey: url as NSURL)
-        return (image, nil)
-    }
-
-    static func prefetch(_ url: URL?) {
-        guard let url else { return }
-        Task { _ = await image(for: url) }
-    }
+private func prefetchAnchorlessImage(_ url: URL?) {
+    guard let url else { return }
+    DigiaImagePipeline.configureIfNeeded()
+    DigiaImagePipeline.imagePrefetcher.prefetchURLs(
+        [url], options: MediaImage.loadOptions, context: MediaImage.loadContext, progress: nil, completed: nil)
 }
 
 @MainActor
@@ -72,7 +42,7 @@ struct GuideOverlayView: View {
                             : nil,
                         onAdvance: { SDKInstance.shared.advanceGuide() },
                         onOutsideTap: { SDKInstance.shared.advanceGuide(completesOnLast: false) },
-                        onDismiss: { SDKInstance.shared.dismissGuide() }
+                        onDismiss: { SDKInstance.shared.guideOrchestrator.dismissGuide() }
                     )
                     .environment(\.digiaVariables, state.variableContext)
                     .environment(\.digiaCampaignKey, state.payload.campaignKey)
@@ -81,7 +51,7 @@ struct GuideOverlayView: View {
                     EmptyView()
                 case let .failed(failure):
                     Color.clear.task(id: "\(state.token):\(state.campaign.id):\(state.stepIndex):\(failure.rawValue)") {
-                        SDKInstance.shared.reportGuideRenderFailure(
+                        SDKInstance.shared.guideOrchestrator.reportGuideRenderFailure(
                             failure,
                             guideToken: state.token,
                             stepIndex: state.stepIndex
@@ -166,10 +136,8 @@ private struct GuideStepOverlay: View {
     let onOutsideTap: () -> Void
     let onDismiss: () -> Void
 
-    @Environment(\.digiaCampaignKey) private var campaignKey
     @Environment(\.digiaVariables) private var variables
     @State private var bubbleSize: CGSize = .zero
-    @State private var targetImage: UIImage?
     @State private var imageLoaded = false
     @State private var delayElapsedForStep: Int?
 
@@ -192,6 +160,23 @@ private struct GuideStepOverlay: View {
                 width: max(0, geo.size.width - safeAreaInsets.left - safeAreaInsets.right),
                 height: max(0, geo.size.height - safeAreaInsets.top - safeAreaInsets.bottom)
             )
+            // The cutout the scrim holes out: the anchor plus its padding, in this overlay's
+            // coordinate space.
+            let cutoutRadius: CGFloat = !isAnchorless
+                ? CGFloat(config.overlay.cutout.cornerRadius) * canvasScale
+                : cornerRadius
+            let spotlightHole: CGRect = {
+                guard isSpotlight else { return .zero }
+                let pad = isAnchorless ? 0 : CGFloat(config.overlay.cutout.padding) * canvasScale
+                return anchorRect.insetBy(dx: -pad, dy: -pad)
+            }()
+            let passThroughTap = step.passThroughTap
+            let advanceOnTap = step.advanceOnTap
+            // Window coordinates: what a UIKit host's `hitTest` compares a touch against.
+            let overlayOrigin = geo.frame(in: .global).origin
+            let passThroughRect: CGRect? = isSpotlight && passThroughTap
+                ? spotlightHole.offsetBy(dx: overlayOrigin.x, dy: overlayOrigin.y)
+                : nil
             let arrowSize = CGFloat(config.bubble.arrow.size)
             let arrowVisible = config.bubble.arrow.visible
             let gap = CGFloat(config.bubble.calloutGap) * canvasScale
@@ -255,15 +240,19 @@ private struct GuideStepOverlay: View {
                     GuideSpotlightScrim(
                         anchorRect: anchorRect,
                         cutout: config.overlay.cutout,
-                        cornerRadius: !isAnchorless
-                            ? CGFloat(config.overlay.cutout.cornerRadius) * canvasScale
-                            : cornerRadius,
+                        cornerRadius: cutoutRadius,
                         isAnchorless: isAnchorless,
                         geometryScale: canvasScale,
                         color: guideColor(config.overlay.color, fallback: .black),
                         alpha: config.overlay.alpha
                     )
-                    .contentShape(Rectangle())
+                    // `passThroughTap` leaves the cutout out of the scrim's hit area, so the tap
+                    // reaches the highlighted widget; otherwise the scrim absorbs it.
+                    .scrimHitArea(
+                        hole: passThroughTap ? spotlightHole : nil,
+                        shape: config.overlay.cutout.shape,
+                        cornerRadius: cutoutRadius
+                    )
                     .onTapGesture {
                         if isAnchorless {
                             if config.outsideTapBehavior == .next { onAdvance() }
@@ -281,10 +270,19 @@ private struct GuideStepOverlay: View {
                         .ignoresSafeArea()
                 }
 
-                if let targetImage {
-                    Image(uiImage: targetImage)
-                    .resizable()
-                    .scaledToFill()
+                if let imageURL {
+                    // Hidden with the rest of the layer until the picture has drawn, so the
+                    // placeholder it shows while loading or after a failure is never seen.
+                    // `onSuccess` runs inside this view's own update when the image library
+                    // already holds the picture in memory (an SVG or animated one shown a second
+                    // time, or the next step's, warmed by the prefetch); a state write there is
+                    // dropped, the layer would stay hidden and the step be dropped at its limit.
+                    MediaImage(
+                        url: imageURL.absoluteString,
+                        fit: .cover,
+                        onSuccess: { DispatchQueue.main.async { imageLoaded = true } },
+                        onFailure: reportImageFailure
+                    )
                     .frame(width: anchorRect.width, height: anchorRect.height)
                     .clipShape(
                         GuideCutoutShape(
@@ -294,7 +292,31 @@ private struct GuideStepOverlay: View {
                                 : cornerRadius
                         )
                     )
+                    // Decoration over the cutout: it must not swallow a pass-through tap.
+                    .allowsHitTesting(!passThroughTap)
                     .position(x: anchorRect.midX, y: anchorRect.midY)
+                }
+
+                // `advanceOnTap` without `passThroughTap`: the cutout absorbs the tap but runs
+                // the outside-tap path. With both, the observer below does it instead.
+                if isSpotlight, advanceOnTap, !passThroughTap, !spotlightHole.isEmpty {
+                    Color.clear
+                        .frame(width: spotlightHole.width, height: spotlightHole.height)
+                        .contentShape(
+                            GuideCutoutShape(
+                                shape: config.overlay.cutout.shape,
+                                cornerRadius: cutoutRadius
+                            )
+                        )
+                        .position(x: spotlightHole.midX, y: spotlightHole.midY)
+                        .onTapGesture { onOutsideTap() }
+                }
+
+                // `advanceOnTap` with `passThroughTap`: the touch reaches the app and still
+                // advances, watched by a recognizer that never claims it.
+                if let passThroughRect, isPresentationReady, advanceOnTap {
+                    GuideCutoutTapObserver(windowRect: passThroughRect, onTap: onOutsideTap)
+                        .frame(width: 0, height: 0)
                 }
 
                 positionedBubble(
@@ -313,34 +335,24 @@ private struct GuideStepOverlay: View {
             .ignoresSafeArea()
             .opacity(isPresentationReady ? 1 : 0)
             .allowsHitTesting(isPresentationReady)
+            .onAppear { SDKInstance.shared.guideOrchestrator.tapInsidePassThroughRect = passThroughRect }
+            .onChange(of: passThroughRect) { rect in
+                SDKInstance.shared.guideOrchestrator.tapInsidePassThroughRect = rect
+            }
+            .onDisappear { SDKInstance.shared.guideOrchestrator.tapInsidePassThroughRect = nil }
         }
         .onAppear {
-            if isPresentationReady { SDKInstance.shared.reportGuideShown() }
+            if isPresentationReady { SDKInstance.shared.guideOrchestrator.reportGuideShown() }
         }
         .onChange(of: isPresentationReady) { ready in
-            if ready { SDKInstance.shared.reportGuideShown() }
+            if ready { SDKInstance.shared.guideOrchestrator.reportGuideShown() }
         }
         .task(id: imageURL) {
-            targetImage = nil
-            imageLoaded = false
-            guard let imageURL else { return }
-            AnchorlessImageLoader.prefetch(nextImageURL)
-            let loaded = await AnchorlessImageLoader.image(for: imageURL)
-            guard let decoded = loaded.image else {
-                guard !Task.isCancelled else { return }
-                if let cause = loaded.failureCause {
-                    MediaServices.current.reportHealth(campaignKey, .image, cause)
-                }
-                SDKInstance.shared.reportGuideRenderFailure(
-                    nil,
-                    guideToken: guideToken,
-                    stepIndex: stepIndex
-                )
-                return
-            }
-            guard !Task.isCancelled else { return }
-            targetImage = decoded
-            imageLoaded = true
+            guard imageURL != nil else { return }
+            prefetchAnchorlessImage(nextImageURL)
+            try? await Task.sleep(nanoseconds: UInt64(anchorlessImageLoadTimeout * 1_000_000_000))
+            guard !Task.isCancelled, !imageLoaded else { return }
+            reportImageFailure()
         }
         .task(id: stepIndex) {
             delayElapsedForStep = nil
@@ -363,6 +375,14 @@ private struct GuideStepOverlay: View {
                 onOutsideTap()
             }
         }
+    }
+
+    private func reportImageFailure() {
+        SDKInstance.shared.guideOrchestrator.reportGuideRenderFailure(
+            nil,
+            guideToken: guideToken,
+            stepIndex: stepIndex
+        )
     }
 
     @ViewBuilder
@@ -432,7 +452,7 @@ private struct GuideStepOverlay: View {
 
     private func handleCanvasAction(_ request: CampaignCanvasActionRequest) {
         let reportedAction = request.actions.first?.resolved(with: variables)
-        SDKInstance.shared.reportGuideStepClicked(
+        SDKInstance.shared.guideOrchestrator.reportGuideStepClicked(
             actionType: reportedAction?.analyticsType,
             actionUrl: reportedAction?.analyticsURL,
             ctaLabel: request.label ?? request.elementId,
@@ -702,6 +722,121 @@ private struct GuideSpotlightScrim: View {
                     )
                 }
             }
+        }
+    }
+}
+
+/// The scrim's whole area, or that area minus the cutout, for a step with `passThroughTap`.
+private struct GuideScrimOutsideShape: Shape {
+    let hole: CGRect
+    let shape: String
+    let cornerRadius: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path(rect)
+        path.addPath(GuideCutoutShape(shape: shape, cornerRadius: cornerRadius).path(in: hole))
+        return path
+    }
+}
+
+private extension View {
+    /// The scrim hit area, with the cutout left out when `hole` is given (even-odd fill).
+    @ViewBuilder
+    func scrimHitArea(hole: CGRect?, shape: String, cornerRadius: CGFloat) -> some View {
+        if let hole {
+            contentShape(GuideScrimOutsideShape(hole: hole, shape: shape, cornerRadius: cornerRadius), eoFill: true)
+        } else {
+            contentShape(Rectangle())
+        }
+    }
+}
+
+/// Watches a tap inside a pass-through cutout without taking it, for a step with both
+/// `passThroughTap` and `advanceOnTap`: the recognizer is attached to the window, so no view has
+/// to be hit, and it neither cancels the app's touches nor delays their end.
+private struct GuideCutoutTapObserver: UIViewRepresentable {
+    let windowRect: CGRect
+    let onTap: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(windowRect: windowRect, onTap: onTap)
+    }
+
+    func makeUIView(context: Context) -> ObserverView {
+        let view = ObserverView()
+        view.isUserInteractionEnabled = false
+        view.onWindowChange = { [weak coordinator = context.coordinator] window in
+            coordinator?.attach(to: window)
+        }
+        return view
+    }
+
+    func updateUIView(_ uiView: ObserverView, context: Context) {
+        context.coordinator.windowRect = windowRect
+        context.coordinator.onTap = onTap
+        context.coordinator.attach(to: uiView.window)
+    }
+
+    static func dismantleUIView(_ uiView: ObserverView, coordinator: Coordinator) {
+        coordinator.detach()
+    }
+
+    final class ObserverView: UIView {
+        var onWindowChange: ((UIWindow?) -> Void)?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            onWindowChange?(window)
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var windowRect: CGRect
+        var onTap: () -> Void
+        private weak var window: UIWindow?
+        private var recognizer: UITapGestureRecognizer?
+
+        init(windowRect: CGRect, onTap: @escaping () -> Void) {
+            self.windowRect = windowRect
+            self.onTap = onTap
+        }
+
+        func attach(to window: UIWindow?) {
+            guard let window, window !== self.window else { return }
+            detach()
+            let recognizer = UITapGestureRecognizer(target: self, action: #selector(handleTap))
+            recognizer.cancelsTouchesInView = false
+            recognizer.delaysTouchesEnded = false
+            recognizer.delegate = self
+            window.addGestureRecognizer(recognizer)
+            self.window = window
+            self.recognizer = recognizer
+        }
+
+        func detach() {
+            if let recognizer { window?.removeGestureRecognizer(recognizer) }
+            recognizer = nil
+            window = nil
+        }
+
+        @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {
+            guard let view = recognizer.view, windowRect.contains(recognizer.location(in: view)) else { return }
+            onTap()
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard let view = gestureRecognizer.view else { return false }
+            return windowRect.contains(touch.location(in: view))
+        }
+
+        /// The app's own control may recognize the same tap; both must run, because this one only
+        /// observes it and never claims the touch.
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+        ) -> Bool {
+            true
         }
     }
 }

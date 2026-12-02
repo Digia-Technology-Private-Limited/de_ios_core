@@ -151,17 +151,10 @@ struct MediaVideo: View {
     func stillView(_ still: MediaVideoStill) -> some View {
         switch still {
         case let .thumbnail(thumbnail):
-            MediaImage(
-                url: thumbnail, fit: fit, blurHash: blurHash,
-                errorContent: AnyView(MediaStill(fit: fit, blurHash: blurHash)))
+            // A failed thumbnail keeps its BlurHash, or draws nothing (MediaImage's rule).
+            MediaImage(url: thumbnail, fit: fit, blurHash: blurHash)
         case let .blurHash(hash):
-            if let image = BlurHashCache.image(for: hash, size: BlurHashPlaceholderView.decodeSize) {
-                if let mode = fit.contentMode {
-                    Image(uiImage: image).resizable().aspectRatio(contentMode: mode)
-                } else {
-                    Image(uiImage: image).resizable()
-                }
-            }
+            MediaStill(fit: fit, blurHash: hash)
         case .backdrop:
             EmptyView()
         }

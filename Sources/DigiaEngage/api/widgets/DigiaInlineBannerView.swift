@@ -45,14 +45,11 @@ struct DigiaInlineBannerView: View {
     }
 
     private var image: some View {
-        ZStack {
-            Color(red: 241 / 255, green: 241 / 255, blue: 245 / 255)
-            MediaImage(
-                url: interpolate(config.image.url, context: variables),
-                fit: MediaFit(rawValue: config.image.boxFit.rawValue) ?? .cover,
-                blurHash: config.image.placeholder?.stillBlurHash
-            )
-        }
+        MediaImage(
+            url: interpolate(config.image.url, context: variables),
+            fit: MediaFit(authored: config.image.boxFit.rawValue),
+            blurHash: config.image.placeholder?.stillBlurHash
+        )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipShape(RoundedRectangle(cornerRadius: config.image.cornerRadius))
     }
@@ -60,7 +57,7 @@ struct DigiaInlineBannerView: View {
     private func handleTap() {
         let tappable = actions
         let reportedAction = tappable.first?.resolved(with: variables)
-        SDKInstance.shared.reportBannerClicked(payload: payload, action: reportedAction)
+        SDKInstance.shared.inlineReporter.reportBannerClicked(payload: payload, action: reportedAction)
         Task {
             await SDKInstance.shared.executeActionFlow(
                 tappable,

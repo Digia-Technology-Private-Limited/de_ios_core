@@ -34,6 +34,9 @@ struct FloaterOverlayView: View {
     var body: some View {
         if let state = orchestrator.state, !orchestrator.awaitingMedia {
             FloaterSessionView(state: state, orchestrator: orchestrator)
+                // The media's health reports carry this key; the expanded content sets it again
+                // for itself below.
+                .environment(\.digiaCampaignKey, state.payload.campaignKey)
                 .id(state.token)
                 // Full-bleed in both states, and placed inside the real window insets below, as
                 // the story floater is. Respecting the container's safe area as well inset the
@@ -279,7 +282,7 @@ private struct FloaterSessionView: View {
                         muted: orchestrator.muted,
                         cover: !expanded || config.expanded.cover,
                         resolvedUrl: state.resolvedMediaUrl,
-                        preloadedImage: orchestrator.preloadedImage
+                        lottieSource: orchestrator.lottieSource
                     )
                     .environment(\.digiaCampaignKey, state.campaign.campaignKey)
                     .allowsHitTesting(false)
@@ -399,7 +402,7 @@ private struct FloaterSessionView: View {
         // A window whose player another video took plays again on a tap, expanding or not.
         if !config.behavior.tapExpands { orchestrator.showVideoAgainIfLost() }
         guard !expanded, config.behavior.tapExpands, !orchestrator.closing else { return }
-        SDKInstance.shared.reportFloaterClicked(
+        SDKInstance.shared.pipReporter.reportFloaterClicked(
             elementId: "pip_media", actionType: "expand", ctaRole: "primary"
         )
         orchestrator.expand()
@@ -511,7 +514,7 @@ private func performFloaterCanvasAction(
     _ request: CampaignCanvasActionRequest, state: ActiveFloaterState
 ) {
     let resolvedAction = request.actions.first?.resolved(with: state.variableContext)
-    SDKInstance.shared.reportFloaterStepClicked(
+    SDKInstance.shared.pipReporter.reportFloaterStepClicked(
         elementId: request.elementId, ctaLabel: request.label ?? "",
         actionType: resolvedAction?.analyticsType, actionUrl: resolvedAction?.analyticsURL
     )
@@ -613,7 +616,7 @@ private struct FloaterChromeView: View {
         FloaterChromePill(size: expandedIconSize) {
             if config.controls.showCollapse {
                 FloaterChromeIcon(glyph: .fullscreenExit, size: expandedIconSize) {
-                    SDKInstance.shared.reportFloaterClicked(
+                    SDKInstance.shared.pipReporter.reportFloaterClicked(
                         elementId: "pip_collapse", actionType: "collapse", ctaRole: "secondary"
                     )
                     orchestrator.collapse()
@@ -673,7 +676,7 @@ private struct FloaterChromeView: View {
                 if config.controls.showExpand, config.behavior.tapExpands {
                     FloaterChromePill(size: collapsedIconSize) {
                         FloaterChromeIcon(glyph: .fullscreen, size: collapsedIconSize) {
-                            SDKInstance.shared.reportFloaterClicked(
+                            SDKInstance.shared.pipReporter.reportFloaterClicked(
                                 elementId: "pip_expand", actionType: "expand", ctaRole: "primary"
                             )
                             orchestrator.expand()
@@ -713,7 +716,7 @@ private struct FloaterMuteButton: View {
     var body: some View {
         FloaterChromeIcon(glyph: orchestrator.muted ? .volumeOff : .volumeUp, size: size) {
             let willMute = !orchestrator.muted
-            SDKInstance.shared.reportFloaterClicked(
+            SDKInstance.shared.pipReporter.reportFloaterClicked(
                 elementId: willMute ? "pip_mute" : "pip_unmute",
                 actionType: willMute ? "mute" : "unmute", ctaRole: "secondary"
             )
@@ -728,7 +731,7 @@ private struct FloaterPlayPauseButton: View {
 
     var body: some View {
         FloaterChromeIcon(glyph: orchestrator.isPlaying ? .pause : .play, size: size) {
-            SDKInstance.shared.reportFloaterClicked(
+            SDKInstance.shared.pipReporter.reportFloaterClicked(
                 elementId: orchestrator.isPlaying ? "pip_pause" : "pip_play",
                 actionType: orchestrator.isPlaying ? "pause" : "play", ctaRole: "secondary"
             )

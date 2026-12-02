@@ -48,10 +48,32 @@ struct TimelineWireStringsTests {
         #expect(TimelineReason.unsupportedActionType.wire == "unsupported_action_type")
         #expect(TimelineReason.mediaLoadFailed.wire == "media_load_failed")
         #expect(TimelineReason.videoDecoderBusy.wire == "video_decoder_busy")
+        #expect(TimelineReason.hostTeardown.wire == "host_teardown")
+        #expect(TimelineReason.storyPresentFailed.wire == "story_present_failed")
         #expect(TimelineReason.actionHandlerMissing.wire == "action_handler_missing")
         #expect(TimelineReason.surveySubmissionFailed.wire == "survey_submission_failed")
+        #expect(TimelineReason.appEventInvalid.wire == "app_event_invalid")
+        #expect(TimelineReason.appEventRateLimited.wire == "app_event_rate_limited")
+        #expect(TimelineReason.appEventBlocked.wire == "app_event_blocked")
+        #expect(TimelineReason.appEventQueueFull.wire == "app_event_queue_full")
+        #expect(TimelineReason.userHashUnverified.wire == "user_hash_unverified")
+        #expect(TimelineReason.userContextFailed.wire == "user_context_failed")
+        #expect(TimelineReason.ruleFired.wire == "rule_fired")
+        #expect(TimelineReason.unsupportedFeature.wire == "unsupported_feature")
+        #expect(TimelineReason.malformedRule.wire == "malformed_rule")
+        #expect(TimelineReason.gatedTriggerExpired.wire == "gated_trigger_expired")
+        #expect(TimelineReason.conditionFailed.wire == "condition_failed")
+        #expect(TimelineReason.notOnTargetScreen.wire == "not_on_target_screen")
+        #expect(TimelineReason.notInAudience.wire == "not_in_audience")
+        #expect(TimelineReason.capped.wire == "capped")
+        #expect(TimelineReason.lowerPriority.wire == "lower_priority")
+        #expect(TimelineReason.waitStarted.wire == "wait_started")
+        #expect(TimelineReason.waitInProgress.wire == "wait_in_progress")
+        #expect(TimelineReason.internalError.wire == "internal_error")
+        #expect(TimelineReason.waitCancelled.wire == "wait_cancelled")
+        #expect(TimelineReason.waitEnded.wire == "wait_ended")
         #expect(CEPPluginReason.bridgeUnavailable.wire == "cep_bridge_unavailable")
-        #expect(TimelineReason.allCases.count == 25)
+        #expect(TimelineReason.allCases.count == 47)
     }
 
     /// The delivery enums *are* the timeline's reasons for a delivery — no
@@ -85,6 +107,7 @@ struct TimelineWireStringsTests {
                 "fetch_failed_auth",
                 "invalid_config",
                 "missing_variable",
+                "variable_type_mismatch",
                 "not_ready",
                 "initialization_failed",
                 "surface_busy",
@@ -99,12 +122,24 @@ struct TimelineWireStringsTests {
                 "media_load_failed",
                 "video_decoder_busy",
                 "cep_bridge_unavailable",
+                "internal_error",
+                "user_hash_unverified",
+                "unsupported_feature",
+                "malformed_rule",
+                "gated_trigger_expired",
+                "app_event_invalid",
+                "app_event_rate_limited",
+                "app_event_blocked",
+                "app_event_queue_full",
+                "digia_managed",
+                "story_present_failed",
             ])
     }
 
     @Test("HealthReasons detail-key projections")
     func healthReasonsDetailKeys() {
         #expect(HealthReasons.detailKeys["timeout"] == ["surface_kind"])
+        #expect(HealthReasons.detailKeys["story_present_failed"] == ["cause"])
         #expect(HealthReasons.detailKeys["pending_expired"] == ["cep"])
         #expect(HealthReasons.detailKeys["superseded"] == ["cep"])
         #expect(HealthReasons.detailKeys["unknown_campaign_key"] == [])
@@ -128,6 +163,15 @@ struct TimelineWireStringsTests {
         #expect(HealthReasons.detailKeys["media_load_failed"] == ["media_kind", "cause"])
         #expect(HealthReasons.detailKeys["video_decoder_busy"] == ["device_class", "media_performance_class", "live_players", "replaced"])
         #expect(HealthReasons.detailKeys["cep_bridge_unavailable"] == ["selector"])
+        #expect(HealthReasons.detailKeys["internal_error"] == ["exception_class"])
+        #expect(HealthReasons.detailKeys["user_hash_unverified"] == ["cause"])
+        #expect(HealthReasons.detailKeys["unsupported_feature"] == ["feature"])
+        #expect(HealthReasons.detailKeys["malformed_rule"] == ["exception_class"])
+        #expect(HealthReasons.detailKeys["app_event_invalid"] == ["event_name"])
+        #expect(HealthReasons.detailKeys["app_event_rate_limited"] == [])
+        #expect(HealthReasons.detailKeys["app_event_blocked"] == [])
+        #expect(HealthReasons.detailKeys["app_event_queue_full"] == [])
+        #expect(HealthReasons.detailKeys["digia_managed"] == [])
         // Every allowlisted reason has an explicit projection, even if empty —
         // an absent entry and an empty list must never be conflated.
         for reason in HealthReasons.reasons {
@@ -140,6 +184,8 @@ struct TimelineWireStringsTests {
         #expect(HealthReasons.campaignlessReasons == [
             "design_tokens_unreadable", "fetch_failed_auth", "fetch_failed_response",
             "plugin_not_registered", "video_decoder_busy",
+            "plugin_not_registered", "user_hash_unverified", "app_event_invalid",
+            "app_event_rate_limited", "app_event_blocked", "app_event_queue_full",
         ])
         #expect(HealthReasons.dedupExtraKeys == [
             "unknown_design_token": ["token"],
@@ -151,6 +197,9 @@ struct TimelineWireStringsTests {
             "action_handler_missing": ["action_type"],
             "cep_bridge_unavailable": ["selector"],
             "media_load_failed": ["media_kind", "cause"],
+            "internal_error": ["exception_class"],
+            "gated_trigger_expired": ["signal"],
+            "user_hash_unverified": ["cause", "user_ref"],
         ])
         #expect(HealthReasons.liveTestBlockerKey == "blocking_live_test")
     }

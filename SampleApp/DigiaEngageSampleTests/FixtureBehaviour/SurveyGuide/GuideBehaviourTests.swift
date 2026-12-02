@@ -145,6 +145,7 @@ struct GuideBehaviourTests {
     private func showAnchorless(_ path: String) async throws -> SdkHarness {
         SGCropProtocol.failing = "anchorless_crop_missing_404"
         URLProtocol.registerClass(SGCropProtocol.self)
+        routeImageDownloader(through: SGCropProtocol.self)
         let campaign = try httpsCrops(loadCampaign(path))
         let sdk = try await SdkHarness.start(campaign)
         try sdk.mount { GuideAnchorsScreenSG() }
@@ -167,6 +168,7 @@ struct GuideBehaviourTests {
     private func endAnchorless(_ sdk: SdkHarness) {
         sdk.tearDown()
         URLProtocol.unregisterClass(SGCropProtocol.self)
+        unrouteImageDownloader(SGCropProtocol.self)
     }
 
     // Fails if: guide_overlay_view.swift stops reporting `reportGuideRenderFailure` when the crop
@@ -245,6 +247,30 @@ struct GuideBehaviourTests {
     func outsideTapEndsSpotlight() async throws {
         let sdk = try await show("\(Self.spotlights)outside_dismiss.json")
         defer { sdk.tearDown() }
+        try await waitShowing(sdk, "Tap Outside to Dismiss Spotlight")
+        try await settleStep(sdk)
+
+        try tapScrim(sdk)
+
+        try await sdk.waitUntil("the spotlight is gone") { !sdk.isShowing("Tap Outside to Dismiss Spotlight") }
+        #expect(SDKInstance.shared.guideOrchestrator.state == nil)
+    }
+
+    // Fails if: NudgeOverlayView.swift's `CoverAnchor` takes touches again (`isUserInteractionEnabled`).
+    // Under `Digia.attach(to:)` that full-size view sits above the guide layer and swallows the tap.
+    @Test("under attach, a tap outside ends a one-step spotlight guide")
+    func outsideTapEndsSpotlightUnderAttach() async throws {
+        let path = "\(Self.spotlights)outside_dismiss.json"
+        let sdk = try await SdkHarness.start(loadCampaign(path))
+        defer { sdk.tearDown() }
+        let window = ComponentTestHost.makeWindow(frame: CGRect(origin: .zero, size: SdkHarness.screen))
+        window.rootViewController = UIHostingController(rootView: GuideAnchorsScreenSG())
+        window.makeKeyAndVisible()
+        sdk.window = window
+        Digia.attach(to: window)
+        try await sdk.settle(0.5)
+        sdk.setCurrentScreen("home")
+        try sdk.deliver(keyOf(try loadCampaign(path)))
         try await waitShowing(sdk, "Tap Outside to Dismiss Spotlight")
         try await settleStep(sdk)
 
