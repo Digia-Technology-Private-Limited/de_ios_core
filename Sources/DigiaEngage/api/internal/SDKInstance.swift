@@ -1888,6 +1888,12 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             return
         }
 
+        // A splash shows through its own module, not the router: it has no trigger and no rule.
+        if campaign.splashConfig != nil {
+            routeSplashLiveTest(invocation, campaignJson: campaignJson, reporter: reporter)
+            return
+        }
+
         let supportsLiveTest: Bool
         switch campaign.config {
         case .guide, .floater, .floaterStory,
@@ -1895,7 +1901,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             supportsLiveTest = true
         case .banner, .story: supportsLiveTest = false
         case .unsupported: supportsLiveTest = false
-        // Handled by the splash branch below, before this switch is reached.
+        // Handled above, before this switch is reached.
         case .splash: supportsLiveTest = false
         }
         guard supportsLiveTest else {
@@ -1974,6 +1980,23 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
                 self.guideOrchestrator.guideCompletionFired = false
             }
             self.dismissSurfaces(for: payload)
+        }
+    }
+
+    private func routeSplashLiveTest(
+        _ invocation: LiveTestInvocation, campaignJson: [String: Any], reporter: LiveTestAckReporter
+    ) {
+        let designTokens = currentBundle?.rawDesignTokens
+        let themeMode = config?.themeMode ?? .auto
+        let fontFamily = config?.fontFamily
+        let id = invocation.testInvocationId
+        Task { @MainActor in
+            let result = await SplashController.shared.showNow(
+                campaign: campaignJson, designTokens: designTokens, themeMode: themeMode, fontFamily: fontFamily,
+                onShown: { reporter.postShown(id) })
+            if case .failure(let failure) = result {
+                reporter.postFailed(id, code: failure.code, message: failure.message)
+            }
         }
     }
 

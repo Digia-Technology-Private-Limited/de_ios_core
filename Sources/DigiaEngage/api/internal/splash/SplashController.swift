@@ -57,6 +57,8 @@ final class SplashController {
 
     /// Where selection reads the live bundle, user and settings from. Set by `SDKInstance`; nil until it has a bundle.
     var selectionInputs: (@MainActor () -> SplashSelectionInputs?)?
+    /// The live-test `shown` ack, sent once at the first draw of an immediate test show.
+    var liveTestShown: (@MainActor () -> Void)?
     var isSelecting = false
     var selectionRerun = false
 
@@ -147,8 +149,20 @@ final class SplashController {
         if let scene { watch(scene) }
     }
 
+    func parseForLiveTest(_ loaded: SplashLoaded) -> SplashConfig? { parse(loaded) }
+
+    /// Shows a live test now. The test slot stays, so the next cold start shows it once more.
+    func showTest(loaded: SplashLoaded, config: SplashConfig, scene: UIWindowScene?) {
+        guard #available(iOS 17, *) else { return }
+        present(loaded: loaded, config: config, scene: scene, isTest: true, startedAt: clock())
+    }
+
     private func firstDraw(sinceWindowMs: Int) {
         guard phase == .showing, current != nil else { return }
+        if let ack = liveTestShown {
+            liveTestShown = nil
+            ack()
+        }
         let now = clock()
         timeline?.firstDraw(at: now)
         current?.firstDrawAt = Date()
