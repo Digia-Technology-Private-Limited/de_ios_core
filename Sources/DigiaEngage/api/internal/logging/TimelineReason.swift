@@ -174,6 +174,8 @@ enum TimelineReason: String, CaseIterable, DiagnosticReason {
     /// Campaign media could not load (4xx, invalid URL, or undecodable).
     case mediaLoadFailed = "media_load_failed"
 
+    /// A video's player failed because no hardware decoder was free.
+    case videoDecoderBusy = "video_decoder_busy"
     /// The app replaced its window's root view controller, which took Digia's attached layer, and the
     /// campaign drawn in it, off the screen. The campaign is ended.
     case hostTeardown = "host_teardown"
