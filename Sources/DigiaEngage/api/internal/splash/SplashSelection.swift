@@ -56,6 +56,11 @@ extension SplashController {
         let stored = store.entry(.chosen).map {
             SplashCachePlan.Stored(id: $0.id, updatedAt: $0.updatedAt, ownerUserId: $0.ownerUserId)
         }
+        if inputs.deferSelection {
+            log.i("Splash selection deferred — the audience list is not known yet", stage: .fetch,
+                  reason: TimelineReason.splashSelectionDeferred)
+            return
+        }
         switch SplashCachePlan.decide(
             winner: winner, stored: stored, ownerNow: inputs.userId, deferSelection: inputs.deferSelection)
         {
@@ -93,33 +98,83 @@ extension SplashController {
         case .failure(let failure):
             log.w("Splash download failed — keeping the previous splash (cause=\(String(describing: failure)))",
                   campaign: winner.campaignKey, stage: .fetch, reason: TimelineReason.splashDownloadFailed,
-                  extras: ["cause": String(describing: failure)])
+                  extras: ["why": failure.why])
         }
     }
 }
 
 /// Downloads splash media with a plain session, not the SDK's network client: the client adds the
 /// SDK's headers to every request, and media sits on hosts the app's author chose.
+///
+/// Rejects early from `Content-Length` when the server sends it, and otherwise stops streaming the
+/// moment the body passes the per-file cap, so a huge file is never held or downloaded to the end.
 enum SplashDownloader {
-    private static let session: URLSession = {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 30
-        configuration.timeoutIntervalForResource = 60
-        return URLSession(configuration: configuration)
-    }()
-
-    struct BadResponse: Error {}
-
     @Sendable static func download(_ urlString: String) async throws -> Data {
         guard let url = URL(string: urlString), ["http", "https"].contains(url.scheme?.lowercased()) else {
-            throw BadResponse()
+            throw SplashDownloadError.badResponse
         }
-        let (file, response) = try await session.download(from: url)
-        defer { try? FileManager.default.removeItem(at: file) }
-        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else { throw BadResponse() }
-        let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.intValue ?? 0
-        // Past the cap the store refuses it; reading 10 MiB more than needed is not worth it.
-        if size > SplashStore.perFileMaxBytes { return Data(count: SplashStore.perFileMaxBytes + 1) }
-        return try Data(contentsOf: file)
+        let fetch = SplashFetch(cap: SplashStore.perFileMaxBytes)
+        return try await fetch.run(url)
+    }
+}
+
+private final class SplashFetch: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let cap: Int
+    private var data = Data()
+    private var continuation: CheckedContinuation<Data, Error>?
+    private var failure: SplashDownloadError?
+    private var session: URLSession?
+
+    init(cap: Int) { self.cap = cap }
+
+    func run(_ url: URL) async throws -> Data {
+        try await withCheckedThrowingContinuation { continuation in
+            self.continuation = continuation
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.timeoutIntervalForRequest = 30
+            configuration.timeoutIntervalForResource = 60
+            let session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
+            self.session = session
+            session.dataTask(with: url).resume()
+        }
+    }
+
+    func urlSession(
+        _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            failure = .badResponse
+            completionHandler(.cancel)
+            return
+        }
+        // -1 when the length is unknown: then the stream is cut at the cap instead.
+        if http.expectedContentLength > Int64(cap) {
+            failure = .tooBig
+            completionHandler(.cancel)
+            return
+        }
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive chunk: Data) {
+        data.append(chunk)
+        if data.count > cap {
+            failure = .tooBig
+            dataTask.cancel()
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        session.finishTasksAndInvalidate()
+        guard let continuation else { return }
+        self.continuation = nil
+        if let failure {
+            continuation.resume(throwing: failure)
+        } else if error != nil {
+            continuation.resume(throwing: SplashDownloadError.network)
+        } else {
+            continuation.resume(returning: data)
+        }
     }
 }

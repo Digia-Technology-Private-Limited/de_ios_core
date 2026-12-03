@@ -4,6 +4,15 @@ import Foundation
 /// The SDK's one logging style — see ``DigiaLogger``.
 private let log = DigiaLogger()
 
+/// Why a download did not give a file. The downloader throws it; the store maps it onto a publish failure.
+enum SplashDownloadError: Error, Equatable {
+    /// Over the per-file cap, known from the response header or reached while streaming.
+    case tooBig
+    /// A non-2xx status, or a response that is not HTTP.
+    case badResponse
+    case network
+}
+
 /// What the cache remembers about one splash. The canvas config itself sits in a file next to the
 /// assets; the manifest holds only this small value.
 struct SplashEntry: Codable, Equatable, Sendable {
@@ -120,9 +129,20 @@ final class SplashStore: @unchecked Sendable {
 
     enum PublishFailure: Error, Equatable {
         case downloadFailed(String)
+        case badResponse(String)
         case fileOverCap(String)
         case totalOverCap
         case io
+
+        /// The `why` of the `splash_download_failed` log line. A disk failure counts as `network`: the
+        /// vocabulary has no other cause for a download that did not complete.
+        var why: String {
+            switch self {
+            case .fileOverCap, .totalOverCap: return "too_big"
+            case .badResponse: return "bad_response"
+            case .downloadFailed, .io: return "network"
+            }
+        }
     }
 
     /// Downloads what is missing, writes the config, then points the slot at the new entry.
@@ -154,12 +174,19 @@ final class SplashStore: @unchecked Sendable {
             let file = assetsDir.appendingPathComponent(name)
             if !Self.isCompleteFile(file) {
                 let data: Data
-                do { data = try await download(url) } catch {
+                do { data = try await download(url) } catch let error as SplashDownloadError {
+                    log.w("Splash asset download failed (url=\(url), cause=\(error))")
+                    switch error {
+                    case .tooBig: return .failure(.fileOverCap(url))
+                    case .badResponse: return .failure(.badResponse(url))
+                    case .network: return .failure(.downloadFailed(url))
+                    }
+                } catch {
                     log.w("Splash asset download failed (url=\(url))")
                     return .failure(.downloadFailed(url))
                 }
                 if data.count > Self.perFileMaxBytes { return .failure(.fileOverCap(url)) }
-                if data.isEmpty { return .failure(.downloadFailed(url)) }
+                if data.isEmpty { return .failure(.badResponse(url)) }
                 do { try data.write(to: file, options: .atomic) } catch { return .failure(.io) }
             }
             let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.intValue ?? 0

@@ -106,6 +106,26 @@ struct SplashStoreTests {
         #expect(other.entry(.chosen) == nil)
     }
 
+    @Test("a typed download error maps onto the publish failure and its log value")
+    func downloadErrorMapping() async {
+        // Guards the catch in publish: too big, bad response and network stay three different causes.
+        let cases: [(SplashDownloadError, SplashStore.PublishFailure, String)] = [
+            (.tooBig, .fileOverCap("https://x.test/a.png"), "too_big"),
+            (.badResponse, .badResponse("https://x.test/a.png"), "bad_response"),
+            (.network, .downloadFailed("https://x.test/a.png"), "network"),
+        ]
+        for (error, expected, why) in cases {
+            let (store, _, _) = makeStore()
+            let result = await store.publish(
+                slot: .chosen, entry: entry(), campaignJSON: json(campaign(["https://x.test/a.png"])),
+                designTokensJSON: nil
+            ) { _ in throw error }
+            #expect(result == .failure(expected))
+            #expect(expected.why == why)
+            #expect(store.entry(.chosen) == nil)
+        }
+    }
+
     @Test("a total over 30 MiB publishes nothing and keeps the previous entry")
     func totalCap() async throws {
         // Guards totalMaxBytes: three 10 MiB files fit, a fourth does not.
