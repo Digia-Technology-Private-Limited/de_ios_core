@@ -45,6 +45,8 @@ final class SplashController {
     private var splashWindow: AnyObject?  // SplashWindow, held untyped so this class needs no availability mark
     private let audio = SplashAudioSession()
     private var timerToken = 0
+    private var gate = SplashReadyGate()
+    private var reporter: SplashGateReporter?
     private var sceneObserver: NSObjectProtocol?
 
     // The handle's state exists before any splash does: the app may call `beginAppLoading` first.
@@ -161,8 +163,16 @@ final class SplashController {
         if hasVideo { audio.activateAmbient() }
         let window = SplashWindow()
         splashWindow = window
+        gate = SplashReadyGate()
+        let reporter = SplashGateReporter()
+        reporter.onRegister = { [weak self] id in self?.gate.register(id) }
+        reporter.onReady = { [weak self] id in
+            self?.gate.markReady(id)
+            self?.evaluateReveal()
+        }
+        self.reporter = reporter
         phase = .showing
-        window.present(config: config, campaignKey: loaded.entry.campaignKey, scene: scene) { [weak self] in
+        window.present(config: config, campaignKey: loaded.entry.campaignKey, gate: reporter, scene: scene) { [weak self] in
             guard let self else { return }
             self.firstDraw(sinceWindowMs: self.clock() - startedAt)
         }
@@ -195,7 +205,40 @@ final class SplashController {
             campaign: current?.key, stage: .render, reason: TimelineReason.splashShown,
             extras: ["window_to_first_frame_ms": String(sinceWindowMs)])
         if let ctx = current, !ctx.isTest { emit(SplashEvent.Viewed(), ctx, at: Date()) }
+        gate.markDrawn()
+        evaluateReveal()
+        scheduleGateCap()
         schedule()
+    }
+
+    /// Fades the content in once the gate says so. `duration` counts from here; `maxWait` still counts from the first draw.
+    private func evaluateReveal() {
+        guard phase == .showing, let ctx = current, let drawn = ctx.firstDrawClockMs,
+            timeline?.revealedAt == nil else { return }
+        let now = clock()
+        guard let reason = gate.revealReason(drawnAt: drawn, now: now) else { return }
+        timeline?.reveal(at: now)
+        let waitMs = now - drawn
+        log.i(
+            "Splash content shown (reason=\(reason.rawValue), waitMs=\(waitMs))",
+            campaign: ctx.key, stage: .render, reason: TimelineReason.splashContentShown,
+            extras: ["reason": reason.rawValue, "waitMs": String(waitMs)])
+        reporter?.reveal()
+        schedule()
+    }
+
+    /// Looks again at the gate cap. The timer can fire a hair early, so it re-arms until the reveal happens.
+    private func scheduleGateCap() {
+        guard phase == .showing, timeline?.revealedAt == nil, let drawn = current?.firstDrawClockMs else { return }
+        let impression = current?.impressionId
+        let delay = max(1, drawn + SplashReadyGate.capMs - clock())
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delay)) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.current?.impressionId == impression else { return }
+                self.evaluateReveal()
+                self.scheduleGateCap()
+            }
+        }
     }
 
     private func parse(_ loaded: SplashLoaded) -> SplashConfig? {
@@ -331,6 +374,7 @@ final class SplashController {
         timerToken &+= 1
         audio.restore()
         splashWindow = nil
+        reporter = nil
         if let sceneObserver { NotificationCenter.default.removeObserver(sceneObserver) }
         sceneObserver = nil
         current = nil

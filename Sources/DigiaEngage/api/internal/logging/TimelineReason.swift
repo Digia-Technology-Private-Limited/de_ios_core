@@ -208,6 +208,9 @@ enum TimelineReason: String, CaseIterable, DiagnosticReason {
     /// The splash drew its first frame.
     case splashShown = "splash_shown"
 
+    /// The splash content faded in; `reason` is `ready` or `cap`, `waitMs` is first draw to reveal.
+    case splashContentShown = "splash_content_shown"
+
     /// The splash left; `reason` is `duration`, `app_finished` or `cap`.
     case splashDismissed = "splash_dismissed"
 

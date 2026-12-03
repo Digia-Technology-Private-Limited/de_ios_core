@@ -15,10 +15,10 @@ final class SplashWindow {
     /// Shows the splash. `onFirstDraw` fires once, on the first display-link frame after the window is
     /// on screen: that is when the timers start.
     func present(
-        config: SplashConfig, campaignKey: String, scene: UIWindowScene?, onFirstDraw: @escaping () -> Void
+        config: SplashConfig, campaignKey: String, gate: SplashGateReporter, scene: UIWindowScene?, onFirstDraw: @escaping () -> Void
     ) {
         let hosting = SplashHostingController(
-            rootView: SplashView(config: config, campaignKey: campaignKey), onFirstDraw: onFirstDraw)
+            rootView: SplashView(config: config, campaignKey: campaignKey, gate: gate), onFirstDraw: onFirstDraw)
         let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: UIScreen.main.bounds)
         window.windowLevel = .normal + 1
         window.rootViewController = hosting

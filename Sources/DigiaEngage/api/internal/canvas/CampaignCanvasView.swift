@@ -1543,9 +1543,11 @@ private struct CanvasImageRenderer: View {
     var body: some View {
         CanvasAlphaContentShadow(shadow: contentShadow, isDark: isDark) {
             CampaignCanvasBoxView(box: boxWithoutContentShadow, isDark: isDark) {
-                FocalCanvasImage(
-                    source: source, isDark: isDark, fit: fit, x: positionX, y: positionY,
-                    scale: scale, tint: tint)
+                SplashGateMember { ready in
+                    FocalCanvasImage(
+                        source: source, isDark: isDark, fit: fit, x: positionX, y: positionY,
+                        scale: scale, tint: tint, onReady: ready)
+                }
             }
         }
     }
@@ -1834,10 +1836,12 @@ private struct CanvasLottieRenderer: View {
                 CampaignCanvasBoxView(box: boxWithoutShadow, isDark: isDark) {
                     let raw = CampaignCanvasTheme.shared.mediaURL(source, isDark: isDark)
                     let resolved = interpolate(raw, context: variables)
-                    CanvasRemoteLottie(
-                        url: resolved, placeholder: source.placeholder, autoplay: autoplay,
-                        loop: loop, fit: fit
-                    )
+                    SplashGateMember { ready in
+                        CanvasRemoteLottie(
+                            url: resolved, placeholder: source.placeholder, autoplay: autoplay,
+                            loop: loop, fit: fit, onReady: ready
+                        )
+                    }
                     .id(resolved)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .clipped()
@@ -1853,6 +1857,7 @@ private struct CanvasRemoteLottie: View {
     let autoplay: Bool
     let loop: Bool
     let fit: String
+    var onReady: (() -> Void)? = nil
     @Environment(\.canvasLottieRuntime) private var runtime
 
     var body: some View {
@@ -1862,7 +1867,9 @@ private struct CanvasRemoteLottie: View {
             blurHash: placeholder?.stillBlurHash,
             loop: loop,
             autoplay: autoplay,
-            freezeAt: frozenProgress
+            freezeAt: frozenProgress,
+            onReady: onReady,
+            onFailure: onReady
         )
     }
 
@@ -1888,6 +1895,7 @@ private struct CanvasVideoRenderer: View {
     @Environment(\.digiaVariables) private var variables
     @Environment(\.digiaCampaignKey) private var campaignKey
     @Environment(\.digiaCanvasChildId) private var childId
+    @Environment(\.digiaSplashPlayback) private var splashPlayback
     private var url: String {
         interpolate(CampaignCanvasTheme.shared.mediaURL(source, isDark: isDark), context: variables)
     }
@@ -1900,22 +1908,40 @@ private struct CanvasVideoRenderer: View {
     }
     var body: some View {
         CampaignCanvasBoxView(box: box, isDark: isDark) {
-            // A blank or unresolved URL goes to `MediaVideo` too: it reports `invalid_url` once and
-            // shows its failed box in the node's own box.
-            MediaVideo(
-                url: url,
-                fit: fit == "contain" ? .contain : .cover,
-                thumbnailUrl: poster?.url,
-                blurHash: poster?.blurHash,
-                loop: loop,
-                muted: muted,
-                autoplay: autoplay,
-                showControls: showControls,
-                pausesInBackground: true,
-                pausesWhenHidden: true,
-                tapToPlayWhenLost: true,
-                playerKey: playerKey
-            )
+            if splashPlayback {
+                if !url.isEmpty, let parsed = URL(string: url) {
+                ZStack {
+                    if let poster {
+                        // Under the transparent surface: the video's first frame covers it.
+                        SplashGateMember { ready in
+                            MediaImage(
+                                url: poster.url, blurHash: poster.blurHash,
+                                fit: MediaFit(authored: fit), onSuccess: ready, onFailure: ready)
+                        }
+                    }
+                    SplashVideoSurface(
+                        url: parsed, gravity: fit == "contain" ? .resizeAspect : .resizeAspectFill,
+                        onFailure: { reportMediaLoadFailed(.video, cause: nil, campaignKey: campaignKey) })
+                }
+                }
+            } else {
+                // A blank or unresolved URL goes to `MediaVideo` too: it reports `invalid_url` once and
+                // shows its failed box in the node's own box.
+                MediaVideo(
+                    url: url,
+                    fit: fit == "contain" ? .contain : .cover,
+                    thumbnailUrl: poster?.url,
+                    blurHash: poster?.blurHash,
+                    loop: loop,
+                    muted: muted,
+                    autoplay: autoplay,
+                    showControls: showControls,
+                    pausesInBackground: true,
+                    pausesWhenHidden: true,
+                    tapToPlayWhenLost: true,
+                    playerKey: playerKey
+                )
+            }
         }
     }
 }
@@ -2181,6 +2207,8 @@ private struct FocalCanvasImage: View {
     let y: CGFloat
     let scale: CGFloat
     var tint: CampaignColor? = nil
+    /// The picture drew, or failed to load. Only the splash's ready gate uses it.
+    var onReady: (() -> Void)? = nil
     @Environment(\.digiaVariables) private var variables
 
     var body: some View {
@@ -2194,7 +2222,9 @@ private struct FocalCanvasImage: View {
                 tintColor: tint.map { CampaignCanvasTheme.shared.color($0, isDark: isDark) },
                 focalX: x,
                 focalY: y,
-                zoom: scale
+                zoom: scale,
+                onSuccess: onReady,
+                onFailure: onReady
             )
             .frame(width: geometry.size.width, height: geometry.size.height)
             .clipped()

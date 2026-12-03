@@ -11,6 +11,7 @@ struct SplashTimelineTests {
     private func drawn(duration: Int = 1500, at: Int = 100) -> SplashTimeline {
         var t = SplashTimeline(durationMs: duration)
         t.firstDraw(at: at)
+        t.reveal(at: at)
         return t
     }
 
@@ -105,6 +106,7 @@ struct SplashTimelineTests {
         t.beginLoading(maxWaitSeconds: 10)
         t.finish(at: 50)
         t.firstDraw(at: 700)
+        t.reveal(at: 700)
         #expect(t.nextDeadline == 2200)
         #expect(t.leaveReason(at: 2200) == .duration)
     }
@@ -133,5 +135,87 @@ struct SplashTimelineTests {
         t.beginLoading(maxWaitSeconds: 10)
         t.finish(at: 1500)
         #expect(t.leaveReason(at: 1500) == .duration)
+    }
+
+    @Test("duration counts from the reveal, maxWait from the first draw")
+    func revealSplit() {
+        // Guards the section 11 split. No handoff: leaves at reveal + duration.
+        var t = SplashTimeline(durationMs: 1500)
+        t.firstDraw(at: 100)
+        #expect(t.nextDeadline == nil)
+        t.reveal(at: 700)
+        #expect(t.nextDeadline == 2200)
+        #expect(t.leaveReason(at: 2200) == .duration)
+
+        // With a handoff that never finishes: the cap is first draw + maxWait, not reveal + maxWait.
+        var capped = SplashTimeline(durationMs: 1500)
+        capped.beginLoading(maxWaitSeconds: 3)
+        capped.firstDraw(at: 0)
+        capped.reveal(at: 900)
+        #expect(capped.nextDeadline == 3000)
+        #expect(capped.leaveReason(at: 3000) == .cap)
+
+        // A maxWait that falls before reveal + duration leaves at reveal + duration.
+        var late = SplashTimeline(durationMs: 1500)
+        late.beginLoading(maxWaitSeconds: 2)
+        late.firstDraw(at: 0)
+        late.reveal(at: 900)
+        #expect(late.nextDeadline == 2400)
+        #expect(late.leaveReason(at: 2400) == .duration)
+    }
+
+    @Test("a second reveal does not move the duration")
+    func revealOnce() {
+        var t = drawn(duration: 1000, at: 0)
+        t.reveal(at: 500)
+        #expect(t.nextDeadline == 1000)
+    }
+}
+
+/// Guards when the splash content is revealed.
+@Suite("Splash ready gate", .tags(.unit, .splash))
+struct SplashReadyGateTests {
+    @Test("with no media it reveals on the first draw, and never before it")
+    func noMedia() {
+        let g = SplashReadyGate()
+        #expect(g.revealReason(drawnAt: nil, now: 5000) == nil)
+        #expect(g.revealReason(drawnAt: 100, now: 100) == .ready)
+    }
+
+    @Test("it waits for every media widget, then reveals as ready")
+    func allReady() {
+        var g = SplashReadyGate()
+        g.register("a")
+        g.register("b")
+        g.markReady("a")
+        #expect(g.revealReason(drawnAt: 0, now: 300) == nil)
+        g.markReady("b")
+        #expect(g.revealReason(drawnAt: 0, now: 400) == .ready)
+    }
+
+    @Test("a widget still pending at 1000 ms from the first draw reveals with reason cap")
+    func cap() {
+        var g = SplashReadyGate()
+        g.register("a")
+        #expect(g.revealReason(drawnAt: 200, now: 1199) == nil)
+        #expect(g.revealReason(drawnAt: 200, now: 1200) == .cap)
+    }
+
+    @Test("a failed widget counts as ready, even when it reports before it registers")
+    func failure() {
+        var g = SplashReadyGate()
+        g.register("a")
+        g.markReady("a")
+        g.markReady("b")
+        g.register("b")
+        #expect(g.revealReason(drawnAt: 0, now: 10) == .ready)
+    }
+
+    @Test("a widget that registers after the first draw is ignored")
+    func lateRegister() {
+        var g = SplashReadyGate()
+        g.markDrawn()
+        g.register("late")
+        #expect(g.revealReason(drawnAt: 0, now: 10) == .ready)
     }
 }

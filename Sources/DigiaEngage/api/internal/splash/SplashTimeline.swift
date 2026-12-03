@@ -34,6 +34,8 @@ struct SplashTimeline: Equatable, Sendable {
 
     let durationMs: Int
     private(set) var drawnAt: Int?
+    /// When the content became visible. `duration` counts from here, `maxWait` from `drawnAt`.
+    private(set) var revealedAt: Int?
     private(set) var loadingBegun = false
     private(set) var finishedAt: Int?
     /// The lowest wait cap passed so far, already clamped to 0...10 s.
@@ -49,6 +51,10 @@ struct SplashTimeline: Equatable, Sendable {
         if drawnAt == nil { drawnAt = now }
     }
 
+    mutating func reveal(at now: Int) {
+        if drawnAt != nil, revealedAt == nil { revealedAt = now }
+    }
+
     /// The app is loading. Several calls are fine: the lowest cap wins, so a recreated screen that
     /// calls again with the default cannot raise it. A call after `finish` does not hold again.
     mutating func beginLoading(maxWaitSeconds: TimeInterval) {
@@ -62,28 +68,32 @@ struct SplashTimeline: Equatable, Sendable {
         if loadingBegun && finishedAt == nil { finishedAt = now }
     }
 
-    /// The moment to look again, or nil before the first draw.
+    /// The moment to look again, or nil before the content is revealed.
     var nextDeadline: Int? {
-        guard let drawnAt else { return nil }
-        guard loadingBegun else { return drawnAt + durationMs }
-        if let finishedAt { return drawnAt + leaveOffset(finishRel: max(0, finishedAt - drawnAt)).offset }
-        return drawnAt + max(durationMs, maxWaitMs)
+        guard let drawnAt, let revealedAt else { return nil }
+        let durationEnd = revealedAt - drawnAt + durationMs
+        guard loadingBegun else { return drawnAt + durationEnd }
+        if let finishedAt {
+            return drawnAt + leaveOffset(finishRel: max(0, finishedAt - drawnAt), durationEnd: durationEnd).offset
+        }
+        return drawnAt + max(durationEnd, maxWaitMs)
     }
 
     /// The reason to leave now, or nil to keep waiting.
     func leaveReason(at now: Int) -> SplashDismissReason? {
         guard let drawnAt, let deadline = nextDeadline, now >= deadline else { return nil }
-        guard loadingBegun else { return .duration }
+        guard loadingBegun, let revealedAt else { return .duration }
         let finishRel = finishedAt.map { max(0, $0 - drawnAt) }
-        return leaveOffset(finishRel: finishRel).reason
+        return leaveOffset(finishRel: finishRel, durationEnd: revealedAt - drawnAt + durationMs).reason
     }
 
-    /// `max(duration, min(finish, maxWait))`, and which condition released it. Equal instants:
-    /// duration wins over the others, and a finish at the cap counts as the app finishing.
-    private func leaveOffset(finishRel: Int?) -> (offset: Int, reason: SplashDismissReason) {
-        if maxWaitMs <= durationMs { return (durationMs, .duration) }
+    /// `max(durationEnd, min(finish, maxWait))`, and which condition released it. Offsets are from the
+    /// first draw; `durationEnd` is the reveal offset plus the duration. Equal instants: duration wins
+    /// over the others, and a finish at the cap counts as the app finishing.
+    private func leaveOffset(finishRel: Int?, durationEnd: Int) -> (offset: Int, reason: SplashDismissReason) {
+        if maxWaitMs <= durationEnd { return (durationEnd, .duration) }
         guard let finishRel else { return (maxWaitMs, .cap) }
-        if finishRel <= durationMs { return (durationMs, .duration) }
+        if finishRel <= durationEnd { return (durationEnd, .duration) }
         if finishRel <= maxWaitMs { return (finishRel, .appFinished) }
         return (maxWaitMs, .cap)
     }

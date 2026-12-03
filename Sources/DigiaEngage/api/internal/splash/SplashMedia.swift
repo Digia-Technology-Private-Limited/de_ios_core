@@ -27,7 +27,7 @@ enum SplashMedia {
         if let dict = node as? [String: Any] {
             var out: [String: Any] = [:]
             for (key, value) in dict {
-                out[key] = key == "source" ? walkSource(value, replacement) : walk(value, replacement)
+                out[key] = key == "source" || key == "thumbnail" ? walkSource(value, replacement) : walk(value, replacement)
             }
             return out
         }

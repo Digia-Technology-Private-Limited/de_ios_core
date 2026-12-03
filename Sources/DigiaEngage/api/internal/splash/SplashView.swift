@@ -5,6 +5,7 @@ import SwiftUI
 struct SplashView: View {
     let config: SplashConfig
     let campaignKey: String
+    @ObservedObject var gate: SplashGateReporter
 
     var body: some View {
         GeometryReader { geometry in
@@ -29,6 +30,8 @@ struct SplashView: View {
                 .frame(width: safeSize.width, height: safeSize.height)
                 .clipped()
                 .padding(EdgeInsets(top: safe.top, leading: safe.leading, bottom: safe.bottom, trailing: safe.trailing))
+                .opacity(gate.revealed ? 1 : 0)
+                .animation(.linear(duration: 0.2), value: gate.revealed)
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
         }
@@ -36,5 +39,6 @@ struct SplashView: View {
         .environment(\.digiaCampaignKey, campaignKey)
         .environment(\.digiaVariables, nil)
         .environment(\.digiaSplashPlayback, true)
+        .environment(\.digiaSplashGate, gate)
     }
 }
