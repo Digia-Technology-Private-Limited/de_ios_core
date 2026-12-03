@@ -575,6 +575,7 @@ struct StoryViewer<Chrome: View>: View {
         guard !stories.isEmpty else { return }
         let index = session.currentIndex
         let slow = slowSource().isSlow
+        let metered = slowSource().isMetered
         plannedSlow = slow
         let firstFrameShown = clock.runsOwnTime || clock.firstFrameShown
         let namespace = campaignKey
@@ -595,7 +596,8 @@ struct StoryViewer<Chrome: View>: View {
                     currentIndex: index,
                     firstFrameShown: firstFrameShown,
                     slowNetwork: slow,
-                    rangeSupported: rangeSupported
+                    rangeSupported: rangeSupported,
+                    meteredNetwork: metered
                 ),
             urlOf: { stories[$0].url },
             isVideoOf: { stories[$0].type == .video },
