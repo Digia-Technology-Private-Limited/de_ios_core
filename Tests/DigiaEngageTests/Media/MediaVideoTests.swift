@@ -318,6 +318,48 @@ struct MediaVideoComponentTests {
         #expect((pool.heldPlayer(for: "no-background")?.avPlayer.rate ?? 0) > 0)
     }
 
+    // ID-01, ID-04 (owner decision). Guards the `MediaVisibilityProbe` in `MediaVideoContent`: a host
+    // ScrollView keeps a video scrolled off screen mounted, so it used to play on unseen (and heard).
+    // With `pausesWhenHidden` it pauses there and plays on from the same place when seen again.
+    @Test("a video scrolled fully off screen pauses, and plays on from there when scrolled back")
+    func scrolledOffScreenPauses() async throws {
+        install()
+        defer { MediaOrigin.end() }
+        let video = MediaOrigin.url("scrolled.mp4")
+        MediaOrigin.set(.status(200, try testkitAsset("movie.mp4")), for: video)
+        let pool = MediaServices.current.videoPool
+
+        let window = MediaStage.mount(ScrollView {
+            VStack(spacing: 0) {
+                MediaVideo(url: video.absoluteString, loop: true, pausesWhenHidden: true, playerKey: "scrolled")
+                    .frame(height: MediaStage.size.height)
+                Color.clear.frame(height: 4 * MediaStage.size.height)
+            }
+        })
+        defer { ComponentTestHost.unmount(window) }
+        #expect(await waitUntilMedia { (pool.heldPlayer(for: "scrolled")?.avPlayer.currentTime().seconds ?? 0) > 1 })
+        let player = try #require(pool.heldPlayer(for: "scrolled"))
+        let scrollView = try #require(Self.firstScrollView(in: window))
+
+        scrollView.contentOffset = CGPoint(x: 0, y: 2 * MediaStage.size.height)
+
+        #expect(await waitUntilMedia { player.avPlayer.timeControlStatus == .paused }, "paused while unseen")
+        let pausedAt = player.avPlayer.currentTime().seconds
+        ComponentTestHost.drainRunLoop(for: 0.5)
+        #expect(abs(player.avPlayer.currentTime().seconds - pausedAt) < 0.05, "still where it paused")
+
+        scrollView.contentOffset = .zero
+
+        #expect(await waitUntilMedia { player.avPlayer.currentTime().seconds > pausedAt + 0.3 }, "plays on when seen")
+        #expect(pool.heldPlayer(for: "scrolled") === player)
+    }
+
+    private static func firstScrollView(in view: UIView) -> UIScrollView? {
+        if let scrollView = view as? UIScrollView { return scrollView }
+        for subview in view.subviews { if let found = firstScrollView(in: subview) { return found } }
+        return nil
+    }
+
     /// A pool of one player reading through the fake origin, for every video the test draws.
     private func onePlayerPool() -> VideoPlayerPool {
         let loader = MediaServices.current.videoLoader

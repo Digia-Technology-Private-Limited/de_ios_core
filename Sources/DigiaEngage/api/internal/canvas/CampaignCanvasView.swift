@@ -1912,6 +1912,7 @@ private struct CanvasVideoRenderer: View {
                 autoplay: autoplay,
                 showControls: showControls,
                 pausesInBackground: true,
+                pausesWhenHidden: true,
                 tapToPlayWhenLost: true,
                 playerKey: playerKey
             )

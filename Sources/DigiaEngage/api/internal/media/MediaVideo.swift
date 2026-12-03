@@ -81,6 +81,12 @@ let mediaVideoBackdrop = Color(red: 0x1A / 255, green: 0x1A / 255, blue: 0x1A / 
 /// the same notifications the story rail and viewer pause on. Canvas and nudge video pass it; the
 /// PIP, story and rail surfaces have their own rule.
 ///
+/// `pausesWhenHidden` pauses the player while the view cannot be seen although it stays mounted:
+/// scrolled fully out of its window or out of a clipping ancestor (a host's ScrollView keeps an
+/// off-screen video mounted, so `onDisappear` never comes), or taken out of the window. Seen again,
+/// it plays on from the same place only if it was playing, as with `pausesInBackground`. Canvas and
+/// nudge video pass it.
+///
 /// Callbacks (the same set on every stack): `onFirstFrame` once per opened URL (again after a
 /// handover to a new holder), `onEnded` when playback reaches the end and isn't looping,
 /// `onFailure` after health is reported, `onMutedByOther` when another Digia video took this
@@ -107,6 +113,7 @@ struct MediaVideo: View {
     var autoplay: Bool = true
     var showControls: Bool = false
     var pausesInBackground: Bool = false
+    var pausesWhenHidden: Bool = false
     /// A tap on the still of a video whose player was taken (or whose decoder was busy) borrows
     /// again and plays (rule 4), and a video in that state shows a play button on its still. Canvas
     /// and nudge video pass it. Off by default: other surfaces own their taps (the story pages,
@@ -231,6 +238,10 @@ private struct MediaVideoContent: View {
     let video: MediaVideo
     @ObservedObject var showing: VideoShowing
     let report: (String) -> Void
+    /// The app resigned active (`pausesInBackground`).
+    @State private var inactive = false
+    /// The view cannot be seen though it is mounted (`pausesWhenHidden`).
+    @State private var hidden = false
 
     var body: some View {
         let still = MediaVideoStill(thumbnailUrl: video.thumbnailUrl, blurHash: video.blurHash)
@@ -264,17 +275,35 @@ private struct MediaVideoContent: View {
             }
         }
         .clipped()
+        .background {
+            if video.pausesWhenHidden {
+                MediaVisibilityProbe { visible in
+                    hidden = !visible
+                    applyRunState()
+                }
+            }
+        }
         .onAppear { showing.show(video.spec(url: video.url, key: video.playerKey)) }
         .onDisappear { showing.close() }
         // The new spec comes in the argument: the closure may still see the old properties.
         .onChange(of: video.spec(url: video.url, key: video.playerKey)) { showing.show($0) }
         .onChange(of: video.showAgain) { _ in showing.userPlay() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
-            if video.pausesInBackground { showing.setAppActive(false) }
+            guard video.pausesInBackground else { return }
+            inactive = true
+            applyRunState()
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
-            if video.pausesInBackground { showing.setAppActive(true) }
+            guard video.pausesInBackground else { return }
+            inactive = false
+            applyRunState()
         }
+    }
+
+    /// The showing runs only while the app is active and the view can be seen: it pauses what
+    /// wants to play and later resumes only that (`VideoShowing.setAppActive`).
+    private func applyRunState() {
+        showing.setAppActive(!inactive && !hidden)
     }
 
     /// Keeps the latest closures, so a parent passing new ones for the same URL is heard. Only a
@@ -303,6 +332,72 @@ private struct MediaVideoContent: View {
         } else {
             MediaPlayerLayerView(player: player, gravity: video.fit.videoGravity) { showing.frameShown() }
         }
+    }
+}
+
+/// Tells whether its view can be seen: in a window, and not scrolled fully out of the window or out
+/// of a clipping ancestor. Checked when an ancestor scroll view scrolls (KVO on `contentOffset`),
+/// when the view moves to or from a window, and on its layout; only a change is reported. No timer
+/// and no display link.
+private struct MediaVisibilityProbe: UIViewRepresentable {
+    let onChange: (Bool) -> Void
+
+    func makeUIView(context: Context) -> MediaVisibilityProbeView {
+        let view = MediaVisibilityProbeView()
+        view.isUserInteractionEnabled = false
+        view.onChange = onChange
+        return view
+    }
+
+    func updateUIView(_ view: MediaVisibilityProbeView, context: Context) {
+        view.onChange = onChange
+    }
+}
+
+final class MediaVisibilityProbeView: UIView {
+    var onChange: ((Bool) -> Void)?
+    private var reported: Bool?
+    private var scrollObservations: [NSKeyValueObservation] = []
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        scrollObservations = []
+        var ancestor = superview
+        while let view = ancestor {
+            if let scrollView = view as? UIScrollView {
+                scrollObservations.append(scrollView.observe(\.contentOffset, options: [.new]) { [weak self] _, _ in
+                    // UIKit scrolls on the main thread.
+                    MainActor.assumeIsolated { self?.update() }
+                })
+            }
+            ancestor = view.superview
+        }
+        update()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        update()
+    }
+
+    private func update() {
+        let visible = isVisibleInWindow
+        guard visible != reported else { return }
+        reported = visible
+        onChange?(visible)
+    }
+
+    /// Some of the view is inside its window and inside every clipping ancestor.
+    var isVisibleInWindow: Bool {
+        guard let window, !isHidden else { return false }
+        var rect = convert(bounds, to: window).intersection(window.bounds)
+        var ancestor = superview
+        while let view = ancestor, view !== window, !rect.isEmpty {
+            if view.isHidden { return false }
+            if view.clipsToBounds { rect = rect.intersection(view.convert(view.bounds, to: window)) }
+            ancestor = view.superview
+        }
+        return !rect.isEmpty
     }
 }
 
