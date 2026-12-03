@@ -56,6 +56,7 @@ final class Waits {
     private var pending: [String: PendingWait] = [:]
     private var timer: Timer?
     private var foreground = true
+    private var splashHeld = false
 
     init(onElapsed: @escaping ([PendingWait]) -> Void, nowMs: @escaping () -> Int) {
         self.onElapsed = onElapsed
@@ -137,12 +138,24 @@ final class Waits {
         schedule()
     }
 
+    /// The launch splash is up: waits keep their end times but nothing fires.
+    func holdForSplash() {
+        splashHeld = true
+        schedule()
+    }
+
+    /// The splash is gone: fires the waits that ended under it.
+    func releaseSplash() {
+        splashHeld = false
+        schedule()
+    }
+
     /// Fires the waits that have ended, then sets one timer for the next end.
     /// Internal so a test can run the clock forward without a real timer.
     func schedule() {
         timer?.invalidate()
         timer = nil
-        guard foreground, !pending.isEmpty else { return }
+        guard foreground, !splashHeld, !pending.isEmpty else { return }
         let now = nowMs()
         var due = pending.values.filter { $0.endsAtMs <= now }
         due.sort {

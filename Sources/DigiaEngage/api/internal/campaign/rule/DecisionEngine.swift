@@ -47,9 +47,12 @@ final class DecisionEngine {
 
     /// In front of everything else: closed while the launch splash is armed or showing, so no signal,
     /// the app open included, reaches a campaign until the splash has left. Open the rest of the time.
+    /// Time under the splash does not count toward the hold limit, so a held app open is not dropped
+    /// as stale however long the splash stays.
+    private lazy var splashClock = SplashHoldClock(base: nowMs)
     private lazy var splashGate: SignalGate = {
         let gate = SignalGate(
-            send: { [weak self] signal, _ in self?.gate.send(signal) }, nowMs: nowMs,
+            send: { [weak self] signal, _ in self?.gate.send(signal) }, nowMs: { [splashClock] in splashClock.now() },
             onExpired: { [weak self] signal in self?.reportExpired(signal) })
         gate.open()
         return gate
@@ -85,12 +88,19 @@ final class DecisionEngine {
 
     /// The launch splash is up or about to be: signals wait, in arrival order.
     func holdForSplash() {
-        if splashGate.isOpen { splashGate.close() }
+        guard splashGate.isOpen else { return }
+        splashClock.pause()
+        splashGate.close()
+        // A running wait keeps its end time, but does not fire under the splash.
+        waits.holdForSplash()
     }
 
     /// The splash is gone: replays what waited, oldest first.
     func releaseSplash() {
+        splashClock.resume()
         splashGate.open()
+        // A wait that ended under the splash fires now.
+        waits.releaseSplash()
     }
 
     var isReady: Bool { gate.isOpen }
