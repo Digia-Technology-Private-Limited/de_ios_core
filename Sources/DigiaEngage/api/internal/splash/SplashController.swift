@@ -72,7 +72,11 @@ final class SplashController {
         let impressionId: String
         let isTest: Bool
         let hasVideo: Bool
+        /// A live test shown on the foreground screen. It is not the launch's splash: it fires no
+        /// `onDismissed`, releases nothing and does not count as the splash showing.
+        let immediateTest: Bool
         var firstDrawAt: Date?
+        var firstDrawClockMs: Int?
     }
 
     // MARK: Hook side
@@ -88,7 +92,7 @@ final class SplashController {
     var isSplashShowing: Bool {
         switch phase {
         case .idle, .done: return false
-        case .showing, .leaving: return true
+        case .showing, .leaving: return !(current?.immediateTest ?? false)
         case .armed:
             if cachePresentAtArm == nil {
                 cachePresentAtArm = store.entry(.test) != nil || store.entry(.chosen) != nil
@@ -105,8 +109,8 @@ final class SplashController {
             return
         }
         let started = clock()
-        let source = store.loadValid(.test).map { ($0, SplashStore.Slot.test) }
-            ?? store.loadValid(.chosen).map { ($0, SplashStore.Slot.chosen) }
+        let source = loadValidLogged(.test).map { ($0, SplashStore.Slot.test) }
+            ?? loadValidLogged(.chosen).map { ($0, SplashStore.Slot.chosen) }
         guard let (loaded, slot) = source else {
             skip("no_cache")
             return
@@ -119,16 +123,31 @@ final class SplashController {
             return
         }
         guard let config = parse(loaded) else {
-            log.w("Splash cache entry could not be read — clearing it", stage: .parse)
             store.clear(slot)
+            logCleared("invalid")
             skip("no_cache")
             return
         }
         present(loaded: loaded, config: config, scene: scene, isTest: slot == .test, startedAt: started)
     }
 
+    /// Reads a slot. An entry that is on disk but not usable is cleared by the store; say so.
+    private func loadValidLogged(_ slot: SplashStore.Slot) -> SplashLoaded? {
+        let hadEntry = store.entry(slot) != nil
+        let loaded = store.loadValid(slot)
+        if hadEntry && loaded == nil { logCleared("invalid") }
+        return loaded
+    }
+
+    private func logCleared(_ why: String) {
+        log.i("Splash cleared (why=\(why))", stage: .parse, reason: TimelineReason.splashCleared, extras: ["why": why])
+    }
+
     @available(iOS 17, *)
-    private func present(loaded: SplashLoaded, config: SplashConfig, scene: UIWindowScene?, isTest: Bool, startedAt: Int) {
+    private func present(
+        loaded: SplashLoaded, config: SplashConfig, scene: UIWindowScene?, isTest: Bool, immediate: Bool = false,
+        startedAt: Int
+    ) {
         applyRenderSettings(loaded.entry)
         var timeline = SplashTimeline(durationMs: config.durationMs)
         if loadingBegun { timeline.beginLoading(maxWaitSeconds: lowestMaxWait) }
@@ -137,7 +156,8 @@ final class SplashController {
         let hasVideo = SplashMedia.containsVideo(in: loaded.campaign)
         current = ShowContext(
             id: loaded.entry.id, key: loaded.entry.campaignKey, impressionId: UUID().uuidString,
-            isTest: isTest, hasVideo: hasVideo, firstDrawAt: nil)
+            isTest: isTest, hasVideo: hasVideo, immediateTest: immediate, firstDrawAt: nil,
+            firstDrawClockMs: nil)
         if hasVideo { audio.activateAmbient() }
         let window = SplashWindow()
         splashWindow = window
@@ -147,6 +167,7 @@ final class SplashController {
             self.firstDraw(sinceWindowMs: self.clock() - startedAt)
         }
         if let scene { watch(scene) }
+        scheduleFailsafe()
     }
 
     func parseForLiveTest(_ loaded: SplashLoaded) -> SplashConfig? { parse(loaded) }
@@ -154,7 +175,9 @@ final class SplashController {
     /// Shows a live test now. The test slot stays, so the next cold start shows it once more.
     func showTest(loaded: SplashLoaded, config: SplashConfig, scene: UIWindowScene?) {
         guard #available(iOS 17, *) else { return }
-        present(loaded: loaded, config: config, scene: scene, isTest: true, startedAt: clock())
+        // Only when nothing is armed, showing or leaving: a test must never take over the launch's splash.
+        guard phase == .done || phase == .idle else { return }
+        present(loaded: loaded, config: config, scene: scene, isTest: true, immediate: true, startedAt: clock())
     }
 
     private func firstDraw(sinceWindowMs: Int) {
@@ -166,13 +189,13 @@ final class SplashController {
         let now = clock()
         timeline?.firstDraw(at: now)
         current?.firstDrawAt = Date()
+        current?.firstDrawClockMs = now
         log.i(
             "Splash shown (id=\(current?.id ?? ""), windowToFirstFrameMs=\(sinceWindowMs))",
             campaign: current?.key, stage: .render, reason: TimelineReason.splashShown,
             extras: ["window_to_first_frame_ms": String(sinceWindowMs)])
         if let ctx = current, !ctx.isTest { emit(SplashEvent.Viewed(), ctx, at: Date()) }
         schedule()
-        scheduleFailsafe()
     }
 
     private func parse(_ loaded: SplashLoaded) -> SplashConfig? {
@@ -253,12 +276,17 @@ final class SplashController {
         leave(reason)
     }
 
-    /// Whatever else goes wrong, the splash never outlives the wait ceiling by more than 2 s.
+    /// Counted from the moment the window is made, whatever else goes wrong: the splash never outlives
+    /// the wait ceiling by more than 2 s. If it fires, the splash ends with `splash_abandoned why=no_draw`.
     private func scheduleFailsafe() {
         guard let duration = timeline?.durationMs else { return }
         let ms = max(duration, SplashTimeline.maxWaitCeilingMs) + 2000
+        let impression = current?.impressionId
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(ms)) { [weak self] in
-            MainActor.assumeIsolated { if self?.phase == .showing { self?.leave(.cap) } }
+            MainActor.assumeIsolated {
+                guard let self, self.phase == .showing, self.current?.impressionId == impression else { return }
+                self.abandon(why: "no_draw")
+            }
         }
     }
 
@@ -266,7 +294,7 @@ final class SplashController {
         guard phase == .showing, let ctx = current else { return }
         phase = .leaving
         timerToken &+= 1
-        let dwell = Int64(max(0, Date().timeIntervalSince(ctx.firstDrawAt ?? Date()) * 1000))
+        let dwell = Int64(max(0, clock() - (ctx.firstDrawClockMs ?? clock())))
         log.i(
             "Splash dismissed (reason=\(reason.rawValue), dwellMs=\(dwell))",
             campaign: ctx.key, stage: .render, reason: TimelineReason.splashDismissed,
@@ -281,30 +309,32 @@ final class SplashController {
 
     private func finishLeaving() {
         guard phase == .leaving else { return }
+        let immediate = current?.immediateTest ?? false
         phase = .done
-        cleanUp()
-        notifyDismissed()
+        cleanUp(immediate: immediate)
+        if !immediate { notifyDismissed() }
     }
 
     /// Every window it could draw in went away. It ends with no Dismissed event.
-    private func abandon() {
+    private func abandon(why: String) {
         guard phase == .showing || phase == .leaving else { return }
-        log.w("Splash abandoned — its window went away", campaign: current?.key, stage: .render,
-              reason: TimelineReason.splashAbandoned)
+        log.w("Splash abandoned (why=\(why))", campaign: current?.key, stage: .render,
+              reason: TimelineReason.splashAbandoned, extras: ["why": why])
+        let immediate = current?.immediateTest ?? false
         phase = .done
         if #available(iOS 17, *) { (splashWindow as? SplashWindow)?.detach() }
-        cleanUp()
-        notifyDismissed()
+        cleanUp(immediate: immediate)
+        if !immediate { notifyDismissed() }
     }
 
-    private func cleanUp() {
+    private func cleanUp(immediate: Bool) {
         timerToken &+= 1
         audio.restore()
         splashWindow = nil
         if let sceneObserver { NotificationCenter.default.removeObserver(sceneObserver) }
         sceneObserver = nil
         current = nil
-        onReleased?()
+        if !immediate { onReleased?() }
     }
 
     private func notifyDismissed() {
@@ -315,7 +345,7 @@ final class SplashController {
         sceneObserver = NotificationCenter.default.addObserver(
             forName: UIScene.didDisconnectNotification, object: scene, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.abandon() }
+            MainActor.assumeIsolated { self?.abandon(why: "hosts_gone") }
         }
     }
 

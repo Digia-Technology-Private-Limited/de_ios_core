@@ -22,16 +22,14 @@ extension SplashController {
         onShown: @escaping @MainActor () -> Void
     ) async -> Result<Void, SplashLiveTestFailure> {
         guard #available(iOS 17, *) else {
-            return .failure(.init(code: TimelineReason.splashSkipped, message: "splash needs iOS 17"))
+            return .failure(.init(code: TimelineReason.campaignUnsupported, message: "splash needs iOS 17"))
         }
         guard phase != .showing, phase != .leaving else {
             return .failure(.init(code: DropReason.surfaceBusy, message: "a splash is already showing"))
         }
         // The foreground screen is checked before the downloads, so a test with nowhere to show fails at once.
         guard let scene = ViewControllerUtil.findWindowScene(), scene.activationState == .foregroundActive else {
-            log.w("Splash live test — no foreground screen", stage: .render,
-                  reason: TimelineReason.splashSkipped, extras: ["why": "no_host"])
-            return .failure(.init(code: TimelineReason.splashSkipped, message: "no foreground screen to show the splash on"))
+            return .failure(.init(code: DropReason.hostNotMounted, message: "no foreground screen to show the splash on"))
         }
         guard let campaignJSON = try? JSONSerialization.data(withJSONObject: campaign) else {
             return .failure(.init(code: TimelineReason.malformedCampaignSkipped, message: "campaign could not be read"))
@@ -46,8 +44,8 @@ extension SplashController {
             slot: .test, entry: entry, campaignJSON: campaignJSON, designTokensJSON: tokensJSON,
             download: SplashDownloader.download)
         if case .failure(let failure) = published {
-            log.w("Splash live test download failed (cause=\(String(describing: failure)))", stage: .fetch,
-                  reason: TimelineReason.splashDownloadFailed, extras: ["cause": String(describing: failure)])
+            log.w("Splash live test download failed (why=\(failure.why))", stage: .fetch,
+                  reason: TimelineReason.splashDownloadFailed, extras: ["why": failure.why])
             return .failure(.init(code: TimelineReason.splashDownloadFailed, message: String(describing: failure)))
         }
         guard phase != .showing, phase != .leaving,

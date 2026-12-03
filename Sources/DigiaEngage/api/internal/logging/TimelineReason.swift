@@ -195,11 +195,14 @@ enum TimelineReason: String, CaseIterable, DiagnosticReason {
     /// A splash and its media are on disk and will show on the next launch.
     case splashCacheReady = "splash_cache_ready"
 
-    /// A splash download failed or broke a size cap; the previous splash stays.
+    /// The defer rule kept the old splash choice: an identified user's audience list is not known yet.
+    case splashSelectionDeferred = "splash_selection_deferred"
+
+    /// A splash download failed; the previous splash stays. `why` is `network`, `too_big` or `bad_response`.
     case splashDownloadFailed = "splash_download_failed"
 
     /// A splash that would have shown did not: `why` is `no_cache`, `owner_mismatch`, `late_init`,
-    /// `os_unsupported`, `no_host`, `host_not_lifecycle_owner` or `unsupported_media`.
+    /// `no_host`, `os_unsupported` or `error`.
     case splashSkipped = "splash_skipped"
 
     /// The splash drew its first frame.
@@ -208,7 +211,7 @@ enum TimelineReason: String, CaseIterable, DiagnosticReason {
     /// The splash left; `reason` is `duration`, `app_finished` or `cap`.
     case splashDismissed = "splash_dismissed"
 
-    /// Every window the splash could draw in went away while it showed. It ended with no Dismissed event.
+    /// The splash ended with no Dismissed event: `why` is `no_draw` (the failsafe fired) or `hosts_gone`.
     case splashAbandoned = "splash_abandoned"
 
     // MARK: interaction

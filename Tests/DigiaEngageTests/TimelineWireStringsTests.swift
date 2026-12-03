@@ -75,6 +75,7 @@ struct TimelineWireStringsTests {
         #expect(TimelineReason.splashSelected.wire == "splash_selected")
         #expect(TimelineReason.splashCleared.wire == "splash_cleared")
         #expect(TimelineReason.splashCacheReady.wire == "splash_cache_ready")
+        #expect(TimelineReason.splashSelectionDeferred.wire == "splash_selection_deferred")
         #expect(TimelineReason.splashDownloadFailed.wire == "splash_download_failed")
         #expect(TimelineReason.splashSkipped.wire == "splash_skipped")
         #expect(TimelineReason.splashShown.wire == "splash_shown")
