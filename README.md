@@ -84,7 +84,7 @@ app comes back from the background.
   follows the window.
 - A video plays muted from the saved file, once, and keeps its last frame. It does not interrupt the
   user's music.
-- Back gestures and your own alerts follow the platform: an alert from your app draws below the splash.
+- An alert from your own app draws below the splash.
 - An app that holds its own launch screen, or loads for a while before its first screen, takes a handle
   so the splash does not leave before the app is ready:
 
