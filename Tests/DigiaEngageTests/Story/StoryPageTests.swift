@@ -420,6 +420,35 @@ struct StoryPageTests {
         MediaOrigin.release(video)
     }
 
+    // PL-01 (owner decision). Guards `return resumes ? nil : 0` in `StoryViewerSession.startMs(for:)`
+    // for the handed-over page: a playing rail card opens its story from the top, on the card's own
+    // player and item (no reload, no black frame), not where the card was.
+    @Test("a playing rail card opens its story from 0, on the card's player and item")
+    func handoverRestartsFromZero() async throws {
+        install()
+        defer { MediaOrigin.end() }
+        let video = MediaOrigin.url("handover-restart.mp4")
+        MediaOrigin.set(.status(200, try testkitAsset("movie.mp4")), for: video)
+        let pool = MediaServices.current.videoPool
+        let item = StoryItemConfig(type: .video, url: video.absoluteString, duration: nil)
+        let key = storyPoolKey(namespace: MediaStage.campaign, index: 0)
+        let url = try #require(URL(string: item.url))
+        let tile = pool.borrow(key: key, url: url, priority: .onScreen)
+        tile.setMuted(true)
+        tile.play()
+        #expect(await waitUntilMedia(timeout: 10) { tile.positionMs > 3_000 }, "the card played on")
+        let cardItem = tile.avPlayer.currentItem
+        let handover = try #require(storyRailHandover(item: item, playing: true, key: key, pool: pool))
+
+        let window = MediaStage.mount(viewer([item], handover: handover))
+        defer { ComponentTestHost.unmount(window) }
+
+        #expect(await waitUntilMedia { tile.positionMs < 1_500 }, "the story starts from its top")
+        #expect(tile.avPlayer.currentItem === cardItem, "on the card's own item: no reload")
+        #expect(pool.heldPlayer(for: key) === tile)
+        pool.giveBack(key: key, player: tile, priority: .onScreen)
+    }
+
     // MARK: The rail's take-turns schedule, seen through the cards' players
 
     private func windowOf(_ ms: Int64, _ url: URL) -> StoryItemConfig {
