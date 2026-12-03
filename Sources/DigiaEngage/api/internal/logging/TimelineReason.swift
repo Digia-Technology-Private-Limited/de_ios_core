@@ -184,6 +184,33 @@ enum TimelineReason: String, CaseIterable, DiagnosticReason {
     /// present. Which one is in `extras` (`cause`).
     case storyPresentFailed = "story_present_failed"
 
+    // MARK: splash (the launch splash; the `why` or `reason` is in `extras`)
+
+    /// A splash was chosen for this user and is being cached.
+    case splashSelected = "splash_selected"
+
+    /// The chosen splash was dropped: `why` is `no_splash`, `user_changed` or `invalid`.
+    case splashCleared = "splash_cleared"
+
+    /// A splash and its media are on disk and will show on the next launch.
+    case splashCacheReady = "splash_cache_ready"
+
+    /// A splash download failed or broke a size cap; the previous splash stays.
+    case splashDownloadFailed = "splash_download_failed"
+
+    /// A splash that would have shown did not: `why` is `no_cache`, `owner_mismatch`, `late_init`,
+    /// `os_unsupported`, `no_host`, `host_not_lifecycle_owner` or `unsupported_media`.
+    case splashSkipped = "splash_skipped"
+
+    /// The splash drew its first frame.
+    case splashShown = "splash_shown"
+
+    /// The splash left; `reason` is `duration`, `app_finished` or `cap`.
+    case splashDismissed = "splash_dismissed"
+
+    /// Every window the splash could draw in went away while it showed. It ended with no Dismissed event.
+    case splashAbandoned = "splash_abandoned"
+
     // MARK: interaction
 
     /// The user tapped it. Which element is in `extras`.

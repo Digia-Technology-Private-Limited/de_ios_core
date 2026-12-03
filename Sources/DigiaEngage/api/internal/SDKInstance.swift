@@ -147,6 +147,10 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     /// Built once in `initialize(_:)`, after the storage migration ran (D1).
     /// Nil before that: anything needed earlier is owned directly below.
     private(set) var services: SDKServices?
+    /// Direct requests (CEP triggers, host `triggerCampaign`) that arrived while the splash showed.
+    private var splashQueue: [@MainActor () -> Void] = []
+    /// The last bundle that fetched successfully, kept for the splash selection.
+    private var currentBundle: CampaignBundle?
 
     var anonymousId: String { services?.identityManager.deviceId ?? "" }
 
@@ -445,6 +449,9 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     /// or `initializeCapNanoseconds` after the call, whichever comes first. Never
     /// throws on a fetch failure: the SDK is left `failed` (SP4).
     func initialize(_ config: DigiaConfig) async throws {
+        // First, before any await: the splash hook is normally in place since process start, and this
+        // only matters for a host that disabled that. Idempotent.
+        SplashHook.shared.installFromInitialize()
         let calledAt = DispatchTime.now().uptimeNanoseconds
         LocalStorageMigrator.migrateIfNeeded(targetDefaults: defaults, standardDefaults: legacyDefaults)
         DigiaImagePipeline.configureIfNeeded()
@@ -480,11 +487,21 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             appEventNetworkMonitor: makeNetworkMonitor()
         )
         self.services = services
+        services.userContextManager.onContextSettled = { SplashController.shared.requestSelection() }
+        let splash = SplashController.shared
+        splash.selectionInputs = { [weak self] in self?.splashSelectionInputs() }
+        // Campaigns wait while the splash is armed or showing, and run in order after it.
+        splash.onReleased = { [weak self] in self?.releaseSplashHold() }
+        if splash.isSplashShowing { engine.holdForSplash() }
+        // Splash events buffered before there was a service to send them.
+        splash.flushAnalytics()
         // Skin storage and rewards are namespaced by user: a change must not
         // leave the old user's values behind for the next one to inherit.
         // Gamification entries are session state, not stored: hidden entries
         // and trigger-stored chances are cleared too.
         services.identityManager.addUserChangedListener { [defaults = self.defaults, weak self] in
+            SplashController.shared.userChanged()
+            SplashController.shared.requestSelection()
             GameBridgeStorage.clearAll(defaults: defaults)
             self?.gamification.clearRewardsForUserChange()
             self?.gamificationSurface.clearForUserChange()
@@ -537,6 +554,17 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         // trigger that arrives before then is dropped, never held (SP5).
         startCampaignFetch()
         await awaitCampaignFetch(calledAt: calledAt)
+    }
+
+    /// What the splash selection reads: the live bundle, the user and the audience keys.
+    private func splashSelectionInputs() -> SplashSelectionInputs? {
+        guard let currentBundle, let services, let config else { return nil }
+        let manager = services.userContextManager
+        let userId = services.identityManager.userId
+        return SplashSelectionInputs(
+            bundle: currentBundle, eligibleKeys: manager.eligibleCampaigns, userId: userId,
+            deferSelection: userId != nil && manager.contextState == "missing",
+            themeMode: config.themeMode, fontFamily: config.fontFamily)
     }
 
     /// Waits for the running fetch, but no later than the cap measured from
@@ -643,6 +671,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             campaigns = bundle.campaigns
             currentDesignTokens = bundle.designTokens
             currentTimeAnchor = bundle.timeAnchor
+            currentBundle = bundle
         case .failure(let error):
             currentTimeAnchor = nil
             // A rejected key is the one fetch failure a customer can fix
@@ -664,6 +693,9 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         }
         needsPlugin = !campaigns.isEmpty
         completeInitialization(campaigns)
+        // After the bundle is applied: pick and cache the splash for the next launch. A failed fetch
+        // returned above, so it never clears the cache.
+        SplashController.shared.requestSelection()
     }
 
     /// Lets queued health records flow, once a config has been applied.
@@ -928,7 +960,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             controller.settle(.dropped(reason: .digiaManaged, detail: "Digia decides this campaign"))
             return controller.presentation
         }
-        routeOrDrop(controller, driver: driver)
+        routeAfterSplash { [weak self] in self?.routeOrDrop(controller, driver: driver) }
         return controller.presentation
     }
 
@@ -957,8 +989,26 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         let driver = HostDriver()
         let controller = coordinator.open(trigger, owner: driver.owner)
         observeDelivery(controller)
-        routeOrDrop(controller, driver: driver)
+        routeAfterSplash { [weak self] in self?.routeOrDrop(controller, driver: driver) }
         return controller.presentation
+    }
+
+    /// Routes now, or after the launch splash has left. Requests that arrive during the splash run in
+    /// arrival order when it is gone. A CEP's presentation stays pending meanwhile and resolves after.
+    private func routeAfterSplash(_ route: @escaping @MainActor () -> Void) {
+        if SplashController.shared.isSplashShowing {
+            splashQueue.append(route)
+        } else {
+            route()
+        }
+    }
+
+    /// The splash is out of the way: lets the held signals and the queued requests through.
+    private func releaseSplashHold() {
+        engine.releaseSplash()
+        let queued = splashQueue
+        splashQueue = []
+        queued.forEach { $0() }
     }
 
     /// The state gate `deliver` and `triggerCampaign` share, as Flutter and Android: route when

@@ -49,3 +49,15 @@ enum SplashMedia {
         return lower.hasPrefix("http://") || lower.hasPrefix("https://")
     }
 }
+
+extension SplashMedia {
+    /// Whether the canvas has a video widget, so the splash sets an ambient audio session.
+    static func containsVideo(in json: Any) -> Bool {
+        if let dict = json as? [String: Any] {
+            if let type = dict["type"] as? String, type == "video" || type.hasSuffix("/videoPlayer") { return true }
+            return dict.values.contains { containsVideo(in: $0) }
+        }
+        if let array = json as? [Any] { return array.contains { containsVideo(in: $0) } }
+        return false
+    }
+}

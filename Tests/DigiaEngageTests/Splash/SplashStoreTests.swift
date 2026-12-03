@@ -50,13 +50,15 @@ struct SplashStoreTests {
             configFile: "", themeMode: nil, fontFamily: nil, assets: [:], isTest: false)
     }
 
+    private func json(_ object: [String: Any]) -> Data { (try? JSONSerialization.data(withJSONObject: object)) ?? Data() }
+
     private func bytes(_ count: Int) -> Data { Data(repeating: 7, count: count) }
 
     @Test("a published entry reads back with media pointing at local files")
     func roundTrip() async throws {
         let (store, _, _) = makeStore()
         let result = await store.publish(
-            slot: .chosen, entry: entry(), campaign: campaign(["https://x.test/a.png"]), designTokens: nil
+            slot: .chosen, entry: entry(), campaignJSON: json(campaign(["https://x.test/a.png"])), designTokensJSON: nil
         ) { _ in bytes(10) }
         _ = try result.get()
         let loaded = try #require(store.loadValid(.chosen))
@@ -71,14 +73,13 @@ struct SplashStoreTests {
         // Guards the order in publish: the manifest pointer is written after every file arrives.
         let (store, _, _) = makeStore()
         _ = try await store.publish(
-            slot: .chosen, entry: entry(updatedAt: "t1"), campaign: campaign(["https://x.test/a.png"]),
-            designTokens: nil
+            slot: .chosen, entry: entry(updatedAt: "t1"), campaignJSON: json(campaign(["https://x.test/a.png"])), designTokensJSON: nil
         ) { _ in bytes(10) }.get()
         let before = store.entry(.chosen)
 
         let failed = await store.publish(
             slot: .chosen, entry: entry(updatedAt: "t2"),
-            campaign: campaign(["https://x.test/b.png", "https://x.test/c.png"]), designTokens: nil
+            campaignJSON: json(campaign(["https://x.test/b.png", "https://x.test/c.png"])), designTokensJSON: nil
         ) { url in
             if url.hasSuffix("c.png") { throw DownloadError() }
             return bytes(10)
@@ -93,13 +94,13 @@ struct SplashStoreTests {
         // Guards perFileMaxBytes: the boundary is 10 MiB exactly.
         let (store, _, _) = makeStore()
         let atCap = await store.publish(
-            slot: .chosen, entry: entry(), campaign: campaign(["https://x.test/ok.mp4"]), designTokens: nil
+            slot: .chosen, entry: entry(), campaignJSON: json(campaign(["https://x.test/ok.mp4"])), designTokensJSON: nil
         ) { _ in bytes(SplashStore.perFileMaxBytes) }
         #expect((try? atCap.get()) != nil)
 
         let (other, _, _) = makeStore()
         let over = await other.publish(
-            slot: .chosen, entry: entry(), campaign: campaign(["https://x.test/big.mp4"]), designTokens: nil
+            slot: .chosen, entry: entry(), campaignJSON: json(campaign(["https://x.test/big.mp4"])), designTokensJSON: nil
         ) { _ in bytes(SplashStore.perFileMaxBytes + 1) }
         #expect(over == .failure(.fileOverCap("https://x.test/big.mp4")))
         #expect(other.entry(.chosen) == nil)
@@ -110,20 +111,19 @@ struct SplashStoreTests {
         // Guards totalMaxBytes: three 10 MiB files fit, a fourth does not.
         let (store, _, _) = makeStore()
         _ = try await store.publish(
-            slot: .chosen, entry: entry(updatedAt: "t1"), campaign: campaign(["https://x.test/a.png"]),
-            designTokens: nil
+            slot: .chosen, entry: entry(updatedAt: "t1"), campaignJSON: json(campaign(["https://x.test/a.png"])), designTokensJSON: nil
         ) { _ in bytes(10) }.get()
         let before = store.entry(.chosen)
         let four = (1...4).map { "https://x.test/v\($0).mp4" }
         let over = await store.publish(
-            slot: .chosen, entry: entry(updatedAt: "t2"), campaign: campaign(four), designTokens: nil
+            slot: .chosen, entry: entry(updatedAt: "t2"), campaignJSON: json(campaign(four)), designTokensJSON: nil
         ) { _ in bytes(SplashStore.perFileMaxBytes) }
         #expect(over == .failure(.totalOverCap))
         #expect(store.entry(.chosen) == before)
 
         let three = Array(four.prefix(3))
         let fits = await store.publish(
-            slot: .test, entry: entry(updatedAt: "t3"), campaign: campaign(three), designTokens: nil
+            slot: .test, entry: entry(updatedAt: "t3"), campaignJSON: json(campaign(three)), designTokensJSON: nil
         ) { _ in bytes(SplashStore.perFileMaxBytes) }
         #expect((try? fits.get()) != nil)
     }
@@ -132,7 +132,7 @@ struct SplashStoreTests {
     func missingAssetInvalidates() async throws {
         let (store, root, _) = makeStore()
         _ = try await store.publish(
-            slot: .chosen, entry: entry(), campaign: campaign(["https://x.test/a.png"]), designTokens: nil
+            slot: .chosen, entry: entry(), campaignJSON: json(campaign(["https://x.test/a.png"])), designTokensJSON: nil
         ) { _ in bytes(10) }.get()
         let assets = root.appendingPathComponent("assets")
         for name in try FileManager.default.contentsOfDirectory(atPath: assets.path) {
@@ -147,8 +147,7 @@ struct SplashStoreTests {
         let (store, _, _) = makeStore()
         let publish = { @Sendable (calls: Counter) in
             await store.publish(
-                slot: .chosen, entry: self.entry(), campaign: self.campaign(["https://x.test/a.png"]),
-                designTokens: nil
+                slot: .chosen, entry: self.entry(), campaignJSON: json(self.campaign(["https://x.test/a.png"])), designTokensJSON: nil
             ) { _ in calls.bump(); return Data(repeating: 1, count: 10) }
         }
         let calls = Counter()
@@ -164,12 +163,10 @@ struct SplashStoreTests {
     func garbageCollection() async throws {
         let (store, root, _) = makeStore()
         _ = try await store.publish(
-            slot: .chosen, entry: entry(updatedAt: "t1"), campaign: campaign(["https://x.test/old.png"]),
-            designTokens: nil
+            slot: .chosen, entry: entry(updatedAt: "t1"), campaignJSON: json(campaign(["https://x.test/old.png"])), designTokensJSON: nil
         ) { _ in bytes(10) }.get()
         _ = try await store.publish(
-            slot: .chosen, entry: entry(updatedAt: "t2"), campaign: campaign(["https://x.test/new.png"]),
-            designTokens: nil
+            slot: .chosen, entry: entry(updatedAt: "t2"), campaignJSON: json(campaign(["https://x.test/new.png"])), designTokensJSON: nil
         ) { _ in bytes(10) }.get()
         let names = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("assets").path)
         #expect(names == [SplashStore.fileName(for: "https://x.test/new.png")])

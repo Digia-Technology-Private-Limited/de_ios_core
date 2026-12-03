@@ -137,6 +137,24 @@ enum NudgeEvent {
     }
 }
 
+// ── Splash (the launch splash; Digia sink only, never the CEP channel) ──────
+
+enum SplashEvent {
+    struct Viewed: EngageAnalyticsEvent {
+        var eventName: String { "Digia Experience Viewed" }
+        var properties: [String: Any] { ["display_style": "splash"] }
+    }
+
+    struct Dismissed: EngageAnalyticsEvent {
+        /// `duration`, `app_finished` or `cap`.
+        let dismissReason: String
+        let dwellMs: Int64
+
+        var eventName: String { "Digia Experience Dismissed" }
+        var properties: [String: Any] { ["dismiss_reason": dismissReason, "dwell_ms": dwellMs] }
+    }
+}
+
 // ── Guide (tooltip / spotlight; distinguished by displayStyle) ───────────────
 
 enum GuideEvent {

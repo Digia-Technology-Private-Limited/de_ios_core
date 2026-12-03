@@ -1,0 +1,144 @@
+import SwiftUI
+import UIKit
+
+/// The splash's own window: one level above the app's, never key, attached to the scene the app is
+/// launching into. It covers whatever the app shows from its first frame, and the app's window keeps
+/// the key so touches go back to it the moment this one hides.
+@available(iOS 17, *)
+@MainActor
+final class SplashWindow {
+    private(set) var window: UIWindow?
+    private var orientation: SplashOrientation?
+
+    var isVisible: Bool { window != nil }
+
+    /// Shows the splash. `onFirstDraw` fires once, on the first display-link frame after the window is
+    /// on screen: that is when the timers start.
+    func present(
+        config: SplashConfig, campaignKey: String, scene: UIWindowScene?, onFirstDraw: @escaping () -> Void
+    ) {
+        let hosting = SplashHostingController(
+            rootView: SplashView(config: config, campaignKey: campaignKey), onFirstDraw: onFirstDraw)
+        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: UIScreen.main.bounds)
+        window.windowLevel = .normal + 1
+        window.rootViewController = hosting
+        if case .solid(let color) = config.canvas.background {
+            let system: ColorScheme = (scene?.traitCollection.userInterfaceStyle ?? .light) == .dark ? .dark : .light
+            window.backgroundColor = UIColor(
+                CampaignCanvasTheme.shared.color(color, isDark: CampaignCanvasTheme.shared.isDark(system)))
+        }
+        self.window = window
+        if let scene { orientation = SplashOrientation.lockIfPhone(scene: scene, excluding: window) }
+        window.isHidden = false
+    }
+
+    /// Fades out over 0.2 s, then hides the window and gives the orientation back.
+    func fadeOut(completion: @escaping () -> Void) {
+        guard let window else { completion(); return }
+        UIView.animate(withDuration: 0.2, animations: { window.alpha = 0 }) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.detach()
+                completion()
+            }
+        }
+    }
+
+    func detach() {
+        window?.isHidden = true
+        (window?.rootViewController as? SplashHostingController)?.stop()
+        window?.rootViewController = nil
+        window = nil
+        orientation?.restore()
+        orientation = nil
+    }
+}
+
+@available(iOS 17, *)
+private final class SplashHostingController: UIHostingController<SplashView>, SplashRootMarker {
+    private var link: CADisplayLink?
+    private var onFirstDraw: (() -> Void)?
+
+    init(rootView: SplashView, onFirstDraw: @escaping () -> Void) {
+        self.onFirstDraw = onFirstDraw
+        super.init(rootView: rootView)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+        let link = CADisplayLink(target: LinkTarget { [weak self] in self?.tick() }, selector: #selector(LinkTarget.fire))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    private func tick() {
+        guard view.window != nil, let first = onFirstDraw else { return }
+        onFirstDraw = nil
+        link?.invalidate()
+        link = nil
+        first()
+    }
+
+    func stop() {
+        link?.invalidate()
+        link = nil
+    }
+
+    // The portrait lock is a request on the scene; this keeps the splash's own window upright.
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+        UIDevice.current.userInterfaceIdiom == .pad ? .all : .portrait
+    }
+    override var shouldAutorotate: Bool { true }
+}
+
+/// A display link holds its target strongly, so a plain closure holder keeps the view controller out of the cycle.
+@MainActor
+private final class LinkTarget: NSObject {
+    private let body: () -> Void
+    init(_ body: @escaping () -> Void) { self.body = body }
+    @objc func fire() { body() }
+}
+
+/// Locks an iPhone to portrait while the splash shows and gives back exactly what the host allowed.
+///
+/// Phones only: an iPad, or any window with a shortest side of 600 pt or more, is never locked. The
+/// restore uses the host's own supported mask, read before the lock, never a constant.
+@available(iOS 17, *)
+@MainActor
+final class SplashOrientation {
+    private let scene: UIWindowScene
+    private let hostMask: UIInterfaceOrientationMask
+    private weak var hostRoot: UIViewController?
+
+    private init(scene: UIWindowScene, hostMask: UIInterfaceOrientationMask, hostRoot: UIViewController?) {
+        self.scene = scene
+        self.hostMask = hostMask
+        self.hostRoot = hostRoot
+    }
+
+    static func lockIfPhone(scene: UIWindowScene, excluding splash: UIWindow) -> SplashOrientation? {
+        let bounds = scene.coordinateSpace.bounds
+        guard UIDevice.current.userInterfaceIdiom == .phone,
+              !isLargeScreen(shortestSide: min(bounds.width, bounds.height)) else { return nil }
+        let hostWindow = scene.windows.first { $0 !== splash && !$0.isHidden }
+        let root = hostWindow?.rootViewController
+        var mask = UIApplication.shared.supportedInterfaceOrientations(for: hostWindow)
+        if let root { mask.formIntersection(root.supportedInterfaceOrientations) }
+        guard mask.contains(.portrait) else {
+            DigiaLogger().i("Splash does not lock portrait — the app does not support it")
+            return nil
+        }
+        let lock = SplashOrientation(scene: scene, hostMask: mask, hostRoot: root)
+        root?.setNeedsUpdateOfSupportedInterfaceOrientations()
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) { _ in }
+        return lock
+    }
+
+    func restore() {
+        hostRoot?.setNeedsUpdateOfSupportedInterfaceOrientations()
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: hostMask)) { _ in }
+    }
+}

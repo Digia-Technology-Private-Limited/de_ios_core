@@ -72,8 +72,16 @@ struct TimelineWireStringsTests {
         #expect(TimelineReason.internalError.wire == "internal_error")
         #expect(TimelineReason.waitCancelled.wire == "wait_cancelled")
         #expect(TimelineReason.waitEnded.wire == "wait_ended")
+        #expect(TimelineReason.splashSelected.wire == "splash_selected")
+        #expect(TimelineReason.splashCleared.wire == "splash_cleared")
+        #expect(TimelineReason.splashCacheReady.wire == "splash_cache_ready")
+        #expect(TimelineReason.splashDownloadFailed.wire == "splash_download_failed")
+        #expect(TimelineReason.splashSkipped.wire == "splash_skipped")
+        #expect(TimelineReason.splashShown.wire == "splash_shown")
+        #expect(TimelineReason.splashDismissed.wire == "splash_dismissed")
+        #expect(TimelineReason.splashAbandoned.wire == "splash_abandoned")
         #expect(CEPPluginReason.bridgeUnavailable.wire == "cep_bridge_unavailable")
-        #expect(TimelineReason.allCases.count == 47)
+        #expect(TimelineReason.allCases.count == 55)
     }
 
     /// The delivery enums *are* the timeline's reasons for a delivery — no

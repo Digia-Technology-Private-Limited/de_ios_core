@@ -130,11 +130,16 @@ final class SplashStore: @unchecked Sendable {
     func publish(
         slot: Slot,
         entry: SplashEntry,
-        campaign: [String: Any],
-        designTokens: [String: Any]?,
+        campaignJSON: Data,
+        designTokensJSON: Data?,
         download: @Sendable (String) async throws -> Data
     ) async -> Result<SplashEntry, PublishFailure> {
         var entry = entry
+        // Passed as bytes so nothing non-Sendable crosses from the main actor to this off-actor work.
+        guard let campaign = (try? JSONSerialization.jsonObject(with: campaignJSON)) as? [String: Any] else {
+            return .failure(.io)
+        }
+        let designTokens = designTokensJSON.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
         let urls = SplashMedia.urls(in: campaign)
         do {
             try FileManager.default.createDirectory(at: assetsDir, withIntermediateDirectories: true)
@@ -234,7 +239,7 @@ final class SplashStore: @unchecked Sendable {
     static func fileName(for url: String) -> String {
         let digest = SHA256.hash(data: Data(url.utf8)).map { String(format: "%02x", $0) }.joined()
         let ext = URL(string: url)?.pathExtension.lowercased() ?? ""
-        let safe = ext.count > 0 && ext.count <= 5 && ext.allSatisfy { $0.isLetter || $0.isNumber }
+        let safe = ext.count > 0 && ext.count <= 8 && ext.allSatisfy { $0.isLetter || $0.isNumber }
         return safe ? "\(digest).\(ext)" : digest
     }
 }

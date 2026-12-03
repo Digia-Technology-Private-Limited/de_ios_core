@@ -45,6 +45,16 @@ final class DecisionEngine {
             onExpired: { [weak self] signal in self?.reportExpired(signal) })
     }()
 
+    /// In front of everything else: closed while the launch splash is armed or showing, so no signal,
+    /// the app open included, reaches a campaign until the splash has left. Open the rest of the time.
+    private lazy var splashGate: SignalGate = {
+        let gate = SignalGate(
+            send: { [weak self] signal, _ in self?.gate.send(signal) }, nowMs: nowMs,
+            onExpired: { [weak self] signal in self?.reportExpired(signal) })
+        gate.open()
+        return gate
+    }()
+
     /// Closed while a user-context fetch is in flight: only `audienceGated`
     /// campaigns wait for it, so only their signals are held here.
     private lazy var contextGate: SignalGate = {
@@ -70,7 +80,17 @@ final class DecisionEngine {
 
     /// Held until ``ready()``, then evaluated.
     func send(_ signal: RuleSignal) {
-        gate.send(signal)
+        splashGate.send(signal)
+    }
+
+    /// The launch splash is up or about to be: signals wait, in arrival order.
+    func holdForSplash() {
+        if splashGate.isOpen { splashGate.close() }
+    }
+
+    /// The splash is gone: replays what waited, oldest first.
+    func releaseSplash() {
+        splashGate.open()
     }
 
     var isReady: Bool { gate.isOpen }
