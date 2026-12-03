@@ -344,9 +344,8 @@ final class GameSurface {
         case "cta": return .ctaAction
         case "superseded": return .superseded
         case "screen_exit": return .screenExit
-        // A shown game whose skin call hung: the SDK withdrew it, like any
-        // other shown failure on Android (which reports CANCELLED the same way).
-        case GameFailureReason.httpTimeout.wireValue: return .cancelled
+        // A shown game whose skin call hung: the SDK withdrew it.
+        case GameFailureReason.httpTimeout.wireValue: return .autoTimeout
         default: return .cancelled
         }
     }
