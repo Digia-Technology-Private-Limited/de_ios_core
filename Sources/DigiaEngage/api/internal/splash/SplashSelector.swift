@@ -38,12 +38,17 @@ enum SplashSelector {
         return Array(a.id.utf8).lexicographicallyPrecedes(Array(b.id.utf8))
     }
 
+    // Built once: a formatter is costly to make and `date(from:)` is thread-safe.
+    private nonisolated(unsafe) static let withFraction: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+    private nonisolated(unsafe) static let plain = ISO8601DateFormatter()
+
     private static func parse(_ text: String?) -> Date {
         guard let text else { return .distantPast }
-        let withFraction = ISO8601DateFormatter()
-        withFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = withFraction.date(from: text) { return date }
-        return ISO8601DateFormatter().date(from: text) ?? .distantPast
+        return withFraction.date(from: text) ?? plain.date(from: text) ?? .distantPast
     }
 }
 
