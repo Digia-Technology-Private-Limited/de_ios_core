@@ -192,6 +192,8 @@ final class SplashController {
         log.i("Splash skipped (why=\(why))", stage: .render, reason: TimelineReason.splashSkipped, extras: ["why": why])
         phase = .done
         onReleased?()
+        // The splash phase is over for this launch: onDismissed runs now, or for the handler set later.
+        notifyDismissed()
     }
 
     /// The fallback install saw the app's UI already up.
@@ -292,6 +294,7 @@ final class SplashController {
         phase = .done
         if #available(iOS 17, *) { (splashWindow as? SplashWindow)?.detach() }
         cleanUp()
+        notifyDismissed()
     }
 
     private func cleanUp() {

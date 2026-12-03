@@ -104,8 +104,9 @@ The splash leaves at the later of its own duration and `finish()`, but never wai
 `maxWait` wins. Call `beginAppLoading` as early as you can; it works before `Digia.initialize`. A
 handle taken after the splash has left is not showing and its `finish()` does nothing. `onDismissed`
 keeps one handler (a new call replaces it, `nil` clears it) and runs once, on the main thread, after the
-splash is gone. If the splash left before you set one, the first handler you set runs once.
-`onDismissed` does not run when no splash showed.
+splash phase is over: after the splash leaves, or as soon as the SDK knows none will show (nothing
+saved, iOS below 17). So prompts and onboarding placed there run on every launch. If the phase was
+over before you set a handler, the first handler you set runs once.
 
 Nudges, surveys and campaigns Digia triggers at app open wait until the splash has left, then run in
 the order they arrived. Third-party splash libraries (for example a React Native splash module that

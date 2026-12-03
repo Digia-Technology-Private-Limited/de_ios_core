@@ -55,12 +55,22 @@ public final class DigiaSplash {
         return SplashController.shared.beginAppLoading(maxWait: maxWait)
     }
 
-    /// Runs once, on the main thread, after the splash has left, so the app can start onboarding or
-    /// permission prompts. One handler: a new call replaces the previous one, and `nil` clears it.
-    /// If the splash left before any handler was set, the first handler set afterwards runs once.
-    /// It does not run when no splash showed.
+    /// Runs once per launch, on the main thread, when the splash phase is over: after the splash has
+    /// left, or as soon as the SDK knows no splash will show (nothing cached, a late `initialize`,
+    /// iOS below 17). Put onboarding or permission prompts here and they run on every launch.
+    /// One handler: a new call replaces the previous one, and `nil` clears it. If the phase was over
+    /// before any handler was set, the first handler set afterwards runs once.
     public func onDismissed(_ handler: (@MainActor @Sendable () -> Void)?) {
-        guard #available(iOS 17, *) else { return }
+        guard #available(iOS 17, *) else {
+            // No splash on this OS, so the phase is over from the start.
+            if let handler, !legacyNotified {
+                legacyNotified = true
+                handler()
+            }
+            return
+        }
         SplashController.shared.setOnDismissed(handler)
     }
+
+    private var legacyNotified = false
 }
