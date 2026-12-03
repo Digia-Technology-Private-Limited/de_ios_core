@@ -1093,7 +1093,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             return campaign.floaterStoryConfig != nil ? "story_floater" : "pip"
         case .inline, .banner, .inlineCanvas, .story: return nil
         case .gamification: return "gamification"
-        case .unsupported: return nil
+        case .unsupported, .splash: return nil
         }
     }
 
@@ -1724,6 +1724,16 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             && guide.steps.allSatisfy { $0.widgetConfig.layoutMode != "canvas" }
     }
 
+    private func dropUnsupported(_ request: CampaignRequest, reason: String) -> RoutingVerdict {
+        request.driver.policy.onDropped(TimelineReason.campaignUnsupported, reason)
+        log.e(
+            "Dropped — unsupported config (reason=\(reason))",
+            campaign: request.campaign.campaignKey)
+        return .dropped(
+            reason: .invalidConfig, detail: reason,
+            deliveryDetail: ["cause": "unknown_type"])
+    }
+
     /// Starts a campaign every gate has passed.
     private func startCampaign(_ request: CampaignRequest) -> RoutingVerdict {
         switch request.campaign.config {
@@ -1753,13 +1763,11 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         case .gamification:
             return gamificationSurface.start(request)
         case .unsupported(let config):
-            request.driver.policy.onDropped(TimelineReason.campaignUnsupported, config.reason)
-            log.e(
-                "Dropped — unsupported config (reason=\(config.reason))",
-                campaign: request.campaign.campaignKey)
-            return .dropped(
-                reason: .invalidConfig, detail: config.reason,
-                deliveryDetail: ["cause": "unknown_type"])
+            return dropUnsupported(request, reason: config.reason)
+        case .splash:
+            // The splash module shows it at launch; a host or CEP asking for it by key gets the same
+            // answer as for any type the router cannot draw.
+            return dropUnsupported(request, reason: "splash is shown at launch and cannot be triggered")
         }
     }
 
@@ -1837,6 +1845,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             supportsLiveTest = true
         case .banner, .story: supportsLiveTest = false
         case .unsupported: supportsLiveTest = false
+        // Handled by the splash branch below, before this switch is reached.
+        case .splash: supportsLiveTest = false
         }
         guard supportsLiveTest else {
             reporter.postFailed(

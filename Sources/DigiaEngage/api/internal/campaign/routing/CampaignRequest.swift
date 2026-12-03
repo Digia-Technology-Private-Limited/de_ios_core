@@ -72,7 +72,7 @@ extension CampaignModel {
             case .floating: return .floaterCollapsed
             case .unknown: return nil
             }
-        case .unsupported: return nil
+        case .unsupported, .splash: return nil
         }
     }
 }
