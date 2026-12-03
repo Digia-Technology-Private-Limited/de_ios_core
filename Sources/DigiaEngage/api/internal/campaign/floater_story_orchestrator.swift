@@ -1,4 +1,5 @@
 import SwiftUI
+internal import SDWebImageSwiftUI
 
 // The story floater's showing, from routing to teardown.
 //
@@ -45,6 +46,14 @@ final class FloaterStoryOrchestrator: ObservableObject {
     /// keeps rendering through this so the window can animate out; every other caller
     /// should treat the campaign as gone (see `isShowing`).
     @Published private(set) var closing = false
+    /// `true` from `start` until a gamification entry's own pictures are in the image cache (or
+    /// `artWait` ran out), so the window draws with its art instead of empty and then pops in.
+    /// Always `false` for an authored story floater, whose window is unchanged.
+    @Published private(set) var awaitingArt = false
+    /// The longest the window waits for its art. A slow or failed picture shows late or
+    /// without, never holds the entry back for good.
+    static let artWait: TimeInterval = 3
+    private var artTimeoutTask: Task<Void, Never>?
     /// The window's current on-screen frame in `.global` space, kept in sync by the
     /// view — `nil` whenever nothing is showing. Same purpose as the PiP's `activeRect`:
     /// an RN/UIKit host's `hitTest` has to tell a touch on this small, draggable window
@@ -125,6 +134,7 @@ final class FloaterStoryOrchestrator: ObservableObject {
         )
         state = active
         dragFraction = nil
+        awaitForArt(active)
         // A start-expanded showing opens the story out of the window on its first frame. The
         // user did not tap, so `openCount` stays 0; the open is credited in `markVisible`, once
         // the window is actually on screen — as a PiP's `startExpanded` is.
@@ -315,7 +325,82 @@ final class FloaterStoryOrchestrator: ObservableObject {
         finishDismiss()
     }
 
+    /// Holds the window back until its pictures are cached. A gamification entry only: it has
+    /// no story and is drawn from its canvas pictures alone.
+    private func awaitForArt(_ active: ActiveFloaterStoryState) {
+        artTimeoutTask?.cancel()
+        artTimeoutTask = nil
+        awaitingArt = false
+        guard active.config.story == nil else { return }
+        let urls = Self.windowImageURLs(active.config.canvas, context: active.variableContext)
+        guard !urls.isEmpty else { return }
+        awaitingArt = true
+        DigiaImagePipeline.configureIfNeeded()
+        let token = active.token
+        // Each answer, a picture or a failure, counts: the window waits for all of them, not
+        // for all of them to succeed.
+        Task { [weak self] in
+            await withTaskGroup(of: Void.self) { group in
+                for url in urls {
+                    group.addTask {
+                        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                            DigiaImagePipeline.imageManager.loadImage(
+                                with: url, options: MediaImage.loadOptions,
+                                context: MediaImage.loadContext, progress: nil
+                            ) { _, _, _, _, _, _ in done.resume() }
+                        }
+                    }
+                }
+            }
+            self?.artReady(token: token)
+        }
+        artTimeoutTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(Self.artWait * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            self?.artReady(token: token)
+        }
+    }
+
+    /// The art is cached, or the wait ran out. `token` keeps a late answer from revealing the
+    /// next showing before its own art is ready.
+    private func artReady(token: Int64) {
+        guard state?.token == token, awaitingArt else { return }
+        artTimeoutTask?.cancel()
+        artTimeoutTask = nil
+        awaitingArt = false
+    }
+
+    /// The pictures the window draws first: its canvas images and its carousel slides', for the
+    /// current light/dark choice. A URL still holding a `{{variable}}` after interpolation is
+    /// skipped; the picture draws when it does.
+    static func windowImageURLs(_ canvas: CampaignCanvas, context: VariableContext) -> [URL] {
+        let isDark = UITraitCollection.current.userInterfaceStyle == .dark
+        var out: [URL] = []
+        func visit(_ canvas: CampaignCanvas) {
+            for child in canvas.children {
+                guard case .widget(_, _, let widget) = child else { continue }
+                switch widget {
+                case .image(_, let source, _, _, _, _, _):
+                    let raw = CampaignCanvasTheme.shared.mediaURL(source, isDark: isDark)
+                    let resolved = interpolate(raw, context: context)
+                    if !resolved.contains("{{"), let url = URL(string: resolved), !out.contains(url) {
+                        out.append(url)
+                    }
+                case .carousel(_, let slides, _, _, _, _, _, _, _, _, _, _, _, _, _, _):
+                    slides.forEach(visit)
+                default:
+                    break
+                }
+            }
+        }
+        visit(canvas)
+        return out
+    }
+
     private func finishDismiss() {
+        artTimeoutTask?.cancel()
+        artTimeoutTask = nil
+        awaitingArt = false
         exitTask?.cancel()
         exitTask = nil
         autoDismissTask?.cancel()

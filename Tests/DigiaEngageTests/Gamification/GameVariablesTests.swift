@@ -107,4 +107,34 @@ struct GameVariablesTests {
         #expect(entry.variableSchemas.map(\.name) == ["user"])
         #expect(entry.variableSchemas.first?.fallbackValue == "there")
     }
+
+    private let named = [VariableSchema(name: "first_name", type: "string", fallbackValue: "there")]
+
+    private func title(payload: [String: String]?, attrs: [String: String]) -> JSONValue? {
+        resolveGameValues(
+            ["t": .string("Spin to WIN, {{first_name}}")],
+            context: gameVariableContext(
+                schemas: named, payloadVariables: payload, userAttributes: attrs))["t"]
+    }
+
+    // Fails if the user attribute stops being the base of a game's variables (a rewards play
+    // would show the fallback), or if the payload stops winning over it: the merge order in
+    // `gameVariableContext`.
+    @Test func userAttributeResolvesWhenPayloadHasNoValueAndPayloadWins() {
+        #expect(title(payload: nil, attrs: ["first_name": "Alex"]) == .string("Spin to WIN, Alex"))
+        #expect(
+            title(payload: ["first_name": "Sam"], attrs: ["first_name": "Alex"])
+                == .string("Spin to WIN, Sam"))
+        #expect(title(payload: nil, attrs: [:]) == .string("Spin to WIN, there"))
+    }
+
+    // Fails if single braces in prize text are touched: the `{{` guard and pattern in `interpolate`.
+    @Test func bracesInPrizeTextSurviveAndOnlyTokensResolve() {
+        let out = resolveGameValues(
+            ["t": .string("Win {10} coins {x}"), "u": .string("{{first_name}}!")],
+            context: gameVariableContext(
+                schemas: named, payloadVariables: nil, userAttributes: ["first_name": "Alex"]))
+        #expect(out["t"] == .string("Win {10} coins {x}"))
+        #expect(out["u"] == .string("Alex!"))
+    }
 }

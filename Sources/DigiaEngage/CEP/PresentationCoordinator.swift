@@ -160,7 +160,31 @@ final class PresentationCoordinator {
         // render lock stays held until the slot is seen, possibly forever.
         if kind == .inline { controller.releaseHoldAtAcceptance() }
         guard kind.armsAcceptanceWatchdog else { return }
-        let window = acceptanceTimeout + max(0, dueDelay)
+        entry.surfaceKind = surfaceKind
+        armAcceptance(controller, entry: entry, window: acceptanceTimeout + max(0, dueDelay))
+    }
+
+    /// Restarts the acceptance window of the presentation owning `payload`, counted from now.
+    ///
+    /// A direct game is accepted before its chance is granted, so the window started at accept
+    /// also spends the `grantChance` round trip. The orchestrator calls this when the grant
+    /// answers `open`, so the full ``acceptanceTimeout`` covers only the open (skin cache,
+    /// WebView, `ready`). It only ever extends: a no-op for a presentation that is unknown,
+    /// settled, or no longer waiting on the watchdog (displaying, or an inline kind). The grant
+    /// phase stays bounded by the window ``accept(_:kind:dueDelay:surfaceKind:)`` armed (a hung
+    /// grant still ends in ``acceptanceTimeout``), so the hard cap from accept is twice it.
+    func restartAcceptance(_ payload: CEPTriggerPayload) {
+        guard let id = payload.presentationId, let entry = live[id],
+              !entry.controller.isSettled, entry.acceptance != nil
+        else { return }
+        armAcceptance(entry.controller, entry: entry, window: acceptanceTimeout)
+    }
+
+    private func armAcceptance(
+        _ controller: PresentationController, entry: LiveEntry, window: TimeInterval
+    ) {
+        entry.acceptance?.cancel()
+        let surfaceKind = entry.surfaceKind
         let armedEpoch = backgroundEpoch
         let armedInForeground = isAppInForeground
         entry.acceptance = Task { @MainActor [weak self] in
@@ -399,6 +423,9 @@ private final class LiveEntry {
     var kind: PresentationKind = .modal
 
     var acceptance: Task<Void, Never>?
+
+    /// The `timeout` drop's `surface_kind` for the acceptance window, kept for a restart.
+    var surfaceKind: String?
     var anchor: Task<Void, Never>?
 
     func disarm() {

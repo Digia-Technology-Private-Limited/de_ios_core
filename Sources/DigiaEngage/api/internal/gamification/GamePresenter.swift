@@ -51,6 +51,8 @@ final class GamePresentation: Identifiable, ObservableObject {
     /// wall plus the foreground-only load/ready phase timers. The per-skin-
     /// `http` ceiling (`httpWatchdogs`) stays separate, per in-flight call.
     private let watchdog: GameOpenWatchdog
+    /// Spinner for a user-asked open (entry, rewards) while the skin loads; see `GameOpenLoader`.
+    private let loader = GameOpenLoader()
 
     /// Set when `ready` arrives; the game is presented only after this.
     private(set) var isReady = false
@@ -61,7 +63,9 @@ final class GamePresentation: Identifiable, ObservableObject {
     /// Muted sends `device.soundAllowed = false`, so the skin goes quiet.
     @Published private(set) var isMuted = false
 
-    private var didFinish = false
+    /// True once the session settled. Published so the container can take itself off screen when a
+    /// session ends under it (a watchdog or failure teardown) instead of waiting for the cover alone.
+    @Published private(set) var didFinish = false
     private let haptics = GameHaptics()
     private let motion = GameMotionSource()
     private let storage: GameBridgeStorage
@@ -224,7 +228,16 @@ final class GamePresentation: Identifiable, ObservableObject {
         }
         if !didCommitPage { request.timing.stage = GameOpenTiming.stageCommit }
         coordinator.start()
-        if !held { watchdog.arm(request: request) }
+        if !held {
+            watchdog.arm(request: request)
+            startLoaderIfAsked()
+        }
+    }
+
+    /// The spinner is for an open the user asked for; a direct game launches on its own.
+    private func startLoaderIfAsked() {
+        guard request.entry != GamificationEntryKind.direct.rawValue else { return }
+        loader.start(in: ViewControllerUtil.keyWindow())
     }
 
     /// True once the page committed: the load timer is done and the ready
@@ -281,6 +294,7 @@ final class GamePresentation: Identifiable, ObservableObject {
         // wall starts here and the phase timer with it, the page having
         // committed.
         watchdog.arm(request: request)
+        startLoaderIfAsked()
         // A held `ready` is replayed below and answered with `init` there.
         if pageFinished, heldReady == nil { sendInit() }
         // A skin that booted while held already sent its one `ready`.
@@ -886,6 +900,7 @@ final class GamePresentation: Identifiable, ObservableObject {
         isReady = true
         // Ready disarms the watchdog: the wall and the phase timer stop here.
         watchdog.signal(.ready)
+        loader.stop()
         // Hand the loaded web view to the container; it is never reloaded.
         webCoordinator?.view.removeFromSuperview()
         webCoordinator?.view.alpha = 1
@@ -905,6 +920,7 @@ final class GamePresentation: Identifiable, ObservableObject {
         // Terminal for the watchdog: `failed` and `closed` both settle here,
         // so the wall and the phase timer never outlive the session.
         watchdog.cancel()
+        loader.stop()
         cancelAllHttpWatchdogs()
         for task in httpTasks.values { task.cancel() }
         httpTasks.removeAll()
@@ -957,6 +973,13 @@ enum GamePresenter {
     /// The game loading out of sight, before its `ready`. Counts as the one
     /// open game so a re-trigger cannot start a second load.
     static var loading: GamePresentation?
+
+    /// False only when a different game is loading or on screen, so a finished
+    /// game's cover backstop never closes the game that replaced it.
+    static func isCurrentOrIdle(_ game: GamePresentation) -> Bool {
+        guard let current = SDKInstance.shared.controller.activeGame ?? loading else { return true }
+        return current === game
+    }
 
     /// True while a game is loading or on screen.
     static var isBusy: Bool {
