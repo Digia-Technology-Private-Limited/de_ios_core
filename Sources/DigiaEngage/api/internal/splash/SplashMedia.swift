@@ -1,0 +1,51 @@
+import Foundation
+
+/// Finds and rewrites the media URLs in a splash's raw canvas JSON.
+///
+/// A media source is an object with `url` and optionally `darkUrl`, held under a `source` key (an
+/// image, Lottie or video widget, an image fill, a background). A `source` may be wrapped as
+/// `{ "value": … }`. Walking the raw JSON, not the parsed model, means the same walk covers nested
+/// content (carousel slides, story pages) and the rewritten JSON goes through the normal parser.
+/// Only `http` and `https` URLs count: anything else is not downloaded and is left alone.
+enum SplashMedia {
+    /// Every remote media URL, once, in first-seen order.
+    static func urls(in json: Any) -> [String] {
+        var seen = Set<String>(), ordered: [String] = []
+        _ = rewrite(json) { url in
+            if seen.insert(url).inserted { ordered.append(url) }
+            return nil
+        }
+        return ordered
+    }
+
+    /// Returns a copy with each media URL replaced by `replacement(url)` when it returns non-nil.
+    static func rewrite(_ json: Any, _ replacement: (String) -> String?) -> Any {
+        walk(json, replacement)
+    }
+
+    private static func walk(_ node: Any, _ replacement: (String) -> String?) -> Any {
+        if let dict = node as? [String: Any] {
+            var out: [String: Any] = [:]
+            for (key, value) in dict {
+                out[key] = key == "source" ? walkSource(value, replacement) : walk(value, replacement)
+            }
+            return out
+        }
+        if let array = node as? [Any] { return array.map { walk($0, replacement) } }
+        return node
+    }
+
+    private static func walkSource(_ node: Any, _ replacement: (String) -> String?) -> Any {
+        guard var dict = node as? [String: Any] else { return walk(node, replacement) }
+        if dict.count == 1, let inner = dict["value"] { return ["value": walkSource(inner, replacement)] }
+        for key in ["url", "darkUrl"] {
+            if let url = dict[key] as? String, isRemote(url), let new = replacement(url) { dict[key] = new }
+        }
+        return dict
+    }
+
+    private static func isRemote(_ url: String) -> Bool {
+        let lower = url.lowercased()
+        return lower.hasPrefix("http://") || lower.hasPrefix("https://")
+    }
+}

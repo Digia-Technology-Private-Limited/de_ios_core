@@ -1,0 +1,240 @@
+import CryptoKit
+import Foundation
+
+/// The SDK's one logging style — see ``DigiaLogger``.
+private let log = DigiaLogger()
+
+/// What the cache remembers about one splash. The canvas config itself sits in a file next to the
+/// assets; the manifest holds only this small value.
+struct SplashEntry: Codable, Equatable, Sendable {
+    var id: String
+    var campaignKey: String
+    var updatedAt: String?
+    var ownerUserId: String?
+    var audienceGated: Bool
+    /// The file in the splash folder with the raw campaign and design tokens.
+    var configFile: String
+    /// Render settings read from the live config when the splash was chosen, because the launch
+    /// read happens before the host's `DigiaConfig` exists.
+    var themeMode: String?
+    var fontFamily: String?
+    /// Remote URL to file name inside the assets folder.
+    var assets: [String: String]
+    /// A live test: no analytics, and it skips the owner check.
+    var isTest: Bool
+}
+
+/// An entry read back from disk with every file checked and media URLs pointing at local files.
+struct SplashLoaded: @unchecked Sendable {
+    let entry: SplashEntry
+    let campaign: [String: Any]
+    let designTokens: [String: Any]?
+
+    var id: String { entry.id }
+}
+
+/// The splash cache on disk: two slots, a manifest, asset files, and garbage collection.
+///
+/// Rules: the manifest pointer is written last, after every file is in place, so a failed or
+/// partial download never replaces a complete entry. Files are keyed by URL hash, so they survive a
+/// user change. Nothing here throws to the caller: a failure means "no entry" and a log line.
+final class SplashStore: @unchecked Sendable {
+    enum Slot: String, CaseIterable {
+        case chosen
+        case test
+    }
+
+    static let perFileMaxBytes = 10 * 1024 * 1024
+    static let totalMaxBytes = 30 * 1024 * 1024
+
+    private let storage: LocalStorage
+    private let root: URL
+    private let lock = NSLock()
+
+    private var assetsDir: URL { root.appendingPathComponent("assets", isDirectory: true) }
+    private var configsDir: URL { root.appendingPathComponent("configs", isDirectory: true) }
+
+    /// - Parameters:
+    ///   - storage: the manifest store, already scoped to `splash`.
+    ///   - root: the folder for files. Tests pass a temporary one.
+    init(storage: LocalStorage, root: URL) {
+        self.storage = storage
+        self.root = root
+    }
+
+    /// Application Support, which the OS does not clear and which stays out of backups.
+    static var defaultRoot: URL? {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("digia-engage-splash", isDirectory: true)
+    }
+
+    // MARK: Read
+
+    /// The stored value for a slot, whether or not its files are still there.
+    func entry(_ slot: Slot) -> SplashEntry? {
+        lock.lock(); defer { lock.unlock() }
+        return readEntry(slot)
+    }
+
+    /// The entry with its config, valid only if every mapped file exists and is not empty.
+    /// Otherwise nil, and the pointer is cleared so the next launch does not retry it.
+    func loadValid(_ slot: Slot) -> SplashLoaded? {
+        lock.lock(); defer { lock.unlock() }
+        guard let entry = readEntry(slot) else { return nil }
+        guard let loaded = read(entry) else {
+            log.w("Splash cache entry is not complete — clearing it (slot=\(slot.rawValue), id=\(entry.id))")
+            storage.removeObject(forKey: slot.rawValue)
+            collectGarbageLocked()
+            return nil
+        }
+        return loaded
+    }
+
+    private func readEntry(_ slot: Slot) -> SplashEntry? {
+        guard let text = storage.string(forKey: slot.rawValue), let data = text.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(SplashEntry.self, from: data)
+    }
+
+    private func read(_ entry: SplashEntry) -> SplashLoaded? {
+        guard let configData = try? Data(contentsOf: configsDir.appendingPathComponent(entry.configFile)),
+              let object = (try? JSONSerialization.jsonObject(with: configData)) as? [String: Any],
+              let campaign = object["campaign"] as? [String: Any]
+        else { return nil }
+        var local: [String: String] = [:]
+        for (remote, name) in entry.assets {
+            let file = assetsDir.appendingPathComponent(name)
+            guard Self.isCompleteFile(file) else { return nil }
+            local[remote] = file.absoluteString
+        }
+        let rewritten = SplashMedia.rewrite(campaign) { local[$0] } as? [String: Any] ?? campaign
+        return SplashLoaded(
+            entry: entry, campaign: rewritten, designTokens: object["designTokens"] as? [String: Any])
+    }
+
+    private static func isCompleteFile(_ url: URL) -> Bool {
+        let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? 0
+        return size > 0
+    }
+
+    // MARK: Write
+
+    enum PublishFailure: Error, Equatable {
+        case downloadFailed(String)
+        case fileOverCap(String)
+        case totalOverCap
+        case io
+    }
+
+    /// Downloads what is missing, writes the config, then points the slot at the new entry.
+    /// On any failure the slot keeps whatever it held.
+    func publish(
+        slot: Slot,
+        entry: SplashEntry,
+        campaign: [String: Any],
+        designTokens: [String: Any]?,
+        download: @Sendable (String) async throws -> Data
+    ) async -> Result<SplashEntry, PublishFailure> {
+        var entry = entry
+        let urls = SplashMedia.urls(in: campaign)
+        do {
+            try FileManager.default.createDirectory(at: assetsDir, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: configsDir, withIntermediateDirectories: true)
+            Self.excludeFromBackup(root)
+        } catch { return .failure(.io) }
+
+        var assets: [String: String] = [:]
+        var total = 0
+        for url in urls {
+            let name = Self.fileName(for: url)
+            let file = assetsDir.appendingPathComponent(name)
+            if !Self.isCompleteFile(file) {
+                let data: Data
+                do { data = try await download(url) } catch {
+                    log.w("Splash asset download failed (url=\(url))")
+                    return .failure(.downloadFailed(url))
+                }
+                if data.count > Self.perFileMaxBytes { return .failure(.fileOverCap(url)) }
+                if data.isEmpty { return .failure(.downloadFailed(url)) }
+                do { try data.write(to: file, options: .atomic) } catch { return .failure(.io) }
+            }
+            let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.intValue ?? 0
+            total += size
+            if total > Self.totalMaxBytes {
+                collectGarbage()
+                return .failure(.totalOverCap)
+            }
+            assets[url] = name
+        }
+        entry.assets = assets
+        entry.configFile = "config-\(UUID().uuidString).json"
+        var object: [String: Any] = ["campaign": campaign]
+        if let designTokens { object["designTokens"] = designTokens }
+        do {
+            let data = try JSONSerialization.data(withJSONObject: object)
+            try data.write(to: configsDir.appendingPathComponent(entry.configFile), options: .atomic)
+            point(slot, at: try JSONEncoder().encode(entry))
+        } catch { return .failure(.io) }
+        return .success(entry)
+    }
+
+    /// Last step of a publish, so everything the pointer names is already in place.
+    private func point(_ slot: Slot, at manifest: Data) {
+        lock.lock(); defer { lock.unlock() }
+        storage.set(String(data: manifest, encoding: .utf8), forKey: slot.rawValue)
+        collectGarbageLocked()
+    }
+
+    /// Forgets which splash is chosen but keeps the files, so a user change that selects the same
+    /// splash again needs no download.
+    func dropPointer(_ slot: Slot) {
+        lock.lock(); defer { lock.unlock() }
+        storage.removeObject(forKey: slot.rawValue)
+    }
+
+    /// Drops the pointer and deletes files nothing refers to any more.
+    func clear(_ slot: Slot) {
+        lock.lock(); defer { lock.unlock() }
+        storage.removeObject(forKey: slot.rawValue)
+        collectGarbageLocked()
+    }
+
+    /// Deletes asset and config files no slot refers to, and leftover temp files.
+    func collectGarbage() {
+        lock.lock(); defer { lock.unlock() }
+        collectGarbageLocked()
+    }
+
+    private func collectGarbageLocked() {
+        var keepAssets = Set<String>(), keepConfigs = Set<String>()
+        for slot in Slot.allCases {
+            guard let entry = readEntry(slot) else { continue }
+            keepConfigs.insert(entry.configFile)
+            entry.assets.values.forEach { keepAssets.insert($0) }
+        }
+        Self.remove(in: assetsDir, except: keepAssets)
+        Self.remove(in: configsDir, except: keepConfigs)
+    }
+
+    private static func remove(in directory: URL, except keep: Set<String>) {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        for name in names where !keep.contains(name) {
+            try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+        }
+    }
+
+    private static func excludeFromBackup(_ url: URL) {
+        var url = url
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? url.setResourceValues(values)
+    }
+
+    /// The URL hash plus a short, safe extension. The extension matters: the video player and the
+    /// image decoders read the type from it.
+    static func fileName(for url: String) -> String {
+        let digest = SHA256.hash(data: Data(url.utf8)).map { String(format: "%02x", $0) }.joined()
+        let ext = URL(string: url)?.pathExtension.lowercased() ?? ""
+        let safe = ext.count > 0 && ext.count <= 5 && ext.allSatisfy { $0.isLetter || $0.isNumber }
+        return safe ? "\(digest).\(ext)" : digest
+    }
+}
