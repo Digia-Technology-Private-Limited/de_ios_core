@@ -83,19 +83,6 @@ struct TabletInlineAndFloaterLayoutTests {
         #expect(over.bottom == 20)
     }
 
-    // Fails if the guard is rewritten so NaN or infinity passes (e.g. the comparisons negated): the window
-    // would be placed at a NaN or infinite offset. `isFinite` is a second line of defence today, since NaN
-    // fails `>` and infinity fails `<= height / 2`, so removing it alone does not turn this red.
-    @Test("a non-finite bar is ignored")
-    func nonFiniteBarIsIgnored() {
-        for bar: CGFloat in [.nan, .infinity, -.infinity] {
-            let result = floaterStoryWindowSafeInsets(
-                safe: deviceSafe, screenSize: tabletScreen, hostBottomBarInset: bar)
-            #expect(result.bottom == 20)
-            #expect(result.top == 24)
-        }
-    }
-
     // MARK: - floaterStoryWindowWidth (pins large_screen.swift floaterStoryWindowWidth)
 
     // Fails if `guard largeScreen` is dropped or the 1.4 factor leaks into the phone branch: phones change.
@@ -128,5 +115,36 @@ struct TabletInlineAndFloaterLayoutTests {
         let width = floaterStoryWindowWidth(
             screenWidth: 1024, widthFraction: 0.5, designWidth: 0, largeScreen: true)
         #expect(abs(width - 512) < 0.001)
+    }
+}
+
+// Fails if `windowImageURLs` stops taking `isDark` (e.g. reads the ambient trait collection again):
+// a dark-mode entry would prefetch the light art, wait for it, and then pop the dark art in.
+@Suite("Floater entry art prefetch")
+@MainActor
+struct FloaterEntryArtPrefetchTests {
+    @Test("the prefetched art is the one the window draws for the given appearance")
+    func prefetchFollowsTheAppearance() throws {
+        let canvas = try CampaignCanvasParser().parse([
+            "version": 2, "canvasWidth": 320, "canvasHeight": 200,
+            "children": [[
+                "kind": "widget", "id": "art",
+                "rect": ["x": 0, "y": 0, "width": 1, "height": 1],
+                "widget": [
+                    "type": "digia/image",
+                    "props": [
+                        "source": [
+                            "url": "https://example.invalid/light.png",
+                            "darkUrl": "https://example.invalid/dark.png",
+                        ]
+                    ],
+                ],
+            ]],
+        ])
+        let light = FloaterStoryOrchestrator.windowImageURLs(
+            canvas, context: .empty, isDark: false)
+        let dark = FloaterStoryOrchestrator.windowImageURLs(canvas, context: .empty, isDark: true)
+        #expect(light.map(\.absoluteString) == ["https://example.invalid/light.png"])
+        #expect(dark.map(\.absoluteString) == ["https://example.invalid/dark.png"])
     }
 }

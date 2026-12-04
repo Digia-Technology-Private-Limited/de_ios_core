@@ -332,7 +332,13 @@ final class FloaterStoryOrchestrator: ObservableObject {
         artTimeoutTask = nil
         awaitingArt = false
         guard active.config.story == nil else { return }
-        let urls = Self.windowImageURLs(active.config.canvas, context: active.variableContext)
+        // The window's own appearance, as the drawn view reads it: `UITraitCollection.current` is
+        // unspecified outside a layout pass and would prefetch the light picture in dark mode.
+        let system: ColorScheme =
+            activeFloaterWindow?.traitCollection.userInterfaceStyle == .dark ? .dark : .light
+        let urls = Self.windowImageURLs(
+            active.config.canvas, context: active.variableContext,
+            isDark: CampaignCanvasTheme.shared.isDark(system))
         guard !urls.isEmpty else { return }
         awaitingArt = true
         DigiaImagePipeline.configureIfNeeded()
@@ -373,8 +379,9 @@ final class FloaterStoryOrchestrator: ObservableObject {
     /// The pictures the window draws first: its canvas images and its carousel slides', for the
     /// current light/dark choice. A URL still holding a `{{variable}}` after interpolation is
     /// skipped; the picture draws when it does.
-    static func windowImageURLs(_ canvas: CampaignCanvas, context: VariableContext) -> [URL] {
-        let isDark = UITraitCollection.current.userInterfaceStyle == .dark
+    static func windowImageURLs(
+        _ canvas: CampaignCanvas, context: VariableContext, isDark: Bool
+    ) -> [URL] {
         var out: [URL] = []
         func visit(_ canvas: CampaignCanvas) {
             for child in canvas.children {

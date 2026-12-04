@@ -86,7 +86,7 @@ struct FloaterOverlayView: View {
 }
 
 /// The window the floating surfaces are placed against: the foreground-active one with a safe area.
-@MainActor private var activeFloaterWindow: UIWindow? {
+@MainActor var activeFloaterWindow: UIWindow? {
     UIApplication.shared.connectedScenes
         .compactMap { $0 as? UIWindowScene }
         .filter { $0.activationState == .foregroundActive }
