@@ -171,13 +171,14 @@ struct GamificationLiveTestEntryTests {
             sdk.gamificationSurface.showEntry(
                 campaign: Self.campaign(id: "published", config), config: config, payload: payload,
                 chance: Self.chance("ch-1"), driver: CepDriver(pluginId: "test"))
-            sdk.gamificationSurface.chances[Self.key] = Self.chance("ch-1")
         }
+        sdk.gamificationSurface.chances[Self.key] = Self.chance("ch-1")
         #expect(sdk.floaterStoryOrchestrator.start(Self.floaterCampaign(), payload: payload, screenName: nil))
 
         sdk.gamificationSurface.clearForUserChange()
 
         #expect((sdk.floaterStoryOrchestrator.state == nil) == expectDismissed)
+        // Seeded for both cases: the leaving user's chances go either way.
         #expect(sdk.gamificationSurface.chances[Self.key] == nil)
     }
 
