@@ -194,14 +194,15 @@ struct PresentationCoordinatorTests {
     // PresentationCoordinator.swift `entry.acceptance?.cancel()` in `armAcceptance` -> `(deleted)`.
     @Test("G43 — restarting the acceptance window replaces the window armed at accept")
     func restartAcceptanceReplacesTheWindowArmedAtAccept() async throws {
-        let coordinator = makeCoordinator(acceptance: 1.0)
+        let coordinator = makeCoordinator(acceptance: 1.6)
         let controller = coordinator.open(payload("a"), owner: "clevertap")
         coordinator.accept(controller, kind: .modal)
-        try await Task.sleep(nanoseconds: 500_000_000)
+        try await Task.sleep(nanoseconds: 800_000_000)
 
         coordinator.restartAcceptance(controller.trigger)
-        // Past the window armed at accept (1.0 s), inside the restarted one (1.5 s).
-        try await Task.sleep(nanoseconds: 700_000_000)
+        // 2.0 s after accept: 0.4 s past the window armed at accept (1.6 s) and 0.4 s inside the
+        // restarted one (ends at 2.4 s), so a slow main actor has room either way.
+        try await Task.sleep(nanoseconds: 1_200_000_000)
         #expect(!controller.isSettled)
 
         try await waitUntil { controller.isSettled }
@@ -219,7 +220,8 @@ struct PresentationCoordinatorTests {
         coordinator.handle(.impressed, payload: controller.trigger)
 
         coordinator.restartAcceptance(controller.trigger)
-        try await Task.sleep(nanoseconds: 300_000_000)
+        // Ten times the window a wrongly re-armed restart would have.
+        try await Task.sleep(nanoseconds: 500_000_000)
 
         #expect(controller.state == .displaying)
         #expect(!controller.isSettled)
