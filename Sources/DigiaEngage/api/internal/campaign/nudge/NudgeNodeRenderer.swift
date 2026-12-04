@@ -474,17 +474,20 @@ private struct NudgeVideoView: View {
     let node: NudgeVideo
     let canvasMode: Bool
     @Environment(\.digiaVariables) private var variables
+    @Environment(\.digiaVideoPosters) private var videoPosters
 
     private var url: String { interpolate(node.url, context: variables) }
 
     var body: some View {
+        // The creator's image (`node.poster`), else the poster generated for this URL.
+        let still = videoPosters.still(own: node.poster, forVideoUrl: url)
         // A blank URL goes to `MediaVideo` too: it reports `invalid_url` once, and the node keeps
         // the box its authored size gives it, as the image node does.
         MediaVideo(
             url: url,
             fit: node.boxFit.mediaFit,
-            thumbnailUrl: node.poster?.url,
-            blurHash: node.poster?.blurHash,
+            thumbnailUrl: still?.url,
+            blurHash: still?.blurHash,
             loop: node.loop,
             muted: node.muted,
             autoplay: node.autoplay,

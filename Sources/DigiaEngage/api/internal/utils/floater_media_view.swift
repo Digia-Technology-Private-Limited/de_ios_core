@@ -34,15 +34,18 @@ struct FloaterMediaView: View {
     /// The video lost its player (decoder busy, or the pool took it) and is on its still
     /// (`FloaterOrchestrator.windowVideoLost`).
     var onVideoLost: () -> Void = {}
+    @Environment(\.digiaVideoPosters) private var videoPosters
 
     var body: some View {
         switch media.kind {
         case .video:
+            // The creator's image (`media.poster`), else the poster generated for this URL.
+            let still = videoPosters.still(own: media.poster, forVideoUrl: resolvedUrl)
             MediaVideo(
                 url: resolvedUrl,
                 fit: cover ? .cover : .contain,
-                thumbnailUrl: media.poster?.url,
-                blurHash: media.poster?.blurHash,
+                thumbnailUrl: still?.url,
+                blurHash: still?.blurHash,
                 loop: media.loop,
                 muted: muted,
                 volume: media.volume,

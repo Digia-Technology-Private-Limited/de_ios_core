@@ -26,6 +26,19 @@ extension EnvironmentValues {
     }
 }
 
+struct DigiaVideoPostersKey: EnvironmentKey {
+    static let defaultValue: VideoPosters = .empty
+}
+
+extension EnvironmentValues {
+    /// The posters the backend generated for the videos of the campaign a rendered view belongs to.
+    /// A host sets it from its campaign's config, next to `digiaCampaignKey`; empty without one.
+    var digiaVideoPosters: VideoPosters {
+        get { self[DigiaVideoPostersKey.self] }
+        set { self[DigiaVideoPostersKey.self] = newValue }
+    }
+}
+
 struct DigiaCanvasChildIdKey: EnvironmentKey {
     static let defaultValue: String? = nil
 }

@@ -53,16 +53,35 @@ struct StoryThumbnail: View {
     }
 }
 
+extension StoryItemConfig {
+    /// A video the creator gave no thumbnail (image or colour) gets the poster the backend
+    /// generated for its URL as its thumbnail, drawn like an image thumbnail the creator chose:
+    /// at the rail's fit here, at the page's fit through `StoryThumbnailStill.fitOverride`. Any
+    /// other item is returned as it is.
+    func withGeneratedPoster(_ posters: VideoPosters) -> StoryItemConfig {
+        guard type == .video, thumbnail == nil, let poster = posters.poster(forVideoUrl: url) else { return self }
+        var item = self
+        item.thumbnail = .image(
+            source: poster.url,
+            fit: thumbnailBoxFit,
+            placeholder: poster.blurHash.map { ImagePlaceholder(type: .blurhash, blurHash: $0) }
+        )
+        return item
+    }
+}
+
 /// What a story card or page shows when its video is not playing (or not yet): an image story
-/// its picture, a video story its authored thumbnail (image or colour), else the dark backdrop.
+/// its picture, a video story its thumbnail (`withGeneratedPoster`), else the dark backdrop.
 /// No frame is cut from the video (Q1). `fitOverride` is the page's fit, which the viewer draws
 /// the thumbnail in, as `main` did.
 @MainActor
 struct StoryThumbnailStill: View {
     let item: StoryItemConfig
     var fitOverride: StoryMediaFit? = nil
+    @Environment(\.digiaVideoPosters) private var videoPosters
 
     var body: some View {
+        let item = item.withGeneratedPoster(videoPosters)
         ZStack {
             if item.type == .image {
                 StoryImage(url: item.url, fit: (fitOverride ?? item.thumbnailBoxFit).toMediaFit)
@@ -103,7 +122,7 @@ struct StoryImage: View {
     }
 }
 
-/// A story video through `MediaVideo` on the pool. An authored thumbnail (image or colour) is
+/// A story video through `MediaVideo` on the pool. A thumbnail (`withGeneratedPoster`) is
 /// drawn over the player until the first frame, and a failed video goes back to its still, over
 /// `MediaVideo`'s "Video couldn't be loaded." box (T8: a story page shows its still and runs its
 /// timer). With no
@@ -135,8 +154,10 @@ struct StoryVideoSurface: View {
 
     @State private var firstFrameShown = false
     @State private var failed = false
+    @Environment(\.digiaVideoPosters) private var videoPosters
 
     var body: some View {
+        let item = item.withGeneratedPoster(videoPosters)
         ZStack {
             if bare {
                 // While the video shows its frames an image still goes: a contain fit

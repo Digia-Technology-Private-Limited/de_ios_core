@@ -41,8 +41,9 @@ struct GamificationConfig: Equatable {
     /// `.unknown` stays unknown: an unrecognised or missing entry never opens
     /// a game — routing drops it as `unsupported_entry`.
     let entryKind: GamificationEntryKind
-    /// The entry canvas for `inlineTeaser` / `floating`; nil for `direct`.
-    let entryCanvas: GamificationEntryCanvas?
+    /// The entry canvas for `inlineTeaser` / `floating`; nil for `direct`. `var` only so
+    /// `CampaignConfigModel.withVideoPosters` can hand it the campaign's video posters.
+    var entryCanvas: GamificationEntryCanvas?
     /// The rewards page title for this campaign's chances.
     let rewardsPageTitle: String?
     let showMute: Bool

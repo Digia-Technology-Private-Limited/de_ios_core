@@ -32,6 +32,53 @@ enum CampaignConfigModel: Equatable {
     case unsupported(UnsupportedCampaignConfig)
 }
 
+extension CampaignConfigModel {
+    /// This config carrying the campaign's `videoPosters`, for every kind that can show a video.
+    /// A campaign with no posters is returned as it is, so one without the field is unchanged.
+    func withVideoPosters(_ posters: VideoPosters) -> CampaignConfigModel {
+        guard !posters.isEmpty else { return self }
+        switch self {
+        case .guide(var value):
+            value.videoPosters = posters
+            return .guide(value)
+        case .nudge(var value):
+            value.videoPosters = posters
+            return .nudge(value)
+        case .inlineCanvas(var value):
+            value.videoPosters = posters
+            return .inlineCanvas(value)
+        case .story(var value):
+            value.videoPosters = posters
+            return .story(value)
+        case .survey(var value):
+            value.videoPosters = posters
+            return .survey(value)
+        case .floater(var value):
+            value.videoPosters = posters
+            return .floater(value)
+        case .floaterStory(var value):
+            value.videoPosters = posters
+            return .floaterStory(value)
+        case .gamification(var value):
+            switch value.entryCanvas {
+            case .inline(var entry)?:
+                entry.videoPosters = posters
+                value.entryCanvas = .inline(entry)
+            case .floating(var entry)?:
+                entry.videoPosters = posters
+                value.entryCanvas = .floating(entry)
+            case nil:
+                break
+            }
+            return .gamification(value)
+        // A carousel or banner draws images only. A splash already gets its posters from
+        // `SplashMedia`, which writes them into the canvas JSON as `props.poster`.
+        case .inline, .banner, .splash, .unsupported:
+            return self
+        }
+    }
+}
+
 /// Why a campaign type cannot be rendered here.
 struct UnsupportedCampaignConfig: Equatable {
     let reason: String
@@ -314,7 +361,7 @@ struct CampaignModel: Equatable {
             id: id,
             campaignKey: campaignKey,
             campaignType: campaignType,
-            config: config,
+            config: config.withVideoPosters(VideoPosters.from(selectedJson["videoPosters"])),
             targetScreenNames: targetScreenNames,
             variableSchemas: parseCampaignVariableSchemas(selectedJson),
             frequency: frequency,

@@ -286,6 +286,9 @@ struct InlineCanvasConfig: Equatable {
     let canvas: CampaignCanvas
     var statefulTimer: StatefulTimerConfig? = nil
     var variableSchemas: [VariableSchema] = []
+    /// The posters the backend generated for this campaign's videos (`videoPosters`), set by
+    /// `CampaignModel.fromJson`; a video with no image of the creator's own shows its entry.
+    var videoPosters: VideoPosters = .empty
 
     /// Returns nil when the payload is not a usable inline canvas, so the
     /// campaign parser can skip it rather than render a broken card.
