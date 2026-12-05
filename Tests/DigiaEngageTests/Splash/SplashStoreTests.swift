@@ -179,17 +179,44 @@ struct SplashStoreTests {
         #expect(store.loadValid(.chosen) != nil)
     }
 
-    @Test("files no slot refers to are deleted after a new entry publishes")
-    func garbageCollection() async throws {
+    @Test("a sweep drops files unused for 30 days, then the least recently used over 200 MB, never the manifest's")
+    func sweepRetention() async throws {
+        let (store, root, _) = makeStore()
+        let assets = root.appendingPathComponent("assets")
+        let now = Date()
+        let day: TimeInterval = 24 * 60 * 60
+        _ = try await store.publish(
+            slot: .chosen, entry: entry(), campaignJSON: json(campaign(["https://x.test/needed.png"])), designTokensJSON: nil
+        ) { _ in bytes(10) }.get()
+        func put(_ name: String, daysAgo: Double, size: Int) throws {
+            let file = assets.appendingPathComponent(name)
+            try bytes(size).write(to: file)
+            try FileManager.default.setAttributes([.modificationDate: now.addingTimeInterval(-daysAgo * day)], ofItemAtPath: file.path)
+        }
+        let mb = 1024 * 1024
+        try put("old", daysAgo: 31, size: 10)
+        try put("recent-a", daysAgo: 1, size: 120 * mb)
+        try put("recent-b", daysAgo: 5, size: 120 * mb)
+        // Aged past 30 days, but the manifest needs it.
+        let needed = SplashStore.fileName(for: "https://x.test/needed.png")
+        try FileManager.default.setAttributes(
+            [.modificationDate: now.addingTimeInterval(-90 * day)], ofItemAtPath: assets.appendingPathComponent(needed).path)
+
+        store.sweep(now: now)
+
+        let left = Set(try FileManager.default.contentsOfDirectory(atPath: assets.path))
+        #expect(left == [needed, "recent-a"], "old by age, recent-b as the least recently used over the cap")
+    }
+
+    @Test("dropping the manifest deletes its config and keeps the assets")
+    func dropKeepsAssetsOnly() async throws {
         let (store, root, _) = makeStore()
         _ = try await store.publish(
-            slot: .chosen, entry: entry(updatedAt: "t1"), campaignJSON: json(campaign(["https://x.test/old.png"])), designTokensJSON: nil
+            slot: .chosen, entry: entry(), campaignJSON: json(campaign(["https://x.test/a.png"])), designTokensJSON: nil
         ) { _ in bytes(10) }.get()
-        _ = try await store.publish(
-            slot: .chosen, entry: entry(updatedAt: "t2"), campaignJSON: json(campaign(["https://x.test/new.png"])), designTokensJSON: nil
-        ) { _ in bytes(10) }.get()
-        let names = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("assets").path)
-        #expect(names == [SplashStore.fileName(for: "https://x.test/new.png")])
+        store.dropPointer(.chosen)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("configs").path).isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("assets").path).count == 1)
     }
 }
 

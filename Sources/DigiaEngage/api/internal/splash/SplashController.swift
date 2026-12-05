@@ -43,7 +43,6 @@ final class SplashController {
     private var timeline: SplashTimeline?
     private var current: ShowContext?
     private var splashWindow: AnyObject?  // SplashWindow, held untyped so this class needs no availability mark
-    private let audio = SplashAudioSession()
     private var timerToken = 0
     private var gate = SplashReadyGate()
     private var reporter: SplashGateReporter?
@@ -74,6 +73,7 @@ final class SplashController {
         let impressionId: String
         let isTest: Bool
         let hasVideo: Bool
+        let entry: SplashEntry
         /// A live test shown on the foreground screen. It is not the launch's splash: it fires no
         /// `onDismissed`, releases nothing and does not count as the splash showing.
         let immediateTest: Bool
@@ -125,7 +125,7 @@ final class SplashController {
             return
         }
         guard let config = parse(loaded) else {
-            store.clear(slot)
+            store.dropPointer(slot)
             logCleared("invalid")
             skip("no_cache")
             return
@@ -158,9 +158,8 @@ final class SplashController {
         let hasVideo = SplashMedia.containsVideo(in: loaded.campaign)
         current = ShowContext(
             id: loaded.entry.id, key: loaded.entry.campaignKey, impressionId: UUID().uuidString,
-            isTest: isTest, hasVideo: hasVideo, immediateTest: immediate, firstDrawAt: nil,
+            isTest: isTest, hasVideo: hasVideo, entry: loaded.entry, immediateTest: immediate, firstDrawAt: nil,
             firstDrawClockMs: nil)
-        if hasVideo { audio.activateAmbient() }
         let window = SplashWindow()
         splashWindow = window
         gate = SplashReadyGate()
@@ -257,6 +256,7 @@ final class SplashController {
     private func skip(_ why: String) {
         log.i("Splash skipped (why=\(why))", stage: .render, reason: TimelineReason.splashSkipped, extras: ["why": why])
         phase = .done
+        sweepStore(shown: nil)
         onReleased?()
         // The splash phase is over for this launch: onDismissed runs now, or for the handler set later.
         notifyDismissed()
@@ -370,9 +370,19 @@ final class SplashController {
         if !immediate { notifyDismissed() }
     }
 
+    private var swept = false
+
+    /// The retention sweep, once per launch, off the main thread, after the splash phase.
+    private func sweepStore(shown: SplashEntry?) {
+        guard !swept else { return }
+        swept = true
+        let store = store
+        DispatchQueue.global(qos: .utility).async { store.sweep(shown: shown) }
+    }
+
     private func cleanUp(immediate: Bool) {
         timerToken &+= 1
-        audio.restore()
+        if !immediate { sweepStore(shown: current?.entry) }
         splashWindow = nil
         reporter = nil
         if let sceneObserver { NotificationCenter.default.removeObserver(sceneObserver) }

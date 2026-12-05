@@ -52,6 +52,11 @@ extension SplashController {
                 id: campaign.id, campaignKey: campaign.campaignKey, audienceGated: campaign.audienceGated,
                 priority: config.priority, updatedAt: campaign.updatedAt)
         }
+        // The synced splash config still names these files, so they count as used.
+        let splashIds = Set(candidates.map(\.id))
+        store.touch(urls: inputs.bundle.rawCampaigns.filter {
+            splashIds.contains($0["id"] as? String ?? $0["_id"] as? String ?? "")
+        }.flatMap { SplashMedia.urls(in: $0) })
         let winner = SplashSelector.select(candidates, eligibleKeys: inputs.eligibleKeys)
         let stored = store.entry(.chosen).map {
             SplashCachePlan.Stored(id: $0.id, updatedAt: $0.updatedAt, ownerUserId: $0.ownerUserId)
@@ -67,7 +72,7 @@ extension SplashController {
         case .keep:
             return
         case .clear:
-            store.clear(.chosen)
+            store.dropPointer(.chosen)
             log.i("Splash cleared (why=no_splash)", stage: .fetch,
                   reason: TimelineReason.splashCleared, extras: ["why": "no_splash"])
         case .download:

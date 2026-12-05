@@ -42,11 +42,14 @@ struct SplashLoaded: @unchecked Sendable {
     var id: String { entry.id }
 }
 
-/// The splash cache on disk: two slots, a manifest, asset files, and garbage collection.
+/// The splash cache on disk: two slots, a manifest, asset files, and a retention sweep.
 ///
 /// Rules: the manifest pointer is written last, after every file is in place, so a failed or
-/// partial download never replaces a complete entry. Files are keyed by URL hash, so they survive a
-/// user change. Nothing here throws to the caller: a failure means "no entry" and a log line.
+/// partial download never replaces a complete entry. The manifest (what to show) and the asset
+/// files are separate: dropping the manifest deletes it and its config at once and leaves the
+/// assets. Assets are keyed by URL hash, so a URL already on disk is touched, not downloaded, and
+/// their modification time is their last-used time. `sweep` removes what has gone unused. Nothing
+/// here throws to the caller: a failure means "no entry" and a log line.
 final class SplashStore: @unchecked Sendable {
     enum Slot: String, CaseIterable {
         case chosen
@@ -55,6 +58,10 @@ final class SplashStore: @unchecked Sendable {
 
     static let perFileMaxBytes = 10 * 1024 * 1024
     static let totalMaxBytes = 30 * 1024 * 1024
+    /// Assets unused for this long are swept.
+    static let unusedMaxAge: TimeInterval = 30 * 24 * 60 * 60
+    /// Above this many bytes of assets in all, the least recently used are swept.
+    static let assetsMaxBytes = 200 * 1024 * 1024
 
     private let storage: LocalStorage
     private let root: URL
@@ -77,6 +84,13 @@ final class SplashStore: @unchecked Sendable {
             .appendingPathComponent("digia-engage-splash", isDirectory: true)
     }
 
+    /// Whether `url` is a file inside the default splash folder, and nowhere else.
+    static func isInStore(_ url: URL) -> Bool {
+        guard url.isFileURL, let root = defaultRoot else { return false }
+        let path = url.resolvingSymlinksInPath().standardizedFileURL.path
+        return path.hasPrefix(root.resolvingSymlinksInPath().standardizedFileURL.path + "/")
+    }
+
     // MARK: Read
 
     /// The stored value for a slot, whether or not its files are still there.
@@ -93,7 +107,7 @@ final class SplashStore: @unchecked Sendable {
         guard let loaded = read(entry) else {
             log.w("Splash cache entry is not complete — clearing it (slot=\(slot.rawValue), id=\(entry.id))")
             storage.removeObject(forKey: slot.rawValue)
-            collectGarbageLocked()
+            removeUnusedConfigsLocked()
             return nil
         }
         return loaded
@@ -172,7 +186,9 @@ final class SplashStore: @unchecked Sendable {
         for url in urls {
             let name = Self.fileName(for: url)
             let file = assetsDir.appendingPathComponent(name)
-            if !Self.isCompleteFile(file) {
+            if Self.isCompleteFile(file) {
+                Self.touch(file)
+            } else {
                 let data: Data
                 do { data = try await download(url) } catch let error as SplashDownloadError {
                     log.w("Splash asset download failed (url=\(url), cause=\(error))")
@@ -191,10 +207,7 @@ final class SplashStore: @unchecked Sendable {
             }
             let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.intValue ?? 0
             total += size
-            if total > Self.totalMaxBytes {
-                collectGarbage()
-                return .failure(.totalOverCap)
-            }
+            if total > Self.totalMaxBytes { return .failure(.totalOverCap) }
             assets[url] = name
         }
         entry.assets = assets
@@ -213,38 +226,65 @@ final class SplashStore: @unchecked Sendable {
     private func point(_ slot: Slot, at manifest: Data) {
         lock.lock(); defer { lock.unlock() }
         storage.set(String(data: manifest, encoding: .utf8), forKey: slot.rawValue)
-        collectGarbageLocked()
+        removeUnusedConfigsLocked()
     }
 
-    /// Forgets which splash is chosen but keeps the files, so a user change that selects the same
-    /// splash again needs no download.
+    /// Deletes the manifest and its config at once. The assets stay: a splash chosen again, by a
+    /// resumed campaign or the same user returning, needs no download.
     func dropPointer(_ slot: Slot) {
         lock.lock(); defer { lock.unlock() }
         storage.removeObject(forKey: slot.rawValue)
+        removeUnusedConfigsLocked()
     }
 
-    /// Drops the pointer and deletes files nothing refers to any more.
-    func clear(_ slot: Slot) {
+    /// Marks the assets of `urls` used now, for the ones already on disk. Called with the URLs of
+    /// the latest synced splash config.
+    func touch(urls: [String]) {
         lock.lock(); defer { lock.unlock() }
-        storage.removeObject(forKey: slot.rawValue)
-        collectGarbageLocked()
+        for url in urls { Self.touch(assetsDir.appendingPathComponent(Self.fileName(for: url))) }
     }
 
-    /// Deletes asset and config files no slot refers to, and leftover temp files.
-    func collectGarbage() {
+    /// Removes assets unused for 30 days, then the least recently used while the assets are over
+    /// 200 MB. Assets a slot's manifest names are never removed. The assets of `shown` count as used
+    /// now. Blocking disk work: call it off the main thread.
+    func sweep(shown: SplashEntry? = nil, now: Date = Date()) {
         lock.lock(); defer { lock.unlock() }
-        collectGarbageLocked()
-    }
-
-    private func collectGarbageLocked() {
-        var keepAssets = Set<String>(), keepConfigs = Set<String>()
-        for slot in Slot.allCases {
-            guard let entry = readEntry(slot) else { continue }
-            keepConfigs.insert(entry.configFile)
-            entry.assets.values.forEach { keepAssets.insert($0) }
+        for name in shown.map({ Array($0.assets.values) }) ?? [] { Self.touch(assetsDir.appendingPathComponent(name), at: now) }
+        var needed = Set<String>()
+        for slot in Slot.allCases { readEntry(slot)?.assets.values.forEach { needed.insert($0) } }
+        let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey]
+        let files = ((try? FileManager.default.contentsOfDirectory(
+            at: assetsDir, includingPropertiesForKeys: keys)) ?? [])
+            .compactMap { url -> (url: URL, used: Date, size: Int)? in
+                let values = try? url.resourceValues(forKeys: Set(keys))
+                return (url, values?.contentModificationDate ?? .distantPast, values?.fileSize ?? 0)
+            }
+        var total = files.reduce(0) { $0 + $1.size }
+        var removable: [(url: URL, used: Date, size: Int)] = []
+        for file in files {
+            if needed.contains(file.url.lastPathComponent) { continue }
+            if now.timeIntervalSince(file.used) > Self.unusedMaxAge {
+                try? FileManager.default.removeItem(at: file.url)
+                total -= file.size
+            } else {
+                removable.append(file)
+            }
         }
-        Self.remove(in: assetsDir, except: keepAssets)
-        Self.remove(in: configsDir, except: keepConfigs)
+        for file in removable.sorted(by: { $0.used < $1.used }) where total > Self.assetsMaxBytes {
+            try? FileManager.default.removeItem(at: file.url)
+            total -= file.size
+        }
+    }
+
+    /// Deletes config files no slot refers to. Assets are never deleted here.
+    private func removeUnusedConfigsLocked() {
+        var keep = Set<String>()
+        for slot in Slot.allCases { readEntry(slot).map { keep.insert($0.configFile) } }
+        Self.remove(in: configsDir, except: keep)
+    }
+
+    private static func touch(_ file: URL, at date: Date = Date()) {
+        try? FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
     }
 
     private static func remove(in directory: URL, except keep: Set<String>) {
