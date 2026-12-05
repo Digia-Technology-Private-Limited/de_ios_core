@@ -547,8 +547,7 @@ struct CampaignCanvasContractTests {
             loop: true,
             muted: true,
             showControls: false,
-            fit: "cover",
-            thumbnail: nil
+            fit: "cover"
         ),
         .container(
             fill: .none,

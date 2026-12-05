@@ -3,7 +3,7 @@ import Foundation
 /// Finds and rewrites the media URLs in a splash's raw canvas JSON.
 ///
 /// A media source is an object with `url` and optionally `darkUrl`, held under a `source` key (an
-/// image, Lottie or video widget, an image fill, a background). A `source` may be wrapped as
+/// image, Lottie or video widget, an image fill, a background), or a video's `poster`. A `source` may be wrapped as
 /// `{ "value": … }`. Walking the raw JSON, not the parsed model, means the same walk covers nested
 /// content (carousel slides, story pages) and the rewritten JSON goes through the normal parser.
 /// Only `http` and `https` URLs count: anything else is not downloaded and is left alone.
@@ -27,7 +27,7 @@ enum SplashMedia {
         if let dict = node as? [String: Any] {
             var out: [String: Any] = [:]
             for (key, value) in dict {
-                out[key] = key == "source" || key == "thumbnail" ? walkSource(value, replacement) : walk(value, replacement)
+                out[key] = key == "source" || key == "poster" ? walkSource(value, replacement) : walk(value, replacement)
             }
             return out
         }

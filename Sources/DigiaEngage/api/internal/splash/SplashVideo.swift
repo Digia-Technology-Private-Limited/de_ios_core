@@ -1,4 +1,5 @@
 import AVFoundation
+internal import DigiaVideoEngine
 import SwiftUI
 import UIKit
 
@@ -16,16 +17,16 @@ extension EnvironmentValues {
     }
 }
 
-/// A transparent player surface. `AVPlayerViewController` paints black until its first frame, which
-/// is exactly what a splash must not show.
+/// A transparent player surface on the engine's `SplashVideoPlayer`. The layer is clear until the
+/// first frame, so the poster drawn under it shows until then and nothing black does.
 struct SplashVideoSurface: UIViewRepresentable {
     let url: URL
     let gravity: AVLayerVideoGravity
-    let onFailure: @MainActor @Sendable () -> Void
+    let onFailure: @MainActor @Sendable (VideoFailure) -> Void
 
+    @MainActor
     final class Coordinator {
-        var player: AVPlayer?
-        var status: NSKeyValueObservation?
+        var player: SplashVideoPlayer?
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -33,56 +34,39 @@ struct SplashVideoSurface: UIViewRepresentable {
     func makeUIView(context: Context) -> SplashPlayerView {
         let view = SplashPlayerView()
         view.backgroundColor = .clear
-        let item = AVPlayerItem(url: url)
-        let player = AVPlayer(playerItem: item)
-        player.isMuted = true
-        player.volume = 0
-        // The default at the end of a clip is to pause, which holds the last frame. Never loop.
-        player.actionAtItemEnd = .pause
-        view.playerLayer.player = player
-        view.playerLayer.videoGravity = gravity
-        context.coordinator.player = player
+        let player = SplashVideoPlayer()
+        let layer = player.makeLayer()
+        layer.videoGravity = gravity
+        view.layer.addSublayer(layer)
+        view.videoLayer = layer
         let failure = onFailure
-        context.coordinator.status = item.observe(\.status) { item, _ in
-            if item.status == .failed { Task { @MainActor in failure() } }
-        }
-        player.play()
+        player.onFailed = { failure($0) }
+        context.coordinator.player = player
+        player.play(url: url)
         return view
     }
 
     func updateUIView(_ view: SplashPlayerView, context: Context) {
-        view.playerLayer.videoGravity = gravity
+        view.videoLayer?.videoGravity = gravity
     }
 
     static func dismantleUIView(_ view: SplashPlayerView, coordinator: Coordinator) {
-        coordinator.player?.pause()
-        coordinator.status?.invalidate()
-        view.playerLayer.player = nil
+        coordinator.player?.release()
+        coordinator.player = nil
+        view.videoLayer?.removeFromSuperlayer()
+        view.videoLayer = nil
     }
 }
 
 final class SplashPlayerView: UIView {
-    override static var layerClass: AnyClass { AVPlayerLayer.self }
-    // Safe: `layerClass` is `AVPlayerLayer`.
-    var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
-}
+    var videoLayer: AVPlayerLayer?
 
-/// The audio session for a splash with video. The player is muted already; this keeps the app from
-/// taking audio focus, so the user's music is not interrupted or ducked.
-@MainActor
-final class SplashAudioSession {
-    private var previous: (category: AVAudioSession.Category, mode: AVAudioSession.Mode, options: AVAudioSession.CategoryOptions)?
-
-    func activateAmbient() {
-        let session = AVAudioSession.sharedInstance()
-        if previous == nil { previous = (session.category, session.mode, session.categoryOptions) }
-        // Ambient mixes with other audio. No `setActive`: nothing here needs the session active to play silently.
-        try? session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
-    }
-
-    func restore() {
-        guard let previous else { return }
-        self.previous = nil
-        try? AVAudioSession.sharedInstance().setCategory(previous.category, mode: previous.mode, options: previous.options)
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // No implicit animation: the video must not slide in when the view is sized.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        videoLayer?.frame = bounds
+        CATransaction.commit()
     }
 }

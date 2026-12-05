@@ -1915,13 +1915,13 @@ private struct CanvasVideoRenderer: View {
                         // Under the transparent surface: the video's first frame covers it.
                         SplashGateMember { ready in
                             MediaImage(
-                                url: poster.url, blurHash: poster.blurHash,
-                                fit: MediaFit(authored: fit), onSuccess: ready, onFailure: ready)
+                                url: poster.url, fit: MediaFit(authored: fit),
+                                blurHash: poster.blurHash, onSuccess: ready, onFailure: ready)
                         }
                     }
                     SplashVideoSurface(
                         url: parsed, gravity: fit == "contain" ? .resizeAspect : .resizeAspectFill,
-                        onFailure: { reportMediaLoadFailed(.video, cause: nil, campaignKey: campaignKey) })
+                        onFailure: { reportMediaLoadFailed(.video, cause: mediaFailureCause(videoFailure: $0), campaignKey: campaignKey) })
                 }
                 }
             } else {
