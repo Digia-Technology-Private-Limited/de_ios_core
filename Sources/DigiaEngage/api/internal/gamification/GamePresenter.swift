@@ -488,7 +488,8 @@ final class GamePresentation: Identifiable, ObservableObject {
         // `play` on the chance works. Organic games send byte-identical bodies.
         var body = body ?? [:]
         if validated == "state", method == "POST",
-           let tid = request.testInvocationId, !tid.isEmpty,
+           let tid = request.testInvocationId,
+           !tid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
            body["testInvocationId"] == nil
         {
             body["testInvocationId"] = tid
