@@ -40,4 +40,16 @@ struct SplashMediaTests {
         #expect(text.contains("https://x.test/b.png"))
         #expect(text.contains("\"link\":{\"url\":\"https://x.test/a.json\"}"))
     }
+
+    @Test("a video with no props.poster takes the backend's videoPosters entry, found by the video's cache key")
+    func posterFromVideoPosters() throws {
+        let poster: [String: Any] = ["url": "https://x.test/p.jpg", "placeholder": ["type": "blurhash", "blurHash": "LEHV6nWB2yk8"]]
+        let video: [String: Any] = ["type": "digia/videoPlayer", "props": ["source": ["url": "https://x.test/v.mp4?id=1&X-Amz-Signature=abc"]]]
+        let campaign: [String: Any] = ["templateConfig": ["children": [video]], "videoPosters": ["https://x.test/v.mp4?id=1": poster]]
+        #expect(SplashMedia.urls(in: campaign).contains("https://x.test/p.jpg"))
+        let out = try #require(
+            SplashMedia.rewrite(campaign) { $0 == "https://x.test/p.jpg" ? "file:///local/p.jpg" : nil } as? [String: Any])
+        let text = String(data: try JSONSerialization.data(withJSONObject: out, options: [.sortedKeys, .withoutEscapingSlashes]), encoding: .utf8) ?? ""
+        #expect(text.contains("\"poster\":{\"placeholder\":{\"blurHash\":\"LEHV6nWB2yk8\",\"type\":\"blurhash\"},\"url\":\"file:///local/p.jpg\"}"))
+    }
 }
