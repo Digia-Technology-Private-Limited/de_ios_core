@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The splash canvas: the authored background full bleed, the content inset by the safe areas, no
-/// actions. Sized from the splash window's own bounds, never from the host's key window.
+/// The splash canvas: the authored background full bleed, the content inset by the safe areas only
+/// when `safeAreaMode` is `insetContent`, no actions. Sized from the splash window's own bounds, never from the host's key window.
 struct SplashView: View {
     let config: SplashConfig
     let campaignKey: String
@@ -9,7 +9,7 @@ struct SplashView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let safe = geometry.safeAreaInsets
+            let safe = config.safeAreaMode == .insetContent ? geometry.safeAreaInsets : EdgeInsets()
             let safeSize = CGSize(
                 width: max(1, geometry.size.width - safe.leading - safe.trailing),
                 height: max(1, geometry.size.height - safe.top - safe.bottom))

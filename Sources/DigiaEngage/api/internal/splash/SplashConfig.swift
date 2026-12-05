@@ -13,6 +13,8 @@ struct SplashConfig: Equatable {
     /// Already clamped to 500 to 10000 ms.
     let durationMs: Int
     let priority: Int
+    /// `container.safeAreaMode`. Missing or unknown is `.none` (full bleed); only `.insetContent` insets.
+    var safeAreaMode: BottomSafeAreaMode = .none
 
     /// The fixed full-screen surface the canvas draws in: no close control, no barrier.
     var surface: NudgeSurface {
@@ -34,7 +36,8 @@ struct SplashConfig: Equatable {
             canvas: canvas,
             designWidth: rawWidth.isFinite && rawWidth > 0 ? rawWidth : defaultCampaignCanvasDesignWidth,
             durationMs: SplashDuration.from(container?["durationMs"]),
-            priority: SplashSelector.priority(from: campaign["priority"])
+            priority: SplashSelector.priority(from: campaign["priority"]),
+            safeAreaMode: (container?["safeAreaMode"] as? String).flatMap(BottomSafeAreaMode.init(rawValue:)) ?? .none
         )
     }
 }
