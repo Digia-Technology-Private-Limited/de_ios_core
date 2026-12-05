@@ -245,7 +245,7 @@ final class SplashController {
     private func parse(_ loaded: SplashLoaded) -> SplashConfig? {
         let catalog: DesignTokenCatalog
         do { catalog = try loaded.designTokens.map(DesignTokenCatalog.fromJson) ?? .empty } catch { catalog = .empty }
-        return (try? CampaignModel.fromJson(loaded.campaign, designTokens: catalog))?.splashConfig
+        return (try? CampaignModel.fromJson(loaded.campaign, designTokens: catalog, devicePlatform: "ios"))?.splashConfig
     }
 
     /// The host's `DigiaConfig` does not exist yet at launch, so the theme mode and font travel with the entry.
