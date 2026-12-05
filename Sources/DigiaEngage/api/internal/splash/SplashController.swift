@@ -288,6 +288,7 @@ final class SplashController {
         loadingFinished = true
         timeline?.finish(at: clock())
         evaluate()
+        schedule()
     }
 
     /// One handler. Replaces the previous one; nil clears it. A splash that left while none was set
