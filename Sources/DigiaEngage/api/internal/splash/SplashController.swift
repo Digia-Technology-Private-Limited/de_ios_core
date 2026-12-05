@@ -43,6 +43,7 @@ final class SplashController {
     private var timeline: SplashTimeline?
     private var current: ShowContext?
     private var splashWindow: AnyObject?  // SplashWindow, held untyped so this class needs no availability mark
+    private let audio = SplashAudioSession()
     private var timerToken = 0
     private var gate = SplashReadyGate()
     private var reporter: SplashGateReporter?
@@ -160,6 +161,7 @@ final class SplashController {
             id: loaded.entry.id, key: loaded.entry.campaignKey, impressionId: UUID().uuidString,
             isTest: isTest, hasVideo: hasVideo, entry: loaded.entry, immediateTest: immediate, firstDrawAt: nil,
             firstDrawClockMs: nil)
+        if hasVideo { audio.activateAmbient() }
         let window = SplashWindow()
         splashWindow = window
         gate = SplashReadyGate()
@@ -382,6 +384,7 @@ final class SplashController {
 
     private func cleanUp(immediate: Bool) {
         timerToken &+= 1
+        audio.restore()
         if !immediate { sweepStore(shown: current?.entry) }
         splashWindow = nil
         reporter = nil

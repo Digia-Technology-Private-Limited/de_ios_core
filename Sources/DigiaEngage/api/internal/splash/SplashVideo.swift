@@ -70,3 +70,23 @@ final class SplashPlayerView: UIView {
         CATransaction.commit()
     }
 }
+
+/// The audio session for a splash with video. The player is muted already; this keeps the app from
+/// taking audio focus, so the user's music is not interrupted or ducked.
+@MainActor
+final class SplashAudioSession {
+    private var previous: (category: AVAudioSession.Category, mode: AVAudioSession.Mode, options: AVAudioSession.CategoryOptions)?
+
+    func activateAmbient() {
+        let session = AVAudioSession.sharedInstance()
+        if previous == nil { previous = (session.category, session.mode, session.categoryOptions) }
+        // Ambient mixes with other audio. No `setActive`: nothing here needs the session active to play silently.
+        try? session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
+    }
+
+    func restore() {
+        guard let previous else { return }
+        self.previous = nil
+        try? AVAudioSession.sharedInstance().setCategory(previous.category, mode: previous.mode, options: previous.options)
+    }
+}
