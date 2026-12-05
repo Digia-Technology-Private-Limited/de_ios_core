@@ -312,6 +312,15 @@ final class GamificationSurface: CampaignSurface {
     /// not inherit stored chances. Called from the user
     /// change listener in `SDKInstance.initialize`.
     func clearForUserChange() {
+        // Before the entries are forgotten: the floater on screen is the leaving
+        // user's entry, and once its chance is gone a tap on it can only fail
+        // (`missing_config`), so it must not outlive the change.
+        let floater: FloaterStoryOrchestrator = sdk.floaterStoryOrchestrator
+        if floater.isShowing, let active = floater.state,
+           entryCampaigns[Self.entryKey(active.payload)] != nil
+        {
+            floater.dismiss(.invalidated)
+        }
         chances.removeAll()
         entryCampaigns.removeAll()
         GameChanceStateCache.shared.clearAll()

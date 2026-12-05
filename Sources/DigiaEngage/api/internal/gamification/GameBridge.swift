@@ -155,8 +155,8 @@ final class GameBridge: GameBridgeProtocol {
             recordDrop(reason: reason)
             return
         }
-        let id = object["id"] as? String
-        guard let type = object["type"] as? String else {
+        let id = Self.scalarString(object["id"])
+        guard let type = Self.scalarString(object["type"]) else {
             // No route exists, but a request still gets its exactly-once answer.
             // Without an id there is no type to report: an unroutable drop.
             if let id { fail(id: id, code: .badRequest, message: "message has no type") }
@@ -318,7 +318,6 @@ final class GameBridge: GameBridgeProtocol {
         switch type {
         case "http":
             guard let id else { return nil }
-            if let body = payload["body"], !(body is [String: Any]) { return nil }
             return .http(
                 id: id, method: payload["method"] as? String ?? "",
                 path: payload["path"] as? String ?? "",
@@ -326,6 +325,14 @@ final class GameBridge: GameBridgeProtocol {
         default:
             return nil
         }
+    }
+
+    /// A string, or a number or boolean read as its text; anything else is nil.
+    private static func scalarString(_ value: Any?) -> String? {
+        if let text = value as? String { return text }
+        guard let number = value as? NSNumber else { return nil }
+        if CFGetTypeID(number) == CFBooleanGetTypeID() { return number.boolValue ? "true" : "false" }
+        return number.stringValue
     }
 
     /// `log` and `haptics` never get a reply, even with an id. Invalid

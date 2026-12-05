@@ -154,6 +154,34 @@ struct GamificationLiveTestEntryTests {
         #expect(body["testInvocationId"] as? String == "inv-1")
     }
 
+    // Fails if: GamificationSurface.swift `floater.dismiss(.invalidated)` -> `(deleted)`. The pip
+    // of the user who left stayed up, and a tap on it ended in game_open_failed
+    // reason=missing_config because its chance was gone.
+    // Also fails if the `entryCampaigns[Self.entryKey(active.payload)] != nil` check is dropped
+    // (second case): an authored floater that is not a gamification entry would be removed too.
+    @Test(
+        "a user change removes the floating entry of the user who left, and only an entry",
+        arguments: [(true, true), (false, false)])
+    func userChangeDismissesOnlyTheEntryFloater(isEntry: Bool, expectDismissed: Bool) async throws {
+        let sdk = try await sdk()
+        let config = try Self.config()
+        let payload = CEPTriggerPayload(cepCampaignId: "cep-1", campaignKey: Self.key, cepMetadata: [:])
+        if isEntry {
+            // Records the entry's campaign, like showing the entry does.
+            sdk.gamificationSurface.showEntry(
+                campaign: Self.campaign(id: "published", config), config: config, payload: payload,
+                chance: Self.chance("ch-1"), driver: CepDriver(pluginId: "test"))
+        }
+        sdk.gamificationSurface.chances[Self.key] = Self.chance("ch-1")
+        #expect(sdk.floaterStoryOrchestrator.start(Self.floaterCampaign(), payload: payload, screenName: nil))
+
+        sdk.gamificationSurface.clearForUserChange()
+
+        #expect((sdk.floaterStoryOrchestrator.state == nil) == expectDismissed)
+        // Seeded for both cases: the leaving user's chances go either way.
+        #expect(sdk.gamificationSurface.chances[Self.key] == nil)
+    }
+
     private static func floaterCampaign() -> CampaignModel {
         let canvas = CampaignCanvas(
             version: 2, width: 100, height: 100, background: .none, children: [])

@@ -344,9 +344,8 @@ final class GameSurface {
         case "cta": return .ctaAction
         case "superseded": return .superseded
         case "screen_exit": return .screenExit
-        // A shown game whose skin call hung: the SDK withdrew it, like any
-        // other shown failure on Android (which reports CANCELLED the same way).
-        case GameFailureReason.httpTimeout.wireValue: return .cancelled
+        // A shown game whose skin call hung: the SDK withdrew it.
+        case GameFailureReason.httpTimeout.wireValue: return .autoTimeout
         default: return .cancelled
         }
     }
@@ -430,6 +429,14 @@ final class GameSurface {
         timing: GameOpenTiming = GameOpenTiming(intentAt: MonotonicClock.nowSeconds())
     ) -> GameOpenRequest {
         let campaignKey = campaign.campaignKey
+        // Resolved once per open (payload value, else user attribute, else fallback), so
+        // the skin only ever receives finished text in `init`.
+        let variableContext = gameVariableContext(
+            schemas: campaign.variableSchemas, payloadVariables: payload.variables,
+            userAttributes: sdk.services?.userContextManager.resolvedAttributes ?? [:])
+        reportUndeclaredGameTokens(
+            [config.values] + config.slots.map(\.values), context: variableContext,
+            campaignKey: campaignKey)
         // The funnel counts a shown game: `shown` arms the failure Dismissed,
         // so a game that never displayed reports only its open failure, never
         // a Dismissed without a Viewed.
@@ -618,8 +625,8 @@ final class GameSurface {
             entry: entryValue,
             themeFontFamily: config.themeFontFamily,
             themeFonts: config.themeFonts,
-            values: config.values,
-            slots: config.slots,
+            values: resolveGameValues(config.values, context: variableContext),
+            slots: resolveGameSlots(config.slots, context: variableContext),
             timing: timing
         )
     }
