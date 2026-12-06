@@ -215,16 +215,17 @@ final class SplashStore: @unchecked Sendable {
         var object: [String: Any] = ["campaign": campaign]
         if let designTokens { object["designTokens"] = designTokens }
         do {
-            let data = try JSONSerialization.data(withJSONObject: object)
-            try data.write(to: configsDir.appendingPathComponent(entry.configFile), options: .atomic)
-            point(slot, at: try JSONEncoder().encode(entry))
+            try commit(slot, entry: entry, config: JSONSerialization.data(withJSONObject: object))
         } catch { return .failure(.io) }
         return .success(entry)
     }
 
-    /// Last step of a publish, so everything the pointer names is already in place.
-    private func point(_ slot: Slot, at manifest: Data) {
+    /// Last step of a publish. The config and the pointer are written under one lock, so a publish to
+    /// the other slot cannot delete this config as unused between the two.
+    private func commit(_ slot: Slot, entry: SplashEntry, config: Data) throws {
+        let manifest = try JSONEncoder().encode(entry)
         lock.lock(); defer { lock.unlock() }
+        try config.write(to: configsDir.appendingPathComponent(entry.configFile), options: .atomic)
         storage.set(String(data: manifest, encoding: .utf8), forKey: slot.rawValue)
         removeUnusedConfigsLocked()
     }

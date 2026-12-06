@@ -196,7 +196,15 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     // DMC: the Digia-decided campaign engine and the state its wiring keeps
     // (see SDKInstance+DMC.swift). Stored here because extensions cannot.
     /// Decides which Digia-owned campaign each rule signal shows.
-    lazy var engine = makeDecisionEngine()
+    lazy var engine: DecisionEngine = {
+        let engine = makeDecisionEngine()
+        // Wired here, not in `initialize`, so signals sent before it are held behind an armed splash too.
+        let splash = SplashController.shared
+        splash.onReleased = { [weak self] in self?.releaseSplashHold() }
+        splash.onHeld = { [weak self] in self?.engine.holdForSplash() }
+        if splash.isSplashShowing { engine.holdForSplash() }
+        return engine
+    }()
     /// The latest user-context wait; an older one ending must not release the
     /// campaigns a newer one holds.
     var contextWaitId = 0
@@ -490,9 +498,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         services.userContextManager.onContextSettled = { SplashController.shared.requestSelection() }
         let splash = SplashController.shared
         splash.selectionInputs = { [weak self] in self?.splashSelectionInputs() }
-        // Campaigns wait while the splash is armed or showing, and run in order after it.
-        splash.onReleased = { [weak self] in self?.releaseSplashHold() }
-        splash.onHeld = { [weak self] in self?.engine.holdForSplash() }
+        // Campaigns wait while the splash is armed or showing, and run in order after it. The engine
+        // may predate a hook armed by `initialize` itself.
         if splash.isSplashShowing { engine.holdForSplash() }
         // Splash events buffered before there was a service to send them.
         splash.flushAnalytics()

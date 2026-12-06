@@ -200,11 +200,12 @@ final class SplashController {
 
     func parseForLiveTest(_ loaded: SplashLoaded) -> SplashConfig? { parse(loaded) }
 
+    /// Only when nothing is armed, showing or leaving: a test must never take over the launch's splash.
+    var canShowTest: Bool { phase == .done || phase == .idle }
+
     /// Shows a live test now. The test slot stays, so the next cold start shows it once more.
     func showTest(loaded: SplashLoaded, config: SplashConfig, scene: UIWindowScene?) {
-        guard #available(iOS 17, *) else { return }
-        // Only when nothing is armed, showing or leaving: a test must never take over the launch's splash.
-        guard phase == .done || phase == .idle else { return }
+        guard #available(iOS 17, *), canShowTest else { return }
         present(loaded: loaded, config: config, scene: scene, isTest: true, immediate: true, startedAt: clock())
     }
 
@@ -339,15 +340,16 @@ final class SplashController {
         leave(reason)
     }
 
-    /// Counted from the moment the window is made, whatever else goes wrong: the splash never outlives
-    /// the wait ceiling by more than 2 s. If it fires, the splash ends with `splash_abandoned why=no_draw`.
+    /// Counted from the moment the window is made: a splash that has not drawn by the wait ceiling plus
+    /// 2 s ends with `splash_abandoned why=no_draw`. One that drew, even late, leaves by its own timers.
     private func scheduleFailsafe() {
         guard let duration = timeline?.durationMs else { return }
         let ms = max(duration, SplashTimeline.maxWaitCeilingMs) + 2000
         let impression = current?.impressionId
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(ms)) { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, self.phase == .showing, self.current?.impressionId == impression else { return }
+                guard let self, self.phase == .showing, self.current?.impressionId == impression,
+                      self.current?.firstDrawClockMs == nil else { return }
                 self.abandon(why: "no_draw")
             }
         }

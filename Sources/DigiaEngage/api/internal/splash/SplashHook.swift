@@ -35,6 +35,12 @@ final class SplashHook {
             return
         }
         install()
+        // A scene that connected before this ran fires no connect trigger, and the first window may
+        // already be visible: decide from its state now. A background scene still defers.
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        if let scene = scenes.first(where: { $0.activationState != .background }) ?? scenes.first {
+            sceneWillConnect(scene)
+        }
     }
 
     private func install() {

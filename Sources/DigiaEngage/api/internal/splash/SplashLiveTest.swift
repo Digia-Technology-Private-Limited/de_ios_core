@@ -24,9 +24,7 @@ extension SplashController {
         guard #available(iOS 17, *) else {
             return .failure(.init(code: TimelineReason.campaignUnsupported, message: "splash needs iOS 17"))
         }
-        guard phase != .showing, phase != .leaving else {
-            return .failure(.init(code: DropReason.surfaceBusy, message: "a splash is already showing"))
-        }
+        guard canShowTest else { return .failure(Self.busy) }
         // The foreground screen is checked before the downloads, so a test with nowhere to show fails at once.
         guard let scene = ViewControllerUtil.findWindowScene(), scene.activationState == .foregroundActive else {
             return .failure(.init(code: DropReason.hostNotMounted, message: "no foreground screen to show the splash on"))
@@ -48,12 +46,16 @@ extension SplashController {
                   reason: TimelineReason.splashDownloadFailed, extras: ["why": failure.why])
             return .failure(.init(code: TimelineReason.splashDownloadFailed, message: String(describing: failure)))
         }
-        guard phase != .showing, phase != .leaving,
-              let loaded = store.loadValid(.test), let config = parseForLiveTest(loaded) else {
+        // The launch may have armed or shown a splash during the download.
+        guard canShowTest else { return .failure(Self.busy) }
+        guard let loaded = store.loadValid(.test), let config = parseForLiveTest(loaded) else {
             return .failure(.init(code: TimelineReason.malformedCampaignSkipped, message: "splash could not be shown"))
         }
         liveTestShown = onShown
         showTest(loaded: loaded, config: config, scene: scene)
         return .success(())
     }
+
+    private static let busy = SplashLiveTestFailure(
+        code: DropReason.surfaceBusy, message: "a splash is armed or showing")
 }

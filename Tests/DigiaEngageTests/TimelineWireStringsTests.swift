@@ -79,10 +79,11 @@ struct TimelineWireStringsTests {
         #expect(TimelineReason.splashDownloadFailed.wire == "splash_download_failed")
         #expect(TimelineReason.splashSkipped.wire == "splash_skipped")
         #expect(TimelineReason.splashShown.wire == "splash_shown")
+        #expect(TimelineReason.splashContentShown.wire == "splash_content_shown")
         #expect(TimelineReason.splashDismissed.wire == "splash_dismissed")
         #expect(TimelineReason.splashAbandoned.wire == "splash_abandoned")
         #expect(CEPPluginReason.bridgeUnavailable.wire == "cep_bridge_unavailable")
-        #expect(TimelineReason.allCases.count == 55)
+        #expect(TimelineReason.allCases.count == 57)
     }
 
     /// The delivery enums *are* the timeline's reasons for a delivery — no

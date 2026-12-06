@@ -84,9 +84,13 @@ final class SplashAudioSession {
         try? session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
     }
 
+    /// Puts back the category from before the splash, unless the host changed it during the splash:
+    /// then the host's choice stands.
     func restore() {
         guard let previous else { return }
         self.previous = nil
-        try? AVAudioSession.sharedInstance().setCategory(previous.category, mode: previous.mode, options: previous.options)
+        let session = AVAudioSession.sharedInstance()
+        guard session.category == .ambient else { return }
+        try? session.setCategory(previous.category, mode: previous.mode, options: previous.options)
     }
 }

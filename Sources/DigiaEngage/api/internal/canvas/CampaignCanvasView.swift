@@ -1908,8 +1908,7 @@ private struct CanvasVideoRenderer: View {
     }
     var body: some View {
         CampaignCanvasBoxView(box: box, isDark: isDark) {
-            if splashPlayback {
-                if !url.isEmpty, let parsed = URL(string: url) {
+            if splashPlayback, !url.isEmpty, let parsed = URL(string: url) {
                 ZStack {
                     if let poster {
                         // Under the transparent surface: the video's first frame covers it.
@@ -1920,9 +1919,8 @@ private struct CanvasVideoRenderer: View {
                         }
                     }
                     SplashVideoSurface(
-                        url: parsed, gravity: fit == "contain" ? .resizeAspect : .resizeAspectFill,
+                        url: parsed, gravity: MediaFit(authored: fit).videoGravity,
                         onFailure: { reportMediaLoadFailed(.video, cause: mediaFailureCause(videoFailure: $0), campaignKey: campaignKey) })
-                }
                 }
             } else {
                 // A blank or unresolved URL goes to `MediaVideo` too: it reports `invalid_url` once and

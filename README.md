@@ -90,10 +90,11 @@ app comes back from the background.
 
 ```swift
 let loading = Digia.splash.beginAppLoading()           // default wait cap is 10 s, never more
-// Release your own launch screen once the splash is up:
-if !loading.isSplashShowing { hideMyLaunchScreen() }
+// The splash covers your launch screen, so hide yours at once when it shows; otherwise after loading:
+if loading.isSplashShowing { hideMyLaunchScreen() }
 Task {
     await loadSessionAndConfig()
+    hideMyLaunchScreen()
     loading.finish()
 }
 Digia.splash.onDismissed { askForPermissions() }

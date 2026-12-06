@@ -18,7 +18,8 @@ public final class AppLoading {
     }
 
     /// True while the splash is on screen, or about to be: the app's cached splash is valid and the
-    /// launch has not shown it yet. Release your own launch screen when this turns false.
+    /// launch has not shown it yet. While it is true the splash covers your own launch screen, so hide
+    /// yours at once; otherwise hide it once the app has loaded.
     public var isSplashShowing: Bool {
         guard !detached, let controller else { return false }
         return controller.isSplashShowing
