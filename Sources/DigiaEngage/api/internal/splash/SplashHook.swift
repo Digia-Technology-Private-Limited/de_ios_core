@@ -76,8 +76,10 @@ final class SplashHook {
 
     private func handle(_ outcome: SplashLaunchGate.Outcome, scene: UIWindowScene?) {
         switch outcome {
-        case .ignore, .deferToForeground:
+        case .ignore:
             return
+        case .deferToForeground:
+            SplashController.shared.deferLaunch()
         case .decide:
             observers.forEach { NotificationCenter.default.removeObserver($0) }
             observers = []

@@ -492,6 +492,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         splash.selectionInputs = { [weak self] in self?.splashSelectionInputs() }
         // Campaigns wait while the splash is armed or showing, and run in order after it.
         splash.onReleased = { [weak self] in self?.releaseSplashHold() }
+        splash.onHeld = { [weak self] in self?.engine.holdForSplash() }
         if splash.isSplashShowing { engine.holdForSplash() }
         // Splash events buffered before there was a service to send them.
         splash.flushAnalytics()
@@ -960,7 +961,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             controller.settle(.dropped(reason: .digiaManaged, detail: "Digia decides this campaign"))
             return controller.presentation
         }
-        routeAfterSplash { [weak self] in self?.routeOrDrop(controller, driver: driver) }
+        routeOrHold(controller, driver: driver)
         return controller.presentation
     }
 
@@ -989,18 +990,20 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         let driver = HostDriver()
         let controller = coordinator.open(trigger, owner: driver.owner)
         observeDelivery(controller)
-        routeAfterSplash { [weak self] in self?.routeOrDrop(controller, driver: driver) }
+        routeOrHold(controller, driver: driver)
         return controller.presentation
     }
 
-    /// Routes now, or after the launch splash has left. Requests that arrive during the splash run in
-    /// arrival order when it is gone. A CEP's presentation stays pending meanwhile and resolves after.
-    private func routeAfterSplash(_ route: @escaping @MainActor () -> Void) {
-        if SplashController.shared.isSplashShowing {
-            splashQueue.append(route)
-        } else {
-            route()
+    /// The state check runs first, so a request that is not ready is dropped at once, splash or not.
+    /// A ready request routes now, or after the launch splash has left. Requests that arrive during the
+    /// splash run in arrival order when it is gone, and are judged then. A CEP's presentation stays
+    /// pending meanwhile and resolves after.
+    private func routeOrHold(_ controller: PresentationController, driver: CampaignDriver) {
+        guard sdkState == .ready, SplashController.shared.isSplashShowing else {
+            routeOrDrop(controller, driver: driver)
+            return
         }
+        splashQueue.append { [weak self] in self?.routeOrDrop(controller, driver: driver) }
     }
 
     /// The splash is out of the way: lets the held signals and the queued requests through.

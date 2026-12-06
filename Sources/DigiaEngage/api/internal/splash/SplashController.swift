@@ -40,6 +40,8 @@ final class SplashController {
 
     private(set) var phase: Phase = .idle
     private var cachePresentAtArm: Bool?
+    /// The process started in the background. Nothing is held until the first foreground decides.
+    private var launchDeferred = false
     private var timeline: SplashTimeline?
     private var current: ShowContext?
     private var splashWindow: AnyObject?  // SplashWindow, held untyped so this class needs no availability mark
@@ -68,6 +70,9 @@ final class SplashController {
     /// launch decision said no. The SDK then releases the campaigns it held.
     var onReleased: (() -> Void)?
 
+    /// The launch decided to show: the SDK holds its campaigns again, after a deferred launch let them through.
+    var onHeld: (() -> Void)?
+
     private struct ShowContext {
         let id: String
         let key: String
@@ -90,13 +95,23 @@ final class SplashController {
         phase = .armed
     }
 
+    /// A background launch: nothing is held until the app comes to the foreground and the decision is made.
+    /// Whatever was held so far is let through.
+    func deferLaunch() {
+        guard phase == .armed, !launchDeferred else { return }
+        launchDeferred = true
+        onReleased?()
+    }
+
     /// True from the moment the launch decision says show, or while the hook waits and a cache is
-    /// there, until the window is gone. False when the decision turns out to be no.
+    /// there, until the window is gone. False when the decision turns out to be no, and while a
+    /// background launch waits for the foreground.
     var isSplashShowing: Bool {
         switch phase {
         case .idle, .done: return false
         case .showing, .leaving: return !(current?.immediateTest ?? false)
         case .armed:
+            if launchDeferred { return false }
             if cachePresentAtArm == nil {
                 cachePresentAtArm = store.entry(.test) != nil || store.entry(.chosen) != nil
             }
@@ -107,6 +122,7 @@ final class SplashController {
     /// The first trigger of the process: read the cache and show, or log why not. Never throws.
     func launch(scene: UIWindowScene?) {
         guard phase == .armed else { return }
+        launchDeferred = false
         guard #available(iOS 17, *) else {
             skip("os_unsupported")
             return
@@ -131,6 +147,7 @@ final class SplashController {
             skip("no_cache")
             return
         }
+        onHeld?()
         present(loaded: loaded, config: config, scene: scene, isTest: slot == .test, startedAt: started)
     }
 
