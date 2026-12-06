@@ -34,21 +34,21 @@ extension SplashController {
         }
         let tokensJSON = designTokens.flatMap { try? JSONSerialization.data(withJSONObject: $0) }
         let entry = SplashEntry(
-            id: campaign["id"] as? String ?? campaign["_id"] as? String ?? "live-test",
+            id: Self.rawId(campaign) ?? "live-test",
             campaignKey: campaign["campaignKey"] as? String ?? "live_test", updatedAt: nil, ownerUserId: nil,
             audienceGated: false, configFile: "", themeMode: themeMode.rawValue, fontFamily: fontFamily,
-            assets: [:], isTest: true)
+            assets: [:])
         let published = await store.publish(
             slot: .test, entry: entry, campaignJSON: campaignJSON, designTokensJSON: tokensJSON,
             download: SplashDownloader.download)
         if case .failure(let failure) = published {
-            log.w("Splash live test download failed (why=\(failure.why))", stage: .fetch,
-                  reason: TimelineReason.splashDownloadFailed, extras: ["why": failure.why])
+            log.w("Splash live test download failed (why=\(failure.rawValue))", stage: .fetch,
+                  reason: TimelineReason.splashDownloadFailed, extras: ["why": failure.rawValue])
             return .failure(.init(code: TimelineReason.splashDownloadFailed, message: String(describing: failure)))
         }
         // The launch may have armed or shown a splash during the download.
         guard canShowTest else { return .failure(Self.busy) }
-        guard let loaded = store.loadValid(.test), let config = parseForLiveTest(loaded) else {
+        guard let loaded = store.loadValid(.test), let config = parse(loaded) else {
             return .failure(.init(code: TimelineReason.malformedCampaignSkipped, message: "splash could not be shown"))
         }
         liveTestShown = onShown

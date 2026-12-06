@@ -47,7 +47,7 @@ struct SplashStoreTests {
     private func entry(id: String = "c1", updatedAt: String = "t1") -> SplashEntry {
         SplashEntry(
             id: id, campaignKey: "k", updatedAt: updatedAt, ownerUserId: nil, audienceGated: false,
-            configFile: "", themeMode: nil, fontFamily: nil, assets: [:], isTest: false)
+            configFile: "", themeMode: nil, fontFamily: nil, assets: [:])
     }
 
     private func json(_ object: [String: Any]) -> Data { (try? JSONSerialization.data(withJSONObject: object)) ?? Data() }
@@ -84,7 +84,7 @@ struct SplashStoreTests {
             if url.hasSuffix("c.png") { throw DownloadError() }
             return bytes(10)
         }
-        #expect(failed == .failure(.downloadFailed("https://x.test/c.png")))
+        #expect(failed == .failure(.network))
         #expect(store.entry(.chosen) == before)
         #expect(store.loadValid(.chosen) != nil)
     }
@@ -102,26 +102,20 @@ struct SplashStoreTests {
         let over = await other.publish(
             slot: .chosen, entry: entry(), campaignJSON: json(campaign(["https://x.test/big.mp4"])), designTokensJSON: nil
         ) { _ in bytes(SplashStore.perFileMaxBytes + 1) }
-        #expect(over == .failure(.fileOverCap("https://x.test/big.mp4")))
+        #expect(over == .failure(.tooBig))
         #expect(other.entry(.chosen) == nil)
     }
 
-    @Test("a typed download error maps onto the publish failure and its log value")
+    @Test("a typed download error comes back from publish as it was thrown")
     func downloadErrorMapping() async {
         // Guards the catch in publish: too big, bad response and network stay three different causes.
-        let cases: [(SplashDownloadError, SplashStore.PublishFailure, String)] = [
-            (.tooBig, .fileOverCap("https://x.test/a.png"), "too_big"),
-            (.badResponse, .badResponse("https://x.test/a.png"), "bad_response"),
-            (.network, .downloadFailed("https://x.test/a.png"), "network"),
-        ]
-        for (error, expected, why) in cases {
+        for error in [SplashDownloadError.tooBig, .badResponse, .network] {
             let (store, _, _) = makeStore()
             let result = await store.publish(
                 slot: .chosen, entry: entry(), campaignJSON: json(campaign(["https://x.test/a.png"])),
                 designTokensJSON: nil
             ) { _ in throw error }
-            #expect(result == .failure(expected))
-            #expect(expected.why == why)
+            #expect(result == .failure(error))
             #expect(store.entry(.chosen) == nil)
         }
     }
@@ -138,7 +132,7 @@ struct SplashStoreTests {
         let over = await store.publish(
             slot: .chosen, entry: entry(updatedAt: "t2"), campaignJSON: json(campaign(four)), designTokensJSON: nil
         ) { _ in bytes(SplashStore.perFileMaxBytes) }
-        #expect(over == .failure(.totalOverCap))
+        #expect(over == .failure(.tooBig))
         #expect(store.entry(.chosen) == before)
 
         let three = Array(four.prefix(3))

@@ -25,13 +25,11 @@ final class SplashController {
         case done
     }
 
-    // MARK: Seams, replaced in tests of the controller's neighbours
-
-    var clock: () -> Int = MonotonicClock.nowMs
-    var currentUserId: () -> String? = {
-        UserDefaultsLocalStorage().scoped("identity").string(forKey: "user_id")
+    private let clock: () -> Int = MonotonicClock.nowMs
+    private let currentUserId: () -> String? = {
+        UserDefaultsLocalStorage().scoped("identity").string(forKey: IdentityManager.keyUserId)
     }
-    lazy var store = SplashStore(
+    private(set) lazy var store = SplashStore(
         storage: UserDefaultsLocalStorage().scoped("splash"),
         root: SplashStore.defaultRoot
             ?? FileManager.default.temporaryDirectory.appendingPathComponent("digia-engage-splash"))
@@ -74,8 +72,6 @@ final class SplashController {
     var onHeld: (() -> Void)?
 
     private struct ShowContext {
-        let id: String
-        let key: String
         let impressionId: String
         let isTest: Bool
         let hasVideo: Bool
@@ -83,13 +79,16 @@ final class SplashController {
         /// A live test shown on the foreground screen. It is not the launch's splash: it fires no
         /// `onDismissed`, releases nothing and does not count as the splash showing.
         let immediateTest: Bool
-        var firstDrawAt: Date?
-        var firstDrawClockMs: Int?
+
+        var id: String { entry.id }
+        var key: String { entry.campaignKey }
     }
+
+    /// The first draw on the show's clock, nil before it.
+    private var firstDrawClockMs: Int? { timeline?.drawnAt }
 
     // MARK: Hook side
 
-    /// The hook is in place and waiting for the first window.
     func arm() {
         guard phase == .idle else { return }
         phase = .armed
@@ -128,8 +127,8 @@ final class SplashController {
             return
         }
         let started = clock()
-        let source = loadValidLogged(.test).map { ($0, SplashStore.Slot.test) }
-            ?? loadValidLogged(.chosen).map { ($0, SplashStore.Slot.chosen) }
+        let source = store.loadValid(.test).map { ($0, SplashStore.Slot.test) }
+            ?? store.loadValid(.chosen).map { ($0, SplashStore.Slot.chosen) }
         guard let (loaded, slot) = source else {
             skip("no_cache")
             return
@@ -151,16 +150,8 @@ final class SplashController {
         present(loaded: loaded, config: config, scene: scene, isTest: slot == .test, startedAt: started)
     }
 
-    /// Reads a slot. An entry that is on disk but not usable is cleared by the store; say so.
-    private func loadValidLogged(_ slot: SplashStore.Slot) -> SplashLoaded? {
-        let hadEntry = store.entry(slot) != nil
-        let loaded = store.loadValid(slot)
-        if hadEntry && loaded == nil { logCleared("invalid") }
-        return loaded
-    }
-
-    private func logCleared(_ why: String) {
-        log.i("Splash cleared (why=\(why))", stage: .parse, reason: TimelineReason.splashCleared, extras: ["why": why])
+    func logCleared(_ why: String, stage: TimelineStage = .parse) {
+        log.i("Splash cleared (why=\(why))", stage: stage, reason: TimelineReason.splashCleared, extras: ["why": why])
     }
 
     @available(iOS 17, *)
@@ -175,9 +166,8 @@ final class SplashController {
         self.timeline = timeline
         let hasVideo = SplashMedia.containsVideo(in: loaded.campaign)
         current = ShowContext(
-            id: loaded.entry.id, key: loaded.entry.campaignKey, impressionId: UUID().uuidString,
-            isTest: isTest, hasVideo: hasVideo, entry: loaded.entry, immediateTest: immediate, firstDrawAt: nil,
-            firstDrawClockMs: nil)
+            impressionId: UUID().uuidString, isTest: isTest, hasVideo: hasVideo, entry: loaded.entry,
+            immediateTest: immediate)
         if hasVideo { audio.activateAmbient() }
         let window = SplashWindow()
         splashWindow = window
@@ -198,8 +188,6 @@ final class SplashController {
         scheduleFailsafe()
     }
 
-    func parseForLiveTest(_ loaded: SplashLoaded) -> SplashConfig? { parse(loaded) }
-
     /// Only when nothing is armed, showing or leaving: a test must never take over the launch's splash.
     var canShowTest: Bool { phase == .done || phase == .idle }
 
@@ -215,10 +203,7 @@ final class SplashController {
             liveTestShown = nil
             ack()
         }
-        let now = clock()
-        timeline?.firstDraw(at: now)
-        current?.firstDrawAt = Date()
-        current?.firstDrawClockMs = now
+        timeline?.firstDraw(at: clock())
         log.i(
             "Splash shown (id=\(current?.id ?? ""), windowToFirstFrameMs=\(sinceWindowMs))",
             campaign: current?.key, stage: .render, reason: TimelineReason.splashShown,
@@ -232,7 +217,7 @@ final class SplashController {
 
     /// Fades the content in once the gate says so. `duration` counts from here; `maxWait` still counts from the first draw.
     private func evaluateReveal() {
-        guard phase == .showing, let ctx = current, let drawn = ctx.firstDrawClockMs,
+        guard phase == .showing, let ctx = current, let drawn = firstDrawClockMs,
             timeline?.revealedAt == nil else { return }
         let now = clock()
         guard let reason = gate.revealReason(drawnAt: drawn, now: now) else { return }
@@ -248,7 +233,7 @@ final class SplashController {
 
     /// Looks again at the gate cap. The timer can fire a hair early, so it re-arms until the reveal happens.
     private func scheduleGateCap() {
-        guard phase == .showing, timeline?.revealedAt == nil, let drawn = current?.firstDrawClockMs else { return }
+        guard phase == .showing, timeline?.revealedAt == nil, let drawn = firstDrawClockMs else { return }
         let impression = current?.impressionId
         let delay = max(1, drawn + SplashReadyGate.capMs - clock())
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delay)) { [weak self] in
@@ -260,7 +245,7 @@ final class SplashController {
         }
     }
 
-    private func parse(_ loaded: SplashLoaded) -> SplashConfig? {
+    func parse(_ loaded: SplashLoaded) -> SplashConfig? {
         let catalog: DesignTokenCatalog
         do { catalog = try loaded.designTokens.map(DesignTokenCatalog.fromJson) ?? .empty } catch { catalog = .empty }
         return (try? CampaignModel.fromJson(loaded.campaign, designTokens: catalog, devicePlatform: "ios"))?.splashConfig
@@ -273,7 +258,7 @@ final class SplashController {
         SDKInstance.shared.font = DigiaFont(fontFamily: entry.fontFamily)
     }
 
-    private func skip(_ why: String) {
+    func skip(_ why: String) {
         log.i("Splash skipped (why=\(why))", stage: .render, reason: TimelineReason.splashSkipped, extras: ["why": why])
         phase = .done
         sweepStore(shown: nil)
@@ -282,23 +267,18 @@ final class SplashController {
         notifyDismissed()
     }
 
-    /// The fallback install saw the app's UI already up.
-    func skipLateInit() {
-        skip("late_init")
-    }
-
     // MARK: Handle side
 
     func beginAppLoading(maxWait: TimeInterval) -> AppLoading {
         if phase == .done {
-            return AppLoading(controller: self, detached: true)
+            return AppLoading(controller: nil)
         }
         let clamped = maxWait.isFinite ? min(max(maxWait, 0), 10) : 10
         lowestMaxWait = min(lowestMaxWait, clamped)
         if !loadingFinished { loadingBegun = true }
         timeline?.beginLoading(maxWaitSeconds: clamped)
         schedule()
-        return AppLoading(controller: self, detached: false)
+        return AppLoading(controller: self)
     }
 
     func finishLoading() {
@@ -349,7 +329,7 @@ final class SplashController {
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(ms)) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.phase == .showing, self.current?.impressionId == impression,
-                      self.current?.firstDrawClockMs == nil else { return }
+                      self.firstDrawClockMs == nil else { return }
                 self.abandon(why: "no_draw")
             }
         }
@@ -359,7 +339,7 @@ final class SplashController {
         guard phase == .showing, let ctx = current else { return }
         phase = .leaving
         timerToken &+= 1
-        let dwell = Int64(max(0, clock() - (ctx.firstDrawClockMs ?? clock())))
+        let dwell = Int64(max(0, clock() - (firstDrawClockMs ?? clock())))
         log.i(
             "Splash dismissed (reason=\(reason.rawValue), dwellMs=\(dwell))",
             campaign: ctx.key, stage: .render, reason: TimelineReason.splashDismissed,
@@ -374,10 +354,7 @@ final class SplashController {
 
     private func finishLeaving() {
         guard phase == .leaving else { return }
-        let immediate = current?.immediateTest ?? false
-        phase = .done
-        cleanUp(immediate: immediate)
-        if !immediate { notifyDismissed() }
+        end(immediate: current?.immediateTest ?? false)
     }
 
     /// Every window it could draw in went away. It ends with no Dismissed event.
@@ -388,6 +365,11 @@ final class SplashController {
         let immediate = current?.immediateTest ?? false
         phase = .done
         if #available(iOS 17, *) { (splashWindow as? SplashWindow)?.detach() }
+        end(immediate: immediate)
+    }
+
+    private func end(immediate: Bool) {
+        phase = .done
         cleanUp(immediate: immediate)
         if !immediate { notifyDismissed() }
     }

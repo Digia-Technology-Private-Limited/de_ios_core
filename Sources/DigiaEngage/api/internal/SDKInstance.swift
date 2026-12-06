@@ -1911,7 +1911,6 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             supportsLiveTest = true
         case .banner, .story: supportsLiveTest = false
         case .unsupported: supportsLiveTest = false
-        // Handled above, before this switch is reached.
         case .splash: supportsLiveTest = false
         }
         guard supportsLiveTest else {

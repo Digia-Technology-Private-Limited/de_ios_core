@@ -40,8 +40,7 @@ extension SplashController {
         guard #available(iOS 17, *) else { return }
         guard store.entry(.chosen) != nil else { return }
         store.dropPointer(.chosen)
-        log.i("Splash choice dropped (why=user_changed)", stage: .fetch,
-              reason: TimelineReason.splashCleared, extras: ["why": "user_changed"])
+        logCleared("user_changed", stage: .fetch)
     }
 
     private func runSelection() async {
@@ -52,45 +51,49 @@ extension SplashController {
                 id: campaign.id, campaignKey: campaign.campaignKey, audienceGated: campaign.audienceGated,
                 priority: config.priority, updatedAt: campaign.updatedAt)
         }
+        let rawById = Self.rawCampaignsById(inputs.bundle.rawCampaigns)
         // The synced splash config still names these files, so they count as used.
-        let splashIds = Set(candidates.map(\.id))
-        store.touch(urls: inputs.bundle.rawCampaigns.filter {
-            splashIds.contains($0["id"] as? String ?? $0["_id"] as? String ?? "")
-        }.flatMap { SplashMedia.urls(in: $0) })
+        store.touch(urls: candidates.compactMap { rawById[$0.id] }.flatMap { SplashMedia.urls(in: $0) })
         let winner = SplashSelector.select(candidates, eligibleKeys: inputs.eligibleKeys)
-        let stored = store.entry(.chosen).map {
-            SplashCachePlan.Stored(id: $0.id, updatedAt: $0.updatedAt, ownerUserId: $0.ownerUserId)
-        }
         if inputs.deferSelection {
             log.i("Splash selection deferred — the audience list is not known yet", stage: .fetch,
                   reason: TimelineReason.splashSelectionDeferred)
             return
         }
-        switch SplashCachePlan.decide(
-            winner: winner, stored: stored, ownerNow: inputs.userId, deferSelection: inputs.deferSelection)
-        {
+        let stored = store.entry(.chosen).map {
+            SplashCachePlan.Stored(id: $0.id, updatedAt: $0.updatedAt, ownerUserId: $0.ownerUserId)
+        }
+        switch SplashCachePlan.decide(winner: winner, stored: stored, ownerNow: inputs.userId) {
         case .keep:
             return
         case .clear:
             store.dropPointer(.chosen)
-            log.i("Splash cleared (why=no_splash)", stage: .fetch,
-                  reason: TimelineReason.splashCleared, extras: ["why": "no_splash"])
+            logCleared("no_splash", stage: .fetch)
         case .download:
-            guard let winner else { return }
-            await download(winner, inputs: inputs)
+            guard let winner, let raw = rawById[winner.id] else { return }
+            await download(winner, raw: raw, inputs: inputs)
         }
     }
 
-    private func download(_ winner: SplashCandidate, inputs: SplashSelectionInputs) async {
-        guard let raw = inputs.bundle.rawCampaigns.first(where: {
-            ($0["id"] as? String ?? $0["_id"] as? String) == winner.id
-        }) else { return }
+    /// A raw campaign's id: `id`, else `_id`.
+    static func rawId(_ raw: [String: Any]) -> String? { raw["id"] as? String ?? raw["_id"] as? String }
+
+    private static func rawCampaignsById(_ raws: [[String: Any]]) -> [String: [String: Any]] {
+        var byId: [String: [String: Any]] = [:]
+        for raw in raws {
+            guard let id = rawId(raw), byId[id] == nil else { continue }
+            byId[id] = raw
+        }
+        return byId
+    }
+
+    private func download(_ winner: SplashCandidate, raw: [String: Any], inputs: SplashSelectionInputs) async {
         log.i("Splash selected (id=\(winner.id))", campaign: winner.campaignKey, stage: .fetch,
               reason: TimelineReason.splashSelected)
         let entry = SplashEntry(
             id: winner.id, campaignKey: winner.campaignKey, updatedAt: winner.updatedAt,
             ownerUserId: inputs.userId, audienceGated: winner.audienceGated, configFile: "",
-            themeMode: inputs.themeMode.rawValue, fontFamily: inputs.fontFamily, assets: [:], isTest: false)
+            themeMode: inputs.themeMode.rawValue, fontFamily: inputs.fontFamily, assets: [:])
         guard let campaignJSON = try? JSONSerialization.data(withJSONObject: raw) else { return }
         let tokensJSON = inputs.bundle.rawDesignTokens.flatMap { try? JSONSerialization.data(withJSONObject: $0) }
         let result = await store.publish(
@@ -103,7 +106,7 @@ extension SplashController {
         case .failure(let failure):
             log.w("Splash download failed — keeping the previous splash (cause=\(String(describing: failure)))",
                   campaign: winner.campaignKey, stage: .fetch, reason: TimelineReason.splashDownloadFailed,
-                  extras: ["why": failure.why])
+                  extras: ["why": failure.rawValue])
         }
     }
 }
@@ -115,9 +118,7 @@ extension SplashController {
 /// moment the body passes the per-file cap, so a huge file is never held or downloaded to the end.
 enum SplashDownloader {
     @Sendable static func download(_ urlString: String) async throws -> Data {
-        guard let url = URL(string: urlString), ["http", "https"].contains(url.scheme?.lowercased()) else {
-            throw SplashDownloadError.badResponse
-        }
+        guard let url = URL(string: urlString) else { throw SplashDownloadError.badResponse }
         let fetch = SplashFetch(cap: SplashStore.perFileMaxBytes)
         return try await fetch.run(url)
     }

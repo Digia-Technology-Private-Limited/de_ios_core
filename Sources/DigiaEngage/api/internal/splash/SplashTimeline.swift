@@ -16,7 +16,7 @@ enum SplashDuration {
     static let maxMs = 10_000
 
     /// The wire `container.durationMs`, clamped.
-    static func from(_ raw: Any?) -> Int { clamp(SplashNumber.int(raw)) }
+    static func from(_ raw: Any?) -> Int { clamp(splashJSONInt(raw)) }
 
     /// A missing or unreadable duration is 1500 ms; anything else is clamped to 500...10000.
     static func clamp(_ raw: Int?) -> Int {
@@ -44,8 +44,6 @@ struct SplashTimeline: Equatable, Sendable {
     init(durationMs: Int) {
         self.durationMs = SplashDuration.clamp(durationMs)
     }
-
-    var isDrawn: Bool { drawnAt != nil }
 
     mutating func firstDraw(at now: Int) {
         if drawnAt == nil { drawnAt = now }

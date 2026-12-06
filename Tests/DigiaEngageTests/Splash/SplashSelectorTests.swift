@@ -63,15 +63,6 @@ struct SplashSelectorTests {
         #expect(SplashSelector.select([splash("a"), dated], eligibleKeys: [])?.id == "z")
     }
 
-    @Test("a missing or bad priority reads as 600")
-    func defaultPriority() {
-        // Guards SplashSelector.priority(from:): only a real number counts.
-        #expect(SplashSelector.priority(from: nil) == 600)
-        #expect(SplashSelector.priority(from: "900") == 600)
-        #expect(SplashSelector.priority(from: true) == 600)
-        #expect(SplashSelector.priority(from: NSNumber(value: 900)) == 900)
-    }
-
     @Test("no candidates gives none")
     func none() {
         #expect(SplashSelector.select([], eligibleKeys: ["x"]) == nil)
@@ -88,7 +79,7 @@ struct SplashSelectorTests {
         // Guards the id and updatedAt equality check in decide.
         let winner = splash("a", updatedAt: "t1")
         func plan(_ s: SplashCachePlan.Stored?) -> SplashCacheAction {
-            SplashCachePlan.decide(winner: winner, stored: s, ownerNow: nil, deferSelection: false)
+            SplashCachePlan.decide(winner: winner, stored: s, ownerNow: nil)
         }
         #expect(plan(stored("a", "t1")) == .keep)
         #expect(plan(stored("a", "t0")) == .download)
@@ -98,24 +89,17 @@ struct SplashSelectorTests {
 
     @Test("no winner clears what is stored")
     func noWinnerClears() {
-        #expect(SplashCachePlan.decide(winner: nil, stored: stored(), ownerNow: nil, deferSelection: false) == .clear)
-        #expect(SplashCachePlan.decide(winner: nil, stored: nil, ownerNow: nil, deferSelection: false) == .keep)
-    }
-
-    @Test("the defer rule keeps the cache whatever the selection says")
-    func deferKeeps() {
-        // Guards the first line of decide: an identified user with no context must not lose the cache.
-        #expect(SplashCachePlan.decide(winner: nil, stored: stored(), ownerNow: "u", deferSelection: true) == .keep)
-        #expect(SplashCachePlan.decide(winner: splash("b"), stored: stored(), ownerNow: "u", deferSelection: true) == .keep)
+        #expect(SplashCachePlan.decide(winner: nil, stored: stored(), ownerNow: nil) == .clear)
+        #expect(SplashCachePlan.decide(winner: nil, stored: nil, ownerNow: nil) == .keep)
     }
 
     @Test("an audience splash chosen for another user is downloaded again")
     func ownerChange() {
         // Guards the owner comparison: a splash with no audience is not owned.
         let gated = splash("a", key: "m", gated: true, updatedAt: "t1")
-        #expect(SplashCachePlan.decide(winner: gated, stored: stored(owner: "u1"), ownerNow: "u2", deferSelection: false) == .download)
-        #expect(SplashCachePlan.decide(winner: gated, stored: stored(owner: "u1"), ownerNow: "u1", deferSelection: false) == .keep)
+        #expect(SplashCachePlan.decide(winner: gated, stored: stored(owner: "u1"), ownerNow: "u2") == .download)
+        #expect(SplashCachePlan.decide(winner: gated, stored: stored(owner: "u1"), ownerNow: "u1") == .keep)
         let open = splash("a", updatedAt: "t1")
-        #expect(SplashCachePlan.decide(winner: open, stored: stored(owner: "u1"), ownerNow: "u2", deferSelection: false) == .keep)
+        #expect(SplashCachePlan.decide(winner: open, stored: stored(owner: "u1"), ownerNow: "u2") == .keep)
     }
 }

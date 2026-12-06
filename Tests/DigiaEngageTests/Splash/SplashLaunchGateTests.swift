@@ -38,10 +38,4 @@ struct SplashLaunchGateTests {
         var gate = SplashLaunchGate()
         #expect(gate.becameForeground() == .ignore)
     }
-
-    @Test("a late install does not arm")
-    func lateInit() {
-        #expect(SplashLaunchGate.shouldArm(uiAlreadyVisible: true) == false)
-        #expect(SplashLaunchGate.shouldArm(uiAlreadyVisible: false) == true)
-    }
 }

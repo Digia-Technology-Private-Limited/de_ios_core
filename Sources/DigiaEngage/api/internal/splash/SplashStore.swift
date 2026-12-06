@@ -4,12 +4,14 @@ import Foundation
 /// The SDK's one logging style — see ``DigiaLogger``.
 private let log = DigiaLogger()
 
-/// Why a download did not give a file. The downloader throws it; the store maps it onto a publish failure.
-enum SplashDownloadError: Error, Equatable {
+/// Why a download did not give a file. The downloader throws it and `publish` returns it. The raw value
+/// is the `why` of the `splash_download_failed` log line.
+enum SplashDownloadError: String, Error, Equatable {
     /// Over the per-file cap, known from the response header or reached while streaming.
-    case tooBig
+    case tooBig = "too_big"
     /// A non-2xx status, or a response that is not HTTP.
-    case badResponse
+    case badResponse = "bad_response"
+    /// Also a disk failure: the vocabulary has no other cause for a download that did not complete.
     case network
 }
 
@@ -29,8 +31,6 @@ struct SplashEntry: Codable, Equatable, Sendable {
     var fontFamily: String?
     /// Remote URL to file name inside the assets folder.
     var assets: [String: String]
-    /// A live test: no analytics, and it skips the owner check.
-    var isTest: Bool
 }
 
 /// An entry read back from disk with every file checked and media URLs pointing at local files.
@@ -38,8 +38,6 @@ struct SplashLoaded: @unchecked Sendable {
     let entry: SplashEntry
     let campaign: [String: Any]
     let designTokens: [String: Any]?
-
-    var id: String { entry.id }
 }
 
 /// The splash cache on disk: two slots, a manifest, asset files, and a retention sweep.
@@ -70,9 +68,6 @@ final class SplashStore: @unchecked Sendable {
     private var assetsDir: URL { root.appendingPathComponent("assets", isDirectory: true) }
     private var configsDir: URL { root.appendingPathComponent("configs", isDirectory: true) }
 
-    /// - Parameters:
-    ///   - storage: the manifest store, already scoped to `splash`.
-    ///   - root: the folder for files. Tests pass a temporary one.
     init(storage: LocalStorage, root: URL) {
         self.storage = storage
         self.root = root
@@ -105,7 +100,8 @@ final class SplashStore: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         guard let entry = readEntry(slot) else { return nil }
         guard let loaded = read(entry) else {
-            log.w("Splash cache entry is not complete — clearing it (slot=\(slot.rawValue), id=\(entry.id))")
+            log.w("Splash cache entry is not complete — clearing it (slot=\(slot.rawValue), id=\(entry.id))",
+                  stage: .parse, reason: TimelineReason.splashCleared, extras: ["why": "invalid"])
             storage.removeObject(forKey: slot.rawValue)
             removeUnusedConfigsLocked()
             return nil
@@ -134,30 +130,13 @@ final class SplashStore: @unchecked Sendable {
             entry: entry, campaign: rewritten, designTokens: object["designTokens"] as? [String: Any])
     }
 
-    private static func isCompleteFile(_ url: URL) -> Bool {
-        let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? 0
-        return size > 0
+    private static func isCompleteFile(_ url: URL) -> Bool { fileSize(url) > 0 }
+
+    private static func fileSize(_ url: URL) -> Int {
+        (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? 0
     }
 
     // MARK: Write
-
-    enum PublishFailure: Error, Equatable {
-        case downloadFailed(String)
-        case badResponse(String)
-        case fileOverCap(String)
-        case totalOverCap
-        case io
-
-        /// The `why` of the `splash_download_failed` log line. A disk failure counts as `network`: the
-        /// vocabulary has no other cause for a download that did not complete.
-        var why: String {
-            switch self {
-            case .fileOverCap, .totalOverCap: return "too_big"
-            case .badResponse: return "bad_response"
-            case .downloadFailed, .io: return "network"
-            }
-        }
-    }
 
     /// Downloads what is missing, writes the config, then points the slot at the new entry.
     /// On any failure the slot keeps whatever it held.
@@ -167,11 +146,11 @@ final class SplashStore: @unchecked Sendable {
         campaignJSON: Data,
         designTokensJSON: Data?,
         download: @Sendable (String) async throws -> Data
-    ) async -> Result<SplashEntry, PublishFailure> {
+    ) async -> Result<SplashEntry, SplashDownloadError> {
         var entry = entry
         // Passed as bytes so nothing non-Sendable crosses from the main actor to this off-actor work.
         guard let campaign = (try? JSONSerialization.jsonObject(with: campaignJSON)) as? [String: Any] else {
-            return .failure(.io)
+            return .failure(.network)
         }
         let designTokens = designTokensJSON.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
         let urls = SplashMedia.urls(in: campaign)
@@ -179,35 +158,29 @@ final class SplashStore: @unchecked Sendable {
             try FileManager.default.createDirectory(at: assetsDir, withIntermediateDirectories: true)
             try FileManager.default.createDirectory(at: configsDir, withIntermediateDirectories: true)
             Self.excludeFromBackup(root)
-        } catch { return .failure(.io) }
+        } catch { return .failure(.network) }
 
         var assets: [String: String] = [:]
         var total = 0
         for url in urls {
             let name = Self.fileName(for: url)
             let file = assetsDir.appendingPathComponent(name)
-            if Self.isCompleteFile(file) {
+            var size = Self.fileSize(file)
+            if size > 0 {
                 Self.touch(file)
             } else {
                 let data: Data
-                do { data = try await download(url) } catch let error as SplashDownloadError {
+                do { data = try await download(url) } catch {
                     log.w("Splash asset download failed (url=\(url), cause=\(error))")
-                    switch error {
-                    case .tooBig: return .failure(.fileOverCap(url))
-                    case .badResponse: return .failure(.badResponse(url))
-                    case .network: return .failure(.downloadFailed(url))
-                    }
-                } catch {
-                    log.w("Splash asset download failed (url=\(url))")
-                    return .failure(.downloadFailed(url))
+                    return .failure(error as? SplashDownloadError ?? .network)
                 }
-                if data.count > Self.perFileMaxBytes { return .failure(.fileOverCap(url)) }
-                if data.isEmpty { return .failure(.badResponse(url)) }
-                do { try data.write(to: file, options: .atomic) } catch { return .failure(.io) }
+                if data.count > Self.perFileMaxBytes { return .failure(.tooBig) }
+                if data.isEmpty { return .failure(.badResponse) }
+                do { try data.write(to: file, options: .atomic) } catch { return .failure(.network) }
+                size = data.count
             }
-            let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.intValue ?? 0
             total += size
-            if total > Self.totalMaxBytes { return .failure(.totalOverCap) }
+            if total > Self.totalMaxBytes { return .failure(.tooBig) }
             assets[url] = name
         }
         entry.assets = assets
@@ -216,7 +189,7 @@ final class SplashStore: @unchecked Sendable {
         if let designTokens { object["designTokens"] = designTokens }
         do {
             try commit(slot, entry: entry, config: JSONSerialization.data(withJSONObject: object))
-        } catch { return .failure(.io) }
+        } catch { return .failure(.network) }
         return .success(entry)
     }
 

@@ -56,7 +56,11 @@ final class Waits {
     private var pending: [String: PendingWait] = [:]
     private var timer: Timer?
     private var foreground = true
-    private var splashHeld = false
+    /// True while the launch splash is up: waits keep their end times but nothing fires. Clearing it
+    /// fires the waits that ended under the splash.
+    var splashHeld = false {
+        didSet { schedule() }
+    }
 
     init(onElapsed: @escaping ([PendingWait]) -> Void, nowMs: @escaping () -> Int) {
         self.onElapsed = onElapsed
@@ -135,18 +139,6 @@ final class Waits {
 
     func resume() {
         foreground = true
-        schedule()
-    }
-
-    /// The launch splash is up: waits keep their end times but nothing fires.
-    func holdForSplash() {
-        splashHeld = true
-        schedule()
-    }
-
-    /// The splash is gone: fires the waits that ended under it.
-    func releaseSplash() {
-        splashHeld = false
         schedule()
     }
 

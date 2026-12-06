@@ -8,7 +8,7 @@ private let log = DigiaLogger()
 /// It listens for the first window to become visible, or the first scene to connect, and hands that
 /// trigger to the controller before the app's first frame. The first trigger decides, once; the
 /// listeners are removed at that point, so a hot start never shows it (iOS has no warm start).
-/// Installing is cheap and idempotent: it only adds two observers.
+/// Installing is cheap and idempotent: it only adds three observers.
 @MainActor
 final class SplashHook {
     static let shared = SplashHook()
@@ -20,7 +20,6 @@ final class SplashHook {
     /// From the Objective-C `+load`, at process start. UIKit is not up yet, so nothing here may read
     /// `UIApplication`: the app cannot have UI yet.
     func installFromLoad() {
-        guard #available(iOS 17, *) else { return }
         install()
     }
 
@@ -28,10 +27,10 @@ final class SplashHook {
     /// the splash is skipped with `late_init` instead of arming.
     func installFromInitialize() {
         guard #available(iOS 17, *), !installed else { return }
-        if !SplashLaunchGate.shouldArm(uiAlreadyVisible: Self.appUIVisible()) {
+        if Self.appUIVisible() {
             installed = true
             SplashController.shared.arm()
-            SplashController.shared.skipLateInit()
+            SplashController.shared.skip("late_init")
             return
         }
         install()
@@ -44,7 +43,7 @@ final class SplashHook {
     }
 
     private func install() {
-        guard !installed else { return }
+        guard #available(iOS 17, *), !installed else { return }
         installed = true
         SplashController.shared.arm()
         let center = NotificationCenter.default

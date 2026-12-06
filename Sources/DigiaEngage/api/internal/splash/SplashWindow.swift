@@ -10,43 +10,43 @@ final class SplashWindow {
     private(set) var window: UIWindow?
     private var orientation: SplashOrientation?
 
-    var isVisible: Bool { window != nil }
-
     /// Shows the splash. `onFirstDraw` fires once, on the first display-link frame after the window is
     /// on screen: that is when the timers start.
     func present(
         config: SplashConfig, campaignKey: String, gate: SplashGateReporter, scene: UIWindowScene?, onFirstDraw: @escaping () -> Void
     ) {
+        let background = Self.backgroundColor(config.canvas.background, scene: scene)
         let hosting = SplashHostingController(
             rootView: SplashView(config: config, campaignKey: campaignKey, gate: gate),
-            statusBarStyle: Self.statusBarStyle(for: config.canvas.background, scene: scene), onFirstDraw: onFirstDraw)
+            statusBarStyle: Self.statusBarStyle(for: background), onFirstDraw: onFirstDraw)
         let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: UIScreen.main.bounds)
         window.windowLevel = .normal + 1
         window.rootViewController = hosting
-        if case .solid(let color) = config.canvas.background {
-            let system: ColorScheme = (scene?.traitCollection.userInterfaceStyle ?? .light) == .dark ? .dark : .light
-            window.backgroundColor = UIColor(
-                CampaignCanvasTheme.shared.color(color, isDark: CampaignCanvasTheme.shared.isDark(system)))
-        }
+        if case .solid = config.canvas.background { window.backgroundColor = background }
         self.window = window
         if let scene { orientation = SplashOrientation.lockIfPhone(scene: scene, excluding: window) }
         window.isHidden = false
     }
 
-    /// One status bar style for the whole splash: light icons on a dark background, dark icons on a light one.
-    /// Gradients use their first stop; image and video backgrounds have no single colour, so they get light icons.
-    private static func statusBarStyle(for paint: CampaignCanvasPaint, scene: UIWindowScene?) -> UIStatusBarStyle {
+    /// The background's one colour: a solid's, or a gradient's first stop. Image and video backgrounds have none.
+    private static func backgroundColor(_ paint: CampaignCanvasPaint, scene: UIWindowScene?) -> UIColor? {
         let color: CampaignColor?
         switch paint {
         case .solid(let value): color = value
         case .gradient(_, _, _, _, _, _, _, let stops): color = stops.first?.color
         default: color = nil
         }
-        guard let color else { return .lightContent }
+        guard let color else { return nil }
         let system: ColorScheme = (scene?.traitCollection.userInterfaceStyle ?? .light) == .dark ? .dark : .light
+        return UIColor(CampaignCanvasTheme.shared.color(color, isDark: CampaignCanvasTheme.shared.isDark(system)))
+    }
+
+    /// One status bar style for the whole splash: light icons on a dark background, dark icons on a light
+    /// one, and light icons when the background has no single colour.
+    private static func statusBarStyle(for background: UIColor?) -> UIStatusBarStyle {
+        guard let background else { return .lightContent }
         var white: CGFloat = 0
-        UIColor(CampaignCanvasTheme.shared.color(color, isDark: CampaignCanvasTheme.shared.isDark(system)))
-            .getWhite(&white, alpha: nil)
+        background.getWhite(&white, alpha: nil)
         return white < 0.5 ? .lightContent : .darkContent
     }
 

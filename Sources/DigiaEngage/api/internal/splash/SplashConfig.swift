@@ -36,8 +36,14 @@ struct SplashConfig: Equatable {
             canvas: canvas,
             designWidth: rawWidth.isFinite && rawWidth > 0 ? rawWidth : defaultCampaignCanvasDesignWidth,
             durationMs: SplashDuration.from(container?["durationMs"]),
-            priority: SplashSelector.priority(from: campaign["priority"]),
+            priority: splashJSONInt(campaign["priority"]) ?? Int(defaultPriority),
             safeAreaMode: (container?["safeAreaMode"] as? String).flatMap(BottomSafeAreaMode.init(rawValue:)) ?? .none
         )
     }
+}
+
+/// A JSON number as an `Int`, else nil. Clamped to ±1e9 first, so a huge value cannot trap.
+func splashJSONInt(_ raw: Any?) -> Int? {
+    guard let number = ruleJSONNumber(raw), number.isFinite else { return nil }
+    return Int(max(min(number, 1e9), -1e9))
 }

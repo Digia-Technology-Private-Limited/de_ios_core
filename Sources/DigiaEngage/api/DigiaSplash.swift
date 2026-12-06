@@ -9,25 +9,22 @@ import Foundation
 /// A handle taken after the splash has left is not showing, and its `finish()` does nothing.
 @MainActor
 public final class AppLoading {
+    /// Nil for a handle that is not showing.
     private weak var controller: SplashController?
-    private let detached: Bool
 
-    init(controller: SplashController, detached: Bool) {
+    init(controller: SplashController?) {
         self.controller = controller
-        self.detached = detached
     }
 
     /// True while the splash is on screen, or about to be: the app's cached splash is valid and the
     /// launch has not shown it yet. While it is true the splash covers your own launch screen, so hide
     /// yours at once; otherwise hide it once the app has loaded.
     public var isSplashShowing: Bool {
-        guard !detached, let controller else { return false }
-        return controller.isSplashShowing
+        controller?.isSplashShowing ?? false
     }
 
     /// Tells the SDK the app has finished loading. Safe to call more than once.
     public func finish() {
-        guard !detached else { return }
         controller?.finishLoading()
     }
 }
@@ -51,7 +48,7 @@ public final class DigiaSplash {
     /// - Parameter maxWait: How long to keep waiting for `finish()`, in seconds. Defaults to 10.
     public func beginAppLoading(maxWait: TimeInterval = 10) -> AppLoading {
         guard #available(iOS 17, *) else {
-            return AppLoading(controller: SplashController.shared, detached: true)
+            return AppLoading(controller: nil)
         }
         return SplashController.shared.beginAppLoading(maxWait: maxWait)
     }

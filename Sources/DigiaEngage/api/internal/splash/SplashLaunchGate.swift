@@ -18,9 +18,6 @@ struct SplashLaunchGate: Equatable, Sendable {
     private(set) var decided = false
     private(set) var deferred = false
 
-    /// Installed after the app's first screen was already up (a late `initialize`): do not arm.
-    static func shouldArm(uiAlreadyVisible: Bool) -> Bool { !uiAlreadyVisible }
-
     mutating func windowBecameVisible(isOwn: Bool, isPlainWindow: Bool, inBackground: Bool) -> Outcome {
         guard !isOwn, isPlainWindow else { return .ignore }
         return trigger(inBackground: inBackground)

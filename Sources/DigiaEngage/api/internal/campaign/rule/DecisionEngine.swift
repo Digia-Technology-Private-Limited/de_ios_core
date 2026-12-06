@@ -91,16 +91,14 @@ final class DecisionEngine {
         guard splashGate.isOpen else { return }
         splashClock.pause()
         splashGate.close()
-        // A running wait keeps its end time, but does not fire under the splash.
-        waits.holdForSplash()
+        waits.splashHeld = true
     }
 
     /// The splash is gone: replays what waited, oldest first.
     func releaseSplash() {
         splashClock.resume()
         splashGate.open()
-        // A wait that ended under the splash fires now.
-        waits.releaseSplash()
+        waits.splashHeld = false
     }
 
     var isReady: Bool { gate.isOpen }
