@@ -18,7 +18,7 @@ struct SplashConfig: Equatable {
 
     /// The fixed full-screen surface the canvas draws in: no close control, no barrier.
     var surface: NudgeSurface {
-        NudgeSurface.fromJson(["displayType": "fullScreen"], canvasMode: true)
+        NudgeSurface.fromJson(["displayType": "full_screen"], canvasMode: true)
     }
 
     /// Nil when the canvas is missing or unreadable: the campaign is dropped, the others still load.
