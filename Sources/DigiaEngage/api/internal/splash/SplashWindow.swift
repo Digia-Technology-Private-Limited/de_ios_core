@@ -18,7 +18,8 @@ final class SplashWindow {
         config: SplashConfig, campaignKey: String, gate: SplashGateReporter, scene: UIWindowScene?, onFirstDraw: @escaping () -> Void
     ) {
         let hosting = SplashHostingController(
-            rootView: SplashView(config: config, campaignKey: campaignKey, gate: gate), onFirstDraw: onFirstDraw)
+            rootView: SplashView(config: config, campaignKey: campaignKey, gate: gate),
+            statusBarStyle: Self.statusBarStyle(for: config.canvas.background, scene: scene), onFirstDraw: onFirstDraw)
         let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: UIScreen.main.bounds)
         window.windowLevel = .normal + 1
         window.rootViewController = hosting
@@ -30,6 +31,23 @@ final class SplashWindow {
         self.window = window
         if let scene { orientation = SplashOrientation.lockIfPhone(scene: scene, excluding: window) }
         window.isHidden = false
+    }
+
+    /// One status bar style for the whole splash: light icons on a dark background, dark icons on a light one.
+    /// Gradients use their first stop; image and video backgrounds have no single colour, so they get light icons.
+    private static func statusBarStyle(for paint: CampaignCanvasPaint, scene: UIWindowScene?) -> UIStatusBarStyle {
+        let color: CampaignColor?
+        switch paint {
+        case .solid(let value): color = value
+        case .gradient(_, _, _, _, _, _, _, let stops): color = stops.first?.color
+        default: color = nil
+        }
+        guard let color else { return .lightContent }
+        let system: ColorScheme = (scene?.traitCollection.userInterfaceStyle ?? .light) == .dark ? .dark : .light
+        var white: CGFloat = 0
+        UIColor(CampaignCanvasTheme.shared.color(color, isDark: CampaignCanvasTheme.shared.isDark(system)))
+            .getWhite(&white, alpha: nil)
+        return white < 0.5 ? .lightContent : .darkContent
     }
 
     /// Fades out over 0.2 s, then hides the window and gives the orientation back.
@@ -57,8 +75,10 @@ final class SplashWindow {
 private final class SplashHostingController: UIHostingController<SplashView>, SplashRootMarker {
     private var link: CADisplayLink?
     private var onFirstDraw: (() -> Void)?
+    private let statusBarStyle: UIStatusBarStyle
 
-    init(rootView: SplashView, onFirstDraw: @escaping () -> Void) {
+    init(rootView: SplashView, statusBarStyle: UIStatusBarStyle, onFirstDraw: @escaping () -> Void) {
+        self.statusBarStyle = statusBarStyle
         self.onFirstDraw = onFirstDraw
         super.init(rootView: rootView)
     }
@@ -92,6 +112,7 @@ private final class SplashHostingController: UIHostingController<SplashView>, Sp
         UIDevice.current.userInterfaceIdiom == .pad ? .all : .portrait
     }
     override var shouldAutorotate: Bool { true }
+    override var preferredStatusBarStyle: UIStatusBarStyle { statusBarStyle }
 }
 
 /// A display link holds its target strongly, so a plain closure holder keeps the view controller out of the cycle.
