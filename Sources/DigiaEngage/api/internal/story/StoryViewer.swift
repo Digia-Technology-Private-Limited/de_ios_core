@@ -363,6 +363,9 @@ struct StoryViewer<Chrome: View>: View {
     @State private var player: (index: Int, player: DigiaVideoPlayer)?
     @State private var applicationActive = UIApplication.shared.applicationState == .active
     @State private var held = false
+    /// When the reader gesture's touch went down, so its end can tell a hold
+    /// from a tap (`main`'s canvas viewer's classification).
+    @State private var pressStartedAt: TimeInterval?
     @State private var driver: StoryPlanDriver?
     @State private var plannedSlow = false
     @State private var lastShownIndex: Int?
@@ -409,10 +412,6 @@ struct StoryViewer<Chrome: View>: View {
                         .frame(width: proxy.size.width, height: proxy.size.height)
                         .clipped()
 
-                    navigationLayer
-                        .allowsHitTesting(entry.navigationEnabled)
-                        .accessibilityHidden(!entry.navigationEnabled)
-
                     chrome(StoryViewerContext(
                         size: proxy.size,
                         index: session.currentIndex,
@@ -425,20 +424,38 @@ struct StoryViewer<Chrome: View>: View {
                     ))
                 }
             }
+            // The reader gesture, on the container so it also sees touches over
+            // the authored canvas hosts the chrome draws (their own buttons and
+            // links keep priority). A hold pauses the page; a still short touch
+            // turns the page by the tap's half or edge strip; a mostly-downward
+            // drag closes the viewer as a dismissal, so a sideways swipe inside a
+            // page never does. Off while navigation is (the floater's hero
+            // motion). The press time reads the same clock the page timer does,
+            // which under the YAML driver is the fake clock the `hold` step
+            // advances, so a test's hold reads as a hold, not a tap.
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .updating($holding) { _, state, _ in state = true }
+                    .onChanged { _ in
+                        guard entry.navigationEnabled else { return }
+                        if pressStartedAt == nil { pressStartedAt = StoryPageTimer.clock }
+                    }
+                    .onEnded { value in
+                        guard entry.navigationEnabled else { return }
+                        let started = pressStartedAt
+                        pressStartedAt = nil
+                        let heldFor = started.map { max(0, StoryPageTimer.clock - $0) } ?? 0
+                        let travel = hypot(value.translation.width, value.translation.height)
+                        let dy = value.translation.height
+                        if dy > 48, dy > abs(value.translation.width) {
+                            session.dismiss()
+                        } else if heldFor < 0.2, travel < 20 {
+                            tapSide(of: value, screenWidth: proxy.size.width)
+                        }
+                    }
+            )
         }
         .ignoresSafeArea()
-        // Swipe down closes every story — classic, canvas and floater — as a dismissal. On the
-        // whole viewer and simultaneous, so it still sees a drag that starts on the page or the
-        // chrome, while their own taps keep working; mostly-downward only, so a sideways swipe
-        // inside a page never closes it. Off while navigation is (the floater's hero motion).
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 10)
-                .onEnded { value in
-                    let dy = value.translation.height
-                    guard entry.navigationEnabled, dy > 48, dy > abs(value.translation.width) else { return }
-                    session.dismiss()
-                }
-        )
         .onReceive(Timer.publish(every: 0.05, on: .main, in: .common).autoconnect()) { _ in
             if StoryPageTimer.tickSleepForTesting == nil { tick() }
         }
@@ -504,33 +521,27 @@ struct StoryViewer<Chrome: View>: View {
 
     // MARK: Navigation
 
-    private var navigationLayer: some View {
-        ZStack {
-            // The whole frame is the hold target, tap strips or not.
-            Color.clear.contentShape(Rectangle())
-            switch entry.tapLayout {
-            case let .edges(width):
-                HStack(spacing: 0) {
-                    Color.clear.contentShape(Rectangle()).frame(width: width).onTapGesture { previous() }
-                    Spacer(minLength: 0)
-                    Color.clear.contentShape(Rectangle()).frame(width: width).onTapGesture { next() }
-                }
-            case .halves:
-                HStack(spacing: 0) {
-                    Color.clear.contentShape(Rectangle()).onTapGesture { previous() }
-                    Color.clear.contentShape(Rectangle()).onTapGesture { next() }
-                }
+    /// One full-screen reader gesture, `main`'s canvas viewer's shape: while
+    /// the finger is down the page holds (paused), a still short touch goes to
+    /// the page the tap's half — or edge strip — names, and a mostly-downward
+    /// drag closes the viewer as a dismissal. On the container, so it also
+    /// sees touches over the authored canvas hosts the chrome draws, while
+    /// those hosts' own buttons and links keep priority.
+    private func tapSide(of value: DragGesture.Value, screenWidth: CGFloat) {
+        switch entry.tapLayout {
+        case let .edges(width):
+            if value.location.x < width {
+                previous()
+            } else if value.location.x > screenWidth - width {
+                next()
+            }
+        case .halves:
+            if value.location.x < screenWidth / 2 {
+                previous()
+            } else {
+                next()
             }
         }
-        // Held until the finger lifts (the drag half of the sequence), not just until the
-        // long-press threshold. Simultaneous, so the taps keep working.
-        .simultaneousGesture(
-            LongPressGesture(minimumDuration: 0.2)
-                .sequenced(before: DragGesture(minimumDistance: 0))
-                .updating($holding) { value, state, _ in
-                    if case .second = value { state = true }
-                }
-        )
     }
 
     private func next() { navigate { session.advance() } }
