@@ -1,0 +1,500 @@
+import AVFoundation
+import AVKit
+import SwiftUI
+import UIKit
+
+internal import DigiaVideoEngine
+
+extension MediaFit {
+    /// The `AVPlayerLayer` gravity for the fit: cover crops, contain letterboxes, fill stretches.
+    /// The layer fits the frame relative to its own bounds, so there is no fit maths here (N1).
+    var videoGravity: AVLayerVideoGravity {
+        switch self {
+        case .cover: .resizeAspectFill
+        case .contain: .resizeAspect
+        case .fill: .resize
+        }
+    }
+}
+
+/// What a video shows until its first frame (Q1): the authored thumbnail, else the BlurHash,
+/// else the dark backdrop. No frame is cut from the video. A non-blank thumbnail always goes to
+/// `MediaImage`, which reports an unusable one as `invalid_url` and draws the BlurHash in its
+/// place (R1-17, the same rule on every stack).
+enum MediaVideoStill: Equatable {
+    case thumbnail(String)
+    case blurHash(String)
+    case backdrop
+
+    init(thumbnailUrl: String?, blurHash: String?) {
+        if let thumbnailUrl, !thumbnailUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            self = .thumbnail(thumbnailUrl)
+        } else if let blurHash, !blurHash.isEmpty {
+            self = .blurHash(blurHash)
+        } else {
+            self = .backdrop
+        }
+    }
+
+    /// Whether something can actually show before the first frame: a usable thumbnail URL or a
+    /// BlurHash. Only when nothing can does the spinner appear.
+    static func canShow(thumbnailUrl: String?, blurHash: String?) -> Bool {
+        if let thumbnailUrl, mediaUsableURL(thumbnailUrl) != nil { return true }
+        return !(blurHash ?? "").isEmpty
+    }
+}
+
+/// The dark ground under a video's still, the same #1A1A1A as Android and Flutter.
+let mediaVideoBackdrop = Color(red: 0x1A / 255, green: 0x1A / 255, blue: 0x1A / 255)
+
+/// The one video wrapper every surface renders through. Flat parameters, like `MediaImage`.
+///
+/// Until the first frame it shows the still (`MediaVideoStill`) on the dark backdrop. A spinner
+/// appears only when no still can show, after `spinnerDelay` (~400 ms) with no first frame. When
+/// the video can't load (or the URL is unusable) it shows the "Video couldn't be loaded." box (the
+/// white warning triangle above the text on the dark ground), and reports health once:
+/// `invalid_url`, `http_4xx` or `decode`.
+/// A network failure, a timeout or a 5xx reports nothing. Never throws from the render path.
+///
+/// The player always comes from the pool (`MediaServices.videoPool`, OD-15), at `poolPriority`.
+/// With a `playerKey`, a remount under the same key and URL resumes where it was. Without one the
+/// node borrows under a key of its own, stable while it is mounted, and its player is destroyed
+/// when it leaves: nothing is left idle for a dead node. An eviction shows the still again, and a
+/// refused borrow shows the still and reports nothing. Remote items read through the range
+/// cache; `file://` plays directly.
+///
+/// `showControls` draws `main`'s native playback controls (`AVPlayerViewController`), as canvas
+/// and nudge video did on `main`; every other surface leaves it off. The controls appear with
+/// the first frame; until then the still shows (OD-7).
+///
+/// `groundAfterFirstFrame` is what a letterbox shows once the first frame is drawn: black by
+/// default (OD-16); a surface passes the colour its `main` drew around the video (OD-18: the
+/// inline story's video page passes #1A1A1A). The #1A1A1A backdrop is only the loading ground
+/// before the first frame.
+///
+/// `bare` draws no ground of its own (no backdrop, no ground after the first frame) and no
+/// spinner: the caller owns what shows around and behind the video, as on Android. The PIP window
+/// and a rail tile pass it, so the window's own background or the tile's still shows through
+/// (OD-20, OD-18). A thumbnail or BlurHash given to the video still draws until the first frame.
+///
+/// `pausesInBackground` pauses the player when the app resigns active and, on becoming active,
+/// plays it again only if it was playing (a user's pause or an authored `autoplay: false` stays),
+/// the same notifications the story rail and viewer pause on. Canvas and nudge video pass it; the
+/// PIP, story and rail surfaces have their own rule.
+///
+/// `pausesWhenHidden` pauses the player while the view cannot be seen although it stays mounted:
+/// scrolled fully out of its window or out of a clipping ancestor (a host's ScrollView keeps an
+/// off-screen video mounted, so `onDisappear` never comes), or taken out of the window. Seen again,
+/// it plays on from the same place only if it was playing, as with `pausesInBackground`. Canvas and
+/// nudge video pass it.
+///
+/// Callbacks (the same set on every stack): `onFirstFrame` once per opened URL (again after a
+/// handover to a new holder), `onEnded` when playback reaches the end and isn't looping,
+/// `onFailure` after health is reported, `onMutedByOther` when another Digia video took this
+/// one's sound, or this one was refused it (one video makes sound at a time). The engine has
+/// already muted the player; a surface that keeps its own mute state sets it to muted, without
+/// reporting a click.
+///
+/// Story surfaces (T8) also use: `startMs`, where an opened player is put (nil keeps the pool's
+/// playhead, so a remount resumes); `onReady`, the player at its first frame (the story reads
+/// its playhead); `onLost`, when a video that had a player is on its still without one (taken,
+/// decoder busy, or reclaimed); a rail card passes its turn then.
+///
+/// `replaceOnDecoderBusy` (default true): on a decoder-busy failure the video takes another
+/// video's player; false shows its still instead.
+struct MediaVideo: View {
+    let url: String
+    var fit: MediaFit = .cover
+    var thumbnailUrl: String? = nil
+    var blurHash: String? = nil
+    var loop: Bool = false
+    var muted: Bool = true
+    /// The level when not muted, 0...1 (the PIP's authored volume). Independent of `muted`.
+    var volume: Float = 1
+    var autoplay: Bool = true
+    var showControls: Bool = false
+    var pausesInBackground: Bool = false
+    var pausesWhenHidden: Bool = false
+    /// A tap on the still of a video whose player was taken (or whose decoder was busy) borrows
+    /// again and plays (rule 4), and a video in that state shows a play button on its still. Canvas
+    /// and nudge video pass it. Off by default: other surfaces own their taps (the story pages,
+    /// the rail opening the viewer, the PIP expanding).
+    var tapToPlayWhenLost: Bool = false
+    var groundAfterFirstFrame: Color = .black
+    var bare: Bool = false
+    var playerKey: String? = nil
+    var poolPriority: PoolPriority = .onScreen
+    /// Bumped by a surface that shows a video again after its player was taken (the PIP's tap,
+    /// expand or play): a still borrows again and plays.
+    var showAgain: Int = 0
+    var startMs: Int64? = nil
+    var onFirstFrame: (() -> Void)? = nil
+    var onReady: ((DigiaVideoPlayer) -> Void)? = nil
+    var onLost: (() -> Void)? = nil
+    var replaceOnDecoderBusy: Bool = true
+    var onEnded: (() -> Void)? = nil
+    var onFailure: (() -> Void)? = nil
+    var onMutedByOther: (() -> Void)? = nil
+    /// How long a bare backdrop waits for the first frame before showing a spinner. Tests
+    /// lengthen it to capture the backdrop alone.
+    var spinnerDelay: TimeInterval = MediaVideo.defaultSpinnerDelay
+
+    static let defaultSpinnerDelay: TimeInterval = 0.4
+
+    @Environment(\.digiaCampaignKey) private var campaignKey
+    @Environment(\.mediaServices) private var services
+    @StateObject private var box = MediaVideoShowingBox()
+
+    var body: some View {
+        let showing = box.showing(pool: services.videoPool, spinnerDelay: spinnerDelay)
+        MediaVideoContent(video: self, showing: showing, report: { [services, campaignKey] cause in
+            services.reportHealth(campaignKey, .video, cause)
+        })
+    }
+
+    /// What the engine's `VideoShowing` is given on every update.
+    func spec(url: String, key: String?) -> VideoShowingSpec {
+        VideoShowingSpec(
+            url: url, key: key, priority: poolPriority, loop: loop, muted: muted, volume: volume,
+            autoplay: autoplay, replaceOnDecoderBusy: replaceOnDecoderBusy, startMs: startMs,
+            hasStill: bare || MediaVideoStill.canShow(thumbnailUrl: thumbnailUrl, blurHash: blurHash))
+    }
+
+    @ViewBuilder
+    func stillView(_ still: MediaVideoStill) -> some View {
+        switch still {
+        case let .thumbnail(thumbnail):
+            // A failed thumbnail keeps its BlurHash, or draws nothing (MediaImage's rule).
+            MediaImage(url: thumbnail, fit: fit, blurHash: blurHash)
+        case let .blurHash(hash):
+            MediaStill(fit: fit, blurHash: hash)
+        case .backdrop:
+            EmptyView()
+        }
+    }
+}
+
+/// The failure look of every video: the white warning triangle above
+/// "Video couldn't be loaded.", on the dark ground.
+struct MediaVideoFailedBox: View {
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle")
+                .font(.system(size: 28))
+            Text("Video couldn't be loaded.")
+                .font(Font(SDKInstance.shared.font.resolve(size: 13, weight: 400, italic: false)))
+        }
+        .foregroundStyle(.white)
+    }
+}
+
+/// The tap area over a video with no player (`tapToPlayWhenLost`). A video that had a player and
+/// lost it (`lost`: another video took it, its decoder was busy, or the OS reclaimed it) also draws a
+/// play button on its still, so the user can see it stopped and that a tap plays it again. Before its
+/// first borrow the area is invisible. The whole box takes the tap, not just the button.
+private struct MediaVideoTapToPlay: View {
+    let lost: Bool
+    let onTap: () -> Void
+
+    var body: some View {
+        Button(action: onTap) {
+            ZStack {
+                Color.clear
+                if lost {
+                    // The floater chrome's scrim (black at 55%) behind a white glyph.
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(.white)
+                        // The triangle's weight sits left of its box; nudge it so it reads centred.
+                        .offset(x: 2)
+                        .frame(width: 48, height: 48)
+                        .background(Circle().fill(Color.black.opacity(0.55)))
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Play video")
+        .accessibilityHidden(!lost)
+    }
+}
+
+/// Keeps one engine `VideoShowing` for a `MediaVideo` node, made on first use from the
+/// environment's pool. All the decisions live in the showing; the view only draws.
+@MainActor
+final class MediaVideoShowingBox: ObservableObject {
+    private var current: (pool: VideoPlayerPool, showing: VideoShowing)?
+
+    func showing(pool: VideoPlayerPool, spinnerDelay: TimeInterval) -> VideoShowing {
+        if let current, current.pool === pool { return current.showing }
+        current?.showing.close()
+        let showing = VideoShowing(pool: pool, spinnerDelay: spinnerDelay)
+        current = (pool, showing)
+        return showing
+    }
+}
+
+/// Draws one `VideoShowing`: the still until the first frame, the player, the spinner, the
+/// failed box. Passes the view's inputs and moments on to the showing.
+private struct MediaVideoContent: View {
+    let video: MediaVideo
+    @ObservedObject var showing: VideoShowing
+    let report: (String) -> Void
+    /// The app resigned active (`pausesInBackground`).
+    @State private var inactive = false
+    /// The view cannot be seen though it is mounted (`pausesWhenHidden`).
+    @State private var hidden = false
+
+    var body: some View {
+        let still = MediaVideoStill(thumbnailUrl: video.thumbnailUrl, blurHash: video.blurHash)
+        let _ = bindCallbacks()
+        ZStack {
+            if showing.failure != nil {
+                Color.black
+                MediaVideoFailedBox()
+            } else {
+                if !video.bare {
+                    showing.firstFrameShown ? video.groundAfterFirstFrame : mediaVideoBackdrop
+                }
+                if !showing.firstFrameShown {
+                    video.stillView(still)
+                }
+                // Hidden until the first frame, also with controls: the still shows, not the
+                // controller's black backdrop, and the controls come on top with the frame (OD-7).
+                if let player = showing.player {
+                    playerView(player)
+                        .opacity(showing.firstFrameShown ? 1 : 0)
+                }
+                if showing.showSpinner {
+                    ProgressView()
+                        .progressViewStyle(.circular)
+                        .tint(.white)
+                }
+                // Only on a still with no player: a playing video and its controls keep their taps.
+                if video.tapToPlayWhenLost, showing.player == nil {
+                    MediaVideoTapToPlay(lost: showing.state == .waiting) { showing.userPlay() }
+                }
+            }
+        }
+        .clipped()
+        .background {
+            if video.pausesWhenHidden {
+                MediaVisibilityProbe { visible in
+                    hidden = !visible
+                    applyRunState()
+                }
+            }
+        }
+        .onAppear { showing.show(video.spec(url: video.url, key: video.playerKey)) }
+        .onDisappear { showing.close() }
+        // The new spec comes in the argument: the closure may still see the old properties.
+        .onChange(of: video.spec(url: video.url, key: video.playerKey)) { showing.show($0) }
+        .onChange(of: video.showAgain) { _ in showing.userPlay() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            guard video.pausesInBackground else { return }
+            inactive = true
+            applyRunState()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            guard video.pausesInBackground else { return }
+            inactive = false
+            applyRunState()
+        }
+    }
+
+    /// The showing runs only while the app is active and the view can be seen: it pauses what
+    /// wants to play and later resumes only that (`VideoShowing.setAppActive`).
+    private func applyRunState() {
+        showing.setAppActive(!inactive && !hidden)
+    }
+
+    /// Keeps the latest closures, so a parent passing new ones for the same URL is heard. Only a
+    /// cause the author can fix is health: network, timeout and 5xx report nothing.
+    private func bindCallbacks() {
+        showing.onFirstFrame = video.onFirstFrame
+        showing.onReady = video.onReady
+        showing.onEnded = video.onEnded
+        showing.onGiveUp = video.onLost
+        showing.onMutedByOther = video.onMutedByOther
+        let onFailure = video.onFailure
+        showing.onFailure = { [report] failure in
+            let cause: String? = switch failure {
+            case .invalidURL: "invalid_url"
+            case let .player(cause): mediaFailureCause(videoFailure: cause)
+            }
+            if let cause { report(cause) }
+            onFailure?()
+        }
+    }
+
+    @ViewBuilder
+    private func playerView(_ player: DigiaVideoPlayer) -> some View {
+        if video.showControls {
+            MediaPlayerControllerView(player: player.avPlayer, gravity: video.fit.videoGravity) { showing.frameShown() }
+        } else {
+            MediaPlayerLayerView(player: player, gravity: video.fit.videoGravity) { showing.frameShown() }
+        }
+    }
+}
+
+/// Tells whether its view can be seen: in a window, and not scrolled fully out of the window or out
+/// of a clipping ancestor. Checked when an ancestor scroll view scrolls (KVO on `contentOffset`),
+/// when the view moves to or from a window, and on its layout; only a change is reported. No timer
+/// and no display link.
+private struct MediaVisibilityProbe: UIViewRepresentable {
+    let onChange: (Bool) -> Void
+
+    func makeUIView(context: Context) -> MediaVisibilityProbeView {
+        let view = MediaVisibilityProbeView()
+        view.isUserInteractionEnabled = false
+        view.onChange = onChange
+        return view
+    }
+
+    func updateUIView(_ view: MediaVisibilityProbeView, context: Context) {
+        view.onChange = onChange
+    }
+}
+
+final class MediaVisibilityProbeView: UIView {
+    var onChange: ((Bool) -> Void)?
+    private var reported: Bool?
+    private var scrollObservations: [NSKeyValueObservation] = []
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        scrollObservations = []
+        var ancestor = superview
+        while let view = ancestor {
+            if let scrollView = view as? UIScrollView {
+                scrollObservations.append(scrollView.observe(\.contentOffset, options: [.new]) { [weak self] _, _ in
+                    // UIKit scrolls on the main thread.
+                    MainActor.assumeIsolated { self?.update() }
+                })
+            }
+            ancestor = view.superview
+        }
+        update()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        update()
+    }
+
+    private func update() {
+        let visible = isVisibleInWindow
+        guard visible != reported else { return }
+        reported = visible
+        onChange?(visible)
+    }
+
+    /// Some of the view is inside its window and inside every clipping ancestor.
+    var isVisibleInWindow: Bool {
+        guard let window, !isHidden else { return false }
+        var rect = convert(bounds, to: window).intersection(window.bounds)
+        var ancestor = superview
+        while let view = ancestor, view !== window, !rect.isEmpty {
+            if view.isHidden { return false }
+            if view.clipsToBounds { rect = rect.intersection(view.convert(view.bounds, to: window)) }
+            ancestor = view.superview
+        }
+        return !rect.isEmpty
+    }
+}
+
+/// `main`'s native controls (`AVPlayerViewController`, as canvas and nudge video drew them).
+/// Reports when the video is ready to display, which is the first frame.
+private struct MediaPlayerControllerView: UIViewControllerRepresentable {
+    let player: AVPlayer
+    let gravity: AVLayerVideoGravity
+    let onReadyForDisplay: () -> Void
+
+    final class Coordinator {
+        var readyObserver: NSKeyValueObservation?
+        weak var boundItem: AVPlayerItem?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIViewController(context: Context) -> AVPlayerViewController {
+        let controller = AVPlayerViewController()
+        controller.view.backgroundColor = .black
+        controller.showsPlaybackControls = true
+        updateUIViewController(controller, context: context)
+        return controller
+    }
+
+    func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
+        controller.videoGravity = gravity
+        guard controller.player !== player || context.coordinator.boundItem !== player.currentItem else { return }
+        context.coordinator.boundItem = player.currentItem
+        controller.player = nil
+        controller.player = player
+        context.coordinator.readyObserver = controller.observe(\.isReadyForDisplay, options: [.initial, .new]) { _, change in
+            guard change.newValue == true else { return }
+            Task { @MainActor in onReadyForDisplay() }
+        }
+    }
+
+    static func dismantleUIViewController(_ controller: AVPlayerViewController, coordinator: Coordinator) {
+        coordinator.readyObserver?.invalidate()
+        coordinator.readyObserver = nil
+        controller.player = nil
+    }
+}
+
+/// The view's own backing `AVPlayerLayer`, attached to the engine player (`attach(layer:)`, one
+/// per view), so the video animates with the view's frame (PIP and floater expand and collapse).
+/// Reports when that layer is ready to display, which is this view's first frame.
+private struct MediaPlayerLayerView: UIViewRepresentable {
+    let player: DigiaVideoPlayer
+    let gravity: AVLayerVideoGravity
+    let onReadyForDisplay: () -> Void
+
+    func makeUIView(context: Context) -> PlayerLayerView {
+        let view = PlayerLayerView()
+        view.apply(player: player, gravity: gravity, onReady: onReadyForDisplay)
+        return view
+    }
+
+    func updateUIView(_ view: PlayerLayerView, context: Context) {
+        view.apply(player: player, gravity: gravity, onReady: onReadyForDisplay)
+    }
+
+    static func dismantleUIView(_ view: PlayerLayerView, coordinator: ()) {
+        view.detach()
+    }
+}
+
+final class PlayerLayerView: UIView {
+    override static var layerClass: AnyClass { AVPlayerLayer.self }
+
+    private var playerLayer: AVPlayerLayer? { layer as? AVPlayerLayer }
+    private weak var video: DigiaVideoPlayer?
+    private var readyObserver: NSKeyValueObservation?
+    private var onReady: (() -> Void)?
+
+    func apply(player: DigiaVideoPlayer, gravity: AVLayerVideoGravity, onReady: @escaping () -> Void) {
+        guard let playerLayer else { return }
+        self.onReady = onReady
+        playerLayer.videoGravity = gravity
+        guard video !== player || playerLayer.player !== player.avPlayer else { return }
+        detach()
+        video = player
+        // The engine re-attaches its layers when the player is given another item, so
+        // readiness, and so the first frame, is the new item's.
+        player.attach(layer: playerLayer)
+        readyObserver = playerLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
+            guard layer.isReadyForDisplay else { return }
+            DispatchQueue.main.async { self?.onReady?() }
+        }
+    }
+
+    func detach() {
+        readyObserver?.invalidate()
+        readyObserver = nil
+        playerLayer?.player = nil
+        video = nil
+    }
+}

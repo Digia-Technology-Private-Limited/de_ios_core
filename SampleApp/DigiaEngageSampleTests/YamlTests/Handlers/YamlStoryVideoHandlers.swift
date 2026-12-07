@@ -89,9 +89,11 @@ final class YamlStoryVideos {
     var seen: [Entry] = []
 }
 
-/// Every canvas-video player the running test has seen. The test runtime
-/// (below) makes real players that never load, so play/pause/restart are
-/// recorded here for assertVideo/endVideo instead of read off the player.
+/// Every canvas-video player the running test has seen, sampled from the
+/// live view hierarchy like the story log. A canvas card renders through the
+/// engine's `MediaVideo`; a card with controls puts its real `AVPlayer` in an
+/// `AVPlayerViewController`, which the walk below finds. Play, pause and
+/// restart are read off the player's own state.
 final class YamlCanvasVideos {
     final class Entry {
         let player: AVPlayer
@@ -102,37 +104,11 @@ final class YamlCanvasVideos {
         init(_ player: AVPlayer) { self.player = player }
     }
     var seen: [Entry] = []
-
-    /// The test runtime handed to canvas video: real players with the loop,
-    /// pause and restart the authored fixture asks of them recorded here.
-    /// (The pixels never load in a test, exactly like the harness probe.)
-    lazy var runtime: CanvasVideoRuntime = CanvasVideoRuntime(
-        makePlayer: { [weak self] item in
-            let player = AVPlayer(playerItem: item)
-            self?.seen.append(Entry(player))
-            return player
-        },
-        play: { [weak self] player in
-            guard let entry = self?.seen.first(where: { $0.player === player }) else { return }
-            if entry.startMs == nil { entry.startMs = 0 }
-            entry.everPlayed = true
-            entry.playing = true
-        },
-        pause: { [weak self] player in
-            self?.seen.first(where: { $0.player === player })?.playing = false
-        },
-        restart: { [weak self] player in
-            guard let entry = self?.seen.first(where: { $0.player === player }) else { return }
-            player.seek(to: .zero)
-            if entry.startMs == nil { entry.startMs = 0 }
-            entry.everPlayed = true
-            entry.playing = true
-        })
 }
 
 /// Merges the canvas video players on screen into the World's canvas log.
-/// Canvas video renders in an AVPlayerViewController, not in an inline
-/// story container, so the story walk never sees it.
+/// Canvas video renders in an AVPlayerViewController, not in a layer-hosting
+/// view, so the story walk never sees it.
 @MainActor func scanCanvasPlayers(_ world: YamlWorld) {
     guard let window = world.window else { return }
     var found: [AVPlayer] = []
@@ -145,8 +121,26 @@ final class YamlCanvasVideos {
         walk(vc.presentedViewController)
     }
     walk(window.rootViewController)
+    // New players first, so a started one is not read as gone on this pass.
+    for player in found
+        where !world.canvasVideos.seen.contains(where: { $0.player === player })
+    {
+        world.canvasVideos.seen.append(YamlCanvasVideos.Entry(player))
+    }
     for entry in world.canvasVideos.seen {
-        if !found.contains(where: { $0 === entry.player }) {
+        if found.contains(where: { $0 === entry.player }) {
+            if entry.player.rate > 0 {
+                entry.everPlayed = true
+                entry.playing = true
+                if entry.startMs == nil {
+                    let seconds = entry.player.currentTime().seconds
+                    entry.startMs = seconds.isFinite
+                        ? Int((seconds * 1000).rounded()) : 0
+                }
+            } else {
+                entry.playing = false
+            }
+        } else {
             entry.gone = true
         }
     }
@@ -158,11 +152,15 @@ final class YamlCanvasVideos {
     var found: [AVPlayer] = []
     var viewerOf: [ObjectIdentifier: Bool] = [:]
     func walk(_ view: UIView) {
-        if let container = view as? InlineStoryPlayerContainer,
-           let player = container.playerLayer.player
+        // The engine's bare video layer host (`MediaVideo`'s PlayerLayerView):
+        // story pages, rail tiles and other surfaces without controls. A
+        // canvas card with controls is an AVPlayerViewController and belongs
+        // to the canvas log instead.
+        if view is PlayerLayerView,
+           let player = (view.layer as? AVPlayerLayer)?.player
         {
             found.append(player)
-            let frame = container.convert(container.bounds, to: window)
+            let frame = view.convert(view.bounds, to: window)
             viewerOf[ObjectIdentifier(player)] =
                 frame.width >= window.bounds.width * 0.9
         }
@@ -221,7 +219,7 @@ final class YamlCanvasVideos {
 @MainActor private func playThumbnails(_ world: YamlWorld, _ args: [String: Any]) async throws {
     _ = try world.sdk
     scanStoryPlayers(world)
-    InlineStoryRailPlaybackCoordinator.thumbnailPlaybackDisabledForTesting = false
+    StoryRailState.thumbnailPlaybackDisabledForTesting = false
 }
 
 /// Every currently-playing story video ends now, as if it ran to its

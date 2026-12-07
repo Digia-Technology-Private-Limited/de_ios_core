@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 
 internal import SDWebImageSwiftUI
+internal import DigiaVideoEngine
 
 /// The one image wrapper the non-story surfaces render through: SDWebImage via the owned cache
 /// and loader (GIF and SVG decoding as before), with the authored BlurHash drawn through
@@ -206,13 +207,4 @@ private final class ReportedURL {
     var url: String?
 }
 
-/// URLs a wrapper may fetch: non-blank, fully resolved (no `{{variable}}` template tokens left),
-/// parseable and with a scheme. Anything else is an unusable URL: the wrapper draws its still
-/// without fetching and reports `invalid_url`.
-func mediaUsableURL(_ raw: String) -> URL? {
-    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty, !trimmed.contains("{{"),
-        let url = URL(string: trimmed), url.scheme != nil
-    else { return nil }
-    return url
-}
+// `mediaUsableURL` (the one URL rule) is the engine's public one (DigiaVideoEngine), shared with video.

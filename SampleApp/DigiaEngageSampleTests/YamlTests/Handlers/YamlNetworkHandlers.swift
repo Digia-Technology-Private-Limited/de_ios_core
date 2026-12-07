@@ -249,6 +249,9 @@ private func bodyContains(_ have: Any?, _ want: Any?) -> Bool {
             }
             campaign = loaded
             if let key = item["key"] as? String { campaign["campaignKey"] = key }
+            // A pip fixture: the campaign's video is the frozen PiP parity
+            // fake (see `YamlPipFake`), which the boot serves as the pool.
+            if fixture.contains("/pip/") { world.pipFixtureServed = true }
         } else {
         let key = item["key"] as! String
         let template = item["template"] as? String ?? "overlay"

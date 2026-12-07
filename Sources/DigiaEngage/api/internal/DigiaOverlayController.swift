@@ -1,10 +1,18 @@
 import SwiftUI
 import Combine
+internal import DigiaVideoEngine
 
 struct InlineStoryOverlayState: Equatable {
     let config: InlineStoryConfig
     let initialIndex: Int
     let payload: CEPTriggerPayload
+    /// The rail card's player on its way to the viewer, when a playing card was tapped.
+    var handover: StoryHandover? = nil
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.config == rhs.config && lhs.initialIndex == rhs.initialIndex && lhs.payload == rhs.payload
+            && lhs.handover === rhs.handover
+    }
 }
 
 @MainActor
@@ -27,6 +35,8 @@ final class DigiaOverlayController: ObservableObject {
     /// Flutter's `SDKInstance.waitClockForTesting`.
     static var autoDismissSleepForTesting: ((UInt64) async throws -> Void)?
     @Published private(set) var activeStoryOverlay: InlineStoryOverlayState?
+    /// The classic inline story's own layer (the one `StoryLayer` every story opens in).
+    private let storyLayer = StoryLayer()
     /// The open gamification game, if any. Separate from `activeNudge`: a game
     /// owns the surface through `GamePresenter`, not the nudge presentation.
     @Published private(set) var activeGame: GamePresentation?
@@ -92,37 +102,46 @@ final class DigiaOverlayController: ObservableObject {
 
     /// Opens the story viewer, answering whether it was shown.
     ///
-    /// The "story open" state is recorded only once UIKit accepted the present: a story that could not
-    /// be shown (no screen to present from, one mid-transition, or a refused present) would otherwise
-    /// leave the SDK believing a story is open with nothing on screen. That failure is recorded as
-    /// `story_present_failed`.
+    /// The "story open" state is recorded only once the story layer began presenting: a story that
+    /// could not be shown (no screen to present from) would otherwise leave the SDK believing a story
+    /// is open with nothing on screen. That failure is recorded as `story_present_failed`.
     @discardableResult
-    func showStoryOverlay(config: InlineStoryConfig, initialIndex: Int, payload: CEPTriggerPayload) -> Bool
-    {
+    func showStoryOverlay(
+        config: InlineStoryConfig, initialIndex: Int, payload: CEPTriggerPayload, handover: StoryHandover? = nil
+    ) -> Bool {
+        // A story already showing gives up any handover it never used.
+        activeStoryOverlay?.handover?.release()
         let state = InlineStoryOverlayState(
             config: config,
             initialIndex: initialIndex,
-            payload: payload
+            payload: payload,
+            handover: handover
         )
-        if let cause = DigiaStoryPresenter.shared.present(state: state) {
+        activeStoryOverlay = state
+        let presented = storyLayer.present(fadeIn: true, onEscape: { [weak self] in self?.dismissStoryOverlay() }) {
+            InlineStoryOverlayContent(state: state)
+                .environment(\.digiaCampaignKey, state.payload.campaignKey)
+        }
+        guard presented else {
             storyLog.w(
-                "Story not shown — \(cause)",
+                "Story not shown — no screen to present from",
                 campaign: payload.campaignKey,
                 stage: .render,
                 reason: TimelineReason.storyPresentFailed,
-                extras: ["cause": cause]
+                extras: ["cause": "no screen to present from"]
             )
-            // A story already open was dismissed to make room for this one, so none is open now.
+            state.handover?.release()
             activeStoryOverlay = nil
             return false
         }
-        activeStoryOverlay = state
         return true
     }
 
     func dismissStoryOverlay() {
+        // Never left held if the viewer did not get to use it (no top controller to present on).
+        activeStoryOverlay?.handover?.release()
         activeStoryOverlay = nil
-        DigiaStoryPresenter.shared.dismiss()
+        storyLayer.dismiss()
     }
 
     /// The story viewer was taken down outside the SDK; only the state is left to clear.

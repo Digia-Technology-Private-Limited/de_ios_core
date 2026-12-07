@@ -41,6 +41,18 @@ final class YamlTestkitURLProtocol: URLProtocol {
         URLProtocol.registerClass(YamlTestkitURLProtocol.self)
     }
 
+    /// The session the engine's video range cache downloads through: an
+    /// ephemeral session never sees the globally registered classes, so the
+    /// protocol is set on its configuration explicitly. Same policy the SDK's
+    /// own client builds its session with.
+    static func mediaSession() -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.protocolClasses = [YamlTestkitURLProtocol.self]
+        return URLSession(configuration: configuration)
+    }
+
     override class func canInit(with request: URLRequest) -> Bool {
         guard let url = request.url,
               let scheme = url.scheme?.lowercased(),

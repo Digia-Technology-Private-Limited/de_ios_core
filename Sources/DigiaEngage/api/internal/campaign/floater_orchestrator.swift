@@ -4,21 +4,23 @@ internal import SDWebImageSwiftUI
 import Foundation
 import Combine
 import UIKit
+internal import DigiaVideoEngine
 
 /// The SDK's one logging style — see ``DigiaLogger``.
 private let log = DigiaLogger()
 
 // Ported from Flutter's `pip_orchestrator.dart` / Android's `FloaterOrchestrator.kt` —
 // method names and semantics mirror both 1:1 so all three SDKs stay in parity. Owns
-// the active floater — at most one at a time — and, critically, its media player.
+// the active floater — at most one at a time — and, critically, its media lease.
 //
-// **Why the player lives here and not in the view.** The floater grows from a small
-// corner window into full screen. If the `AVPlayer` were created by the renderer
-// (`@State`, as `NudgeVideoView` does), that transition would risk disposing and
-// rebuilding it across a collapsed↔expanded view-identity change, restarting
-// playback. Hoisting it to the orchestrator means the view subtree may redraw freely
-// while the media surface is created once and released once — the "never
-// re-parented" rule the whole design rests on.
+// **Why the lease lives here and not only in the view.** The floater grows from a small
+// corner window into full screen, and the window shows only once its media is ready. So
+// the orchestrator borrows the showing's player from the pool (`floaterVideoPlayerKey`,
+// an on-screen borrow) before the window shows, warms it, and the window's `MediaVideo`
+// borrows the same key and joins that held player. The view subtree may redraw or even
+// remount freely while the player is created once and given back once — the "never
+// re-parented" rule the whole design rests on — and a remount keeps its playhead (N2).
+// No player is built here: the pool builds them, in `internal/media`.
 //
 // This orchestrator deliberately does **not** take a display lock while collapsed: a
 // floater can sit on a screen for minutes, and blocking every other campaign for
@@ -163,7 +165,23 @@ final class FloaterOrchestrator: ObservableObject {
     /// `badgeFrame`.
     @Published var activeRect: CGRect?
 
-    private(set) var player: AVPlayer?
+    /// The showing's leased player (the one the window's `MediaVideo` joins), for the
+    /// play/pause chrome, the progress bar and lifecycle pauses. `nil` for other kinds.
+    private(set) var player: DigiaVideoPlayer?
+    /// The pool and key `player` is held under, given back on every teardown path.
+    private var lease: (pool: VideoPlayerPool, key: String)?
+    /// Hears the pool take `lease`'s player (another video's decoder busy, option C).
+    private var evictionObserver: UUID?
+    /// Where the video was held when another video took its player; set until it is shown again.
+    private var lostVideo: (pool: VideoPlayerPool, key: String, url: URL)?
+    /// Bumped when a video whose player was taken is shown again: the window's `MediaVideo`
+    /// borrows again then (`showAgain`).
+    @Published private(set) var videoShowAgain = 0
+    /// The image `preloadImage` decoded, drawn by the window on its first frame. A second
+    /// load through `WebImage` showed its black placeholder and could drop the update that
+    /// swaps the image in, leaving the window black. `nil` for every other kind, and for an
+    /// SVG or animated image, which `WebImage` still loads so it renders and animates.
+    @Published private(set) var preloadedImage: UIImage?
     private(set) var lottieSource: LottieAnimationSource?
 
     /// `true` while another campaign or a host modal covers the window. Playback
@@ -203,8 +221,6 @@ final class FloaterOrchestrator: ObservableObject {
     /// identical `loopObserver` pattern.
     private var endTimeObserverToken: NSObjectProtocol?
 
-    /// Overridable so tests can drive playback without a real `AVPlayer`/network.
-    var playerFactory: ((String) -> AVPlayer)?
     var now: () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
 
     private static let mediaTimeoutMs: Int64 = 10_000
@@ -388,63 +404,152 @@ final class FloaterOrchestrator: ObservableObject {
     }
 
     private func preparePlayer(_ active: ActiveFloaterState, url: String, token: Int64) {
-        guard let parsed = URL(string: url) else {
+        guard let parsed = mediaUsableURL(url) else {
             abandonMedia(token: token, reason: "invalid media url", cause: "invalid_url")
             return
         }
         let config = active.config
-        let p = playerFactory?(url) ?? AVPlayer(playerItem: AVPlayerItem(url: parsed))
-        p.isMuted = muted
-        p.volume = config.media.volume
+        let pool = MediaServices.current.videoPool
+        let key = floaterVideoPlayerKey(active)
+        // On screen: a full pool makes an extra player rather than refuse, and there is no live
+        // player ceiling.
+        let p = pool.borrow(key: key, url: parsed, priority: .onScreen)
+        lease = (pool, key)
+        observeLoss(pool: pool, key: key, url: parsed)
+        // The starting spec for the warm-up. Once the window shows, its `MediaVideo` owns mute,
+        // volume and loop; this orchestrator never writes them again.
+        // The volume first: setting it clears a mute.
+        p.setVolume(config.media.volume)
+        p.setMuted(muted)
         player = p
 
         // Attach the observer BEFORE anything else can race it — mirrors
         // NudgeVideoView's identical comment on the same ordering. KVO fires on an
         // arbitrary AVFoundation-owned thread, never guaranteed main, so every
         // mutation of this @MainActor-isolated orchestrator must hop explicitly.
-        if let item = p.currentItem {
-            statusObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
-                Task { @MainActor in
-                    guard let self, self.state?.token == token else { return }
-                    switch item.status {
-                    case .readyToPlay:
-                        self.markVisible(token: token)
-                        if config.media.autoplay { self.player?.play() }
-                    case .failed:
-                        self.abandonMedia(
-                            token: token, reason: "video failed to load", cause: mediaFailureCause(playerItem: item)
-                        )
-                    default:
-                        break
-                    }
-                }
-            }
-        }
+        // Only the initial load is handled here (OD-4): `abandonMedia` acts only while
+        // the window is still waiting, and a failure after it shows is `MediaVideo`'s.
+        replacedForBusy = false
+        observeStatus(of: p.avPlayer.currentItem, config: config, token: token, pool: pool, key: key)
 
-        if config.media.loop {
-            endTimeObserverToken = NotificationCenter.default.addObserver(
-                forName: .AVPlayerItemDidPlayToEndTime, object: p.currentItem, queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    guard let self, self.state?.token == token else { return }
-                    self.player?.seek(to: .zero)
-                    self.player?.play()
-                }
-            }
-        } else {
-            endTimeObserverToken = NotificationCenter.default.addObserver(
-                forName: .AVPlayerItemDidPlayToEndTime, object: p.currentItem, queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    self?.onVideoEnded(token: token)
-                }
-            }
-        }
+        // A looping video starts over inside `MediaVideo`; only a video that ends is the
+        // orchestrator's business (`onMediaEnd`).
+        if !config.media.loop { observeEnd(of: p.avPlayer.currentItem, token: token) }
 
-        p.publisher(for: \.rate)
+        observeRate(of: p)
+    }
+
+    private func observeRate(of player: DigiaVideoPlayer) {
+        playingCancellables.removeAll()
+        // `timeControlStatus`, not `rate`: a player waiting for data (rate 0) still means to
+        // play, so the play/pause chrome must not flip to "paused" during a stall.
+        player.avPlayer.publisher(for: \.timeControlStatus)
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] rate in self?.isPlaying = rate > 0 }
+            .sink { [weak self] status in self?.isPlaying = status != .paused }
             .store(in: &playingCancellables)
+    }
+
+    private func observeLoss(pool: VideoPlayerPool, key: String, url: URL) {
+        if let evictionObserver { pool.removeEvictionObserver(evictionObserver, for: key) }
+        evictionObserver = pool.observeEviction(of: key) { [weak self] in
+            self?.videoLost(pool: pool, key: key, url: url)
+        }
+    }
+
+    /// Another video took the player (decoder busy, option C), or memory pressure did: the
+    /// window stays on its still and nothing is retried by itself; a tap, expand or play shows it
+    /// again (`showVideoAgainIfLost`). The pool already ended the hold, so there is nothing to give back.
+    private func videoLost(pool: VideoPlayerPool, key: String, url: URL) {
+        if let evictionObserver { pool.removeEvictionObserver(evictionObserver, for: key) }
+        evictionObserver = nil
+        guard state != nil, lease?.key == key else { return }
+        log.d("Video player taken from the floater (key=\(key))", campaign: state?.campaign.campaignKey)
+        lease = nil
+        player = nil
+        playingCancellables.removeAll()
+        isPlaying = false
+        lostVideo = (pool, key, url)
+    }
+
+    /// A tap, expand or play on a window whose player another video took: borrows again under the
+    /// same key, so it resumes at its kept playhead (decision 2a), and tells the window's
+    /// `MediaVideo` to borrow too. A decoder busy then is the `MediaVideo`'s (one replacement per
+    /// grant); with nothing to take it stays on its still until the next tap.
+    func showVideoAgainIfLost() {
+        guard let lost = lostVideo, let active = state, !closing, !awaitingMedia else { return }
+        lostVideo = nil
+        let p = lost.pool.borrow(key: lost.key, url: lost.url, priority: .onScreen)
+        lease = (lost.pool, lost.key)
+        player = p
+        observeLoss(pool: lost.pool, key: lost.key, url: lost.url)
+        if !active.config.media.loop { observeEnd(of: p.avPlayer.currentItem, token: active.token) }
+        observeRate(of: p)
+        videoShowAgain += 1
+    }
+
+    private func observeEnd(of item: AVPlayerItem?, token: Int64) {
+        if let endTimeObserverToken { NotificationCenter.default.removeObserver(endTimeObserverToken) }
+        endTimeObserverToken = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.onVideoEnded(token: token)
+            }
+        }
+    }
+
+    /// The player's item failed with decoder busy and nothing was replaced yet for this showing.
+    private var replacedForBusy = false
+
+    /// Watches the initial load of `item`. A decoder-busy failure takes another video's player once
+    /// (the pool's `replaceForDecoderBusy`, default prop) and watches the player's new item; with
+    /// nothing to take, or busy again, the media is abandoned as for any failure.
+    private func observeStatus(
+        of item: AVPlayerItem?, config: FloaterConfig, token: Int64, pool: VideoPlayerPool, key: String
+    ) {
+        statusObservation?.invalidate()
+        statusObservation = nil
+        guard let item else { return }
+        statusObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
+            Task { @MainActor in
+                guard let self, self.state?.token == token else { return }
+                switch item.status {
+                case .readyToPlay:
+                    self.markVisible(token: token)
+                    if config.media.autoplay { self.player?.play() }
+                case .failed:
+                    let failure = videoFailure(of: item)
+                    if failure == .decoderBusy, !self.replacedForBusy {
+                        self.replacedForBusy = true
+                        if let fresh = pool.replaceForDecoderBusy(key: key, priority: .onScreen, replace: true) {
+                            // A new item resets the player to full volume, unmuted: put the
+                            // showing's level and mute back, or a muted PIP plays out loud.
+                            // The volume first: setting it clears a mute.
+                            fresh.setVolume(config.media.volume)
+                            fresh.setMuted(self.muted)
+                            if !config.media.loop { self.observeEnd(of: fresh.avPlayer.currentItem, token: token) }
+                            self.observeStatus(of: fresh.avPlayer.currentItem, config: config, token: token, pool: pool, key: key)
+                            return
+                        }
+                    }
+                    self.abandonMedia(
+                        token: token, reason: "video failed to load",
+                        cause: mediaFailureCause(videoFailure: failure)
+                    )
+                default:
+                    break
+                }
+            }
+        }
+    }
+
+    /// Gives the showing's player back to the pool. Both teardown paths run here.
+    private func releaseLease() {
+        if let lease, let evictionObserver { lease.pool.removeEvictionObserver(evictionObserver, for: lease.key) }
+        evictionObserver = nil
+        lostVideo = nil
+        if let lease, let player { lease.pool.giveBack(key: lease.key, player: player, priority: .onScreen) }
+        lease = nil
     }
 
     private var playingCancellables = Set<AnyCancellable>()
@@ -538,6 +643,7 @@ final class FloaterOrchestrator: ObservableObject {
         guard let active = state, !closing, surface != .expanded,
               !isCoveredByBlockingCampaign()
         else { return }
+        showVideoAgainIfLost()
         surface = .expanded
         expandCount += 1
         everExpanded = true
@@ -557,18 +663,22 @@ final class FloaterOrchestrator: ObservableObject {
         onStepDismissed(active)
     }
 
+    /// Flips the showing's mute state. The window's `MediaVideo` applies it to the player
+    /// (mute and volume are the content's, T9).
     func setMuted(_ value: Bool) {
-        guard let active = state, muted != value else { return }
+        guard state != nil, muted != value else { return }
         muted = value
-        player?.volume = value ? 0 : active.config.media.volume
-        player?.isMuted = value
     }
 
     /// Play/pause, for the optional playback-controls chrome button. No-op for
     /// non-playable media (image/GIF have no `player` to toggle).
     func togglePlayback() {
+        if lostVideo != nil {
+            showVideoAgainIfLost()
+            return
+        }
         guard let player else { return }
-        if player.rate > 0 { player.pause() } else { player.play() }
+        if player.avPlayer.timeControlStatus != .paused { player.pause() } else { player.play() }
     }
 
     /// Records where the user left the window. Called once per drag release, not per
@@ -709,6 +819,7 @@ final class FloaterOrchestrator: ObservableObject {
         if let endTimeObserverToken { NotificationCenter.default.removeObserver(endTimeObserverToken) }
         endTimeObserverToken = nil
         player?.pause()
+        releaseLease()
         player = nil
         lottieSource = nil
     }
@@ -771,6 +882,7 @@ final class FloaterOrchestrator: ObservableObject {
         if let endTimeObserverToken { NotificationCenter.default.removeObserver(endTimeObserverToken) }
         endTimeObserverToken = nil
         player?.pause()
+        releaseLease()
         player = nil
         lottieSource = nil
         state = nil
@@ -786,4 +898,18 @@ final class FloaterOrchestrator: ObservableObject {
         completed = false
         isPlaying = false
     }
+}
+
+/// The pool key the showing's video is held under: the orchestrator's warm-up and the window's
+/// `MediaVideo` share it, so they share one player. Per showing (the token), so a later showing of
+/// the same campaign starts at 0 rather than resuming where the last one was left.
+func floaterVideoPlayerKey(_ state: ActiveFloaterState) -> String {
+    "pip-\(state.campaign.campaignKey)-\(state.token)"
+}
+
+/// Whether `data` holds more than one frame (an animated GIF, APNG or WebP). `UIImage(data:)`
+/// keeps only the first, so such an image is left to `WebImage`, which animates it.
+private func isAnimatedImage(_ data: Data) -> Bool {
+    guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return false }
+    return CGImageSourceGetCount(source) > 1
 }

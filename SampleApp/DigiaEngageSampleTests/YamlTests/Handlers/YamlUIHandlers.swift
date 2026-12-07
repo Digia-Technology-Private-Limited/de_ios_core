@@ -723,11 +723,11 @@ let yamlUiHandlers: [String: YamlHandler] = [
             guard let orchestrator = sdk.floaterOrchestrator else { return false }
             guard orchestrator.muted == want else { return false }
             guard let player = orchestrator.player else { return false }
-            return player.isMuted == want
+            return player.avPlayer.isMuted == want
         }
     } catch {
         let muted = sdk.floaterOrchestrator?.muted
-        let playerMuted = sdk.floaterOrchestrator?.player?.isMuted
+        let playerMuted = sdk.floaterOrchestrator?.player?.avPlayer.isMuted
         throw YamlTestFailure(
             "the PiP plays \(muted.map { $0 ? "muted" : "with sound" } ?? "nowhere")",
             expected: "muted: \(want)",
