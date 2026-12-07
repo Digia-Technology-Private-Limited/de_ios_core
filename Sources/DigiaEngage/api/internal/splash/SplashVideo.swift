@@ -8,8 +8,8 @@ private struct SplashPlaybackKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    /// True inside the splash. A canvas video then plays muted from its file, once, with no controls
-    /// and no black behind it: the canvas background shows until the first frame draws, and the
+    /// True inside the splash. A canvas video then plays muted from its file, once (or looping, when
+    /// the video's `loop` is on), with no controls and no black behind it: the canvas background shows until the first frame draws, and the
     /// last frame stays when the clip ends first.
     var digiaSplashPlayback: Bool {
         get { self[SplashPlaybackKey.self] }
@@ -22,6 +22,7 @@ extension EnvironmentValues {
 struct SplashVideoSurface: UIViewRepresentable {
     let url: URL
     let gravity: AVLayerVideoGravity
+    var loop = false
     let onFailure: @MainActor @Sendable (VideoFailure) -> Void
 
     @MainActor
@@ -42,7 +43,7 @@ struct SplashVideoSurface: UIViewRepresentable {
         let failure = onFailure
         player.onFailed = { failure($0) }
         context.coordinator.player = player
-        player.play(url: url)
+        player.play(url: url, loop: loop)
         return view
     }
 

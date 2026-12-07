@@ -1925,7 +1925,7 @@ private struct CanvasVideoRenderer: View {
                         }
                     }
                     SplashVideoSurface(
-                        url: parsed, gravity: MediaFit(authored: fit).videoGravity,
+                        url: parsed, gravity: MediaFit(authored: fit).videoGravity, loop: loop,
                         onFailure: { reportMediaLoadFailed(.video, cause: mediaFailureCause(videoFailure: $0), campaignKey: campaignKey) })
                 }
             } else {
