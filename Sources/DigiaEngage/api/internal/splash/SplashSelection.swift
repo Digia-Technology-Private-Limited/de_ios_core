@@ -93,7 +93,8 @@ extension SplashController {
         let entry = SplashEntry(
             id: winner.id, campaignKey: winner.campaignKey, updatedAt: winner.updatedAt,
             ownerUserId: inputs.userId, audienceGated: winner.audienceGated, configFile: "",
-            themeMode: inputs.themeMode.rawValue, fontFamily: inputs.fontFamily, assets: [:])
+            themeMode: inputs.themeMode.rawValue, fontFamily: inputs.fontFamily,
+            endsAt: SplashSelector.parseEndsAt(raw["endsAt"]), assets: [:])
         guard let campaignJSON = try? JSONSerialization.data(withJSONObject: raw) else { return }
         let tokensJSON = inputs.bundle.rawDesignTokens.flatMap { try? JSONSerialization.data(withJSONObject: $0) }
         let result = await store.publish(

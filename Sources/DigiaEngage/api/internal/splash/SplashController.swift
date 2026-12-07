@@ -112,7 +112,8 @@ final class SplashController {
         case .armed:
             if launchDeferred { return false }
             if cachePresentAtArm == nil {
-                cachePresentAtArm = store.entry(.test) != nil || store.entry(.chosen) != nil
+                cachePresentAtArm = store.entry(.test) != nil
+                    || store.entry(.chosen).map { !store.isExpired($0) } ?? false
             }
             return cachePresentAtArm ?? false
         }
@@ -136,6 +137,10 @@ final class SplashController {
         if slot == .test {
             // Consumed when the show starts, so a crash cannot loop it.
             store.dropPointer(.test)
+        } else if store.isExpired(loaded.entry) {
+            store.dropPointer(.chosen)
+            skip("expired")
+            return
         } else if loaded.entry.audienceGated && loaded.entry.ownerUserId != currentUserId() {
             skip("owner_mismatch")
             return

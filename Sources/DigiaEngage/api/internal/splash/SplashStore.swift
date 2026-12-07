@@ -29,6 +29,8 @@ struct SplashEntry: Codable, Equatable, Sendable {
     /// read happens before the host's `DigiaConfig` exists.
     var themeMode: String?
     var fontFamily: String?
+    /// When the schedule ends, from the campaign's `endsAt`. Nil means no end. Old manifests have none.
+    var endsAt: Date?
     /// Remote URL to file name inside the assets folder.
     var assets: [String: String]
 }
@@ -92,6 +94,11 @@ final class SplashStore: @unchecked Sendable {
     func entry(_ slot: Slot) -> SplashEntry? {
         lock.lock(); defer { lock.unlock() }
         return readEntry(slot)
+    }
+
+    /// True once `now` is at or past the end of the schedule.
+    func isExpired(_ entry: SplashEntry, now: Date = Date()) -> Bool {
+        entry.endsAt.map { now >= $0 } ?? false
     }
 
     /// The entry with its config, valid only if every mapped file exists and is not empty.
