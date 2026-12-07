@@ -85,6 +85,32 @@ struct DigiaOverlayControllerTests {
         controller.forceNudgeDismiss()
     }
 
+    // Fails if `takeNudgeCtaTap` stops refusing a tap after one has started closing the nudge (a
+    // quick double tap on a CTA reports two clicks again), refuses a tap on a CTA that leaves the
+    // nudge up, or lets the refusal outlive the nudge it was for (the next nudge's CTA would do
+    // nothing).
+    @Test("a nudge takes one tap on a CTA that closes it, and every tap on one that does not") @MainActor
+    func testCtaTapTakenOnceWhenItClosesTheNudge() {
+        let controller = DigiaOverlayController()
+        controller.showNudge(makeNudgePresentation(id: "ctrl_test_cta"))
+
+        // A CTA that leaves the nudge up counts every time it is tapped.
+        #expect(controller.takeNudgeCtaTap([.openUrl("https://example.com")]))
+        #expect(controller.takeNudgeCtaTap([.openUrl("https://example.com")]))
+
+        // One that closes it counts once. Its close is deferred, so the nudge is
+        // still on screen when the second tap lands.
+        #expect(controller.takeNudgeCtaTap([.dismiss]))
+        #expect(controller.activeNudge != nil)
+        #expect(!controller.takeNudgeCtaTap([.dismiss]))
+        #expect(!controller.takeNudgeCtaTap([.openUrl("https://example.com")]))
+
+        // The refusal ends with that nudge: the next nudge's CTA is taken again.
+        controller.dismissNudge()
+        controller.showNudge(makeNudgePresentation(id: "ctrl_test_cta_next"))
+        #expect(controller.takeNudgeCtaTap([.dismiss]))
+    }
+
     // Fails if: `showStoryOverlay` records the story as open when the present did not happen, or stops
     // recording it when it did. A headless test may have no screen to present from; either way the
     // answer and the recorded state must agree.
