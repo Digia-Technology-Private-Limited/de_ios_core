@@ -195,6 +195,7 @@ struct CanvasCarouselRenderer: View {
 
     @State private var scrollPosition: Int?
     @State private var timer: Timer?
+    @State private var autoPlayTask: Task<Void, Never>?
     /// True while the last page change came from the autoplay timer rather than the user's finger,
     /// which is the distinction the legacy carousel's `auto` flag draws.
     @State private var advancedAutomatically = false
@@ -332,6 +333,9 @@ struct CanvasCarouselRenderer: View {
                             .onChange(of: isTouching) { _, touching in
                                 motion.fingerDown = touching
                                 if touching {
+                                    // A full interval counts from the finger, in the
+                                    // tests' fake clock too: the settle on lifting
+                                    // restarts it, so the pre-touch beat never fires.
                                     stopAutoPlay()
                                     // Whatever the strip does next is the finger's doing.
                                     advancedAutomatically = false
@@ -513,8 +517,35 @@ struct CanvasCarouselRenderer: View {
         slideCount: Int,
         loopEnabled: Bool
     ) {
-        stopAutoPlay()
-        guard autoPlay, slideCount > 1 else { return }
+        guard autoPlay, slideCount > 1 else {
+            stopAutoPlay()
+            return
+        }
+        if let sleep = InlineCarouselRenderer.autoPlaySleepForTesting {
+            guard autoPlayTask == nil else { return }
+            let intervalNs = UInt64(max(0.001, autoPlayInterval) * 1_000_000_000)
+            autoPlayTask = Task { @MainActor in
+                while !Task.isCancelled {
+                    do { try await sleep(intervalNs) } catch { return }
+                    guard !Task.isCancelled else { return }
+                    guard !motion.fingerDown else { continue }
+                    let current = motion.restingPage?.page ?? scrollPosition ?? (loopEnabled ? loopClones : 0)
+                    guard let next = carouselAutoPlayNextPage(
+                        current: current,
+                        displayCount: displayCount,
+                        loopClones: loopClones,
+                        loopEnabled: loopEnabled
+                    ) else { continue }
+                    advancedAutomatically = true
+                    if #available(iOS 18, *), let proxy = motion.proxy {
+                        proxy.scrollTo(next, anchor: .center)
+                    } else {
+                        scrollPosition = next
+                    }
+                }
+            }
+            return
+        }
         let timer = Timer(timeInterval: autoPlayInterval, repeats: true) { _ in
             Task { @MainActor in
                 // A finger holds the strip or it is still travelling: leave it.
@@ -550,6 +581,8 @@ struct CanvasCarouselRenderer: View {
     private func stopAutoPlay() {
         timer?.invalidate()
         timer = nil
+        autoPlayTask?.cancel()
+        autoPlayTask = nil
     }
 }
 
@@ -613,11 +646,13 @@ private extension View {
 /// Where a carousel strip is and whether it has stopped. Kept out of SwiftUI
 /// state so the per-frame scroll updates do not re-render the carousel.
 @MainActor
-private final class CarouselStripMotion {
+final class CarouselStripMotion {
     /// How long the strip must hold still to count as at rest. A drag, a fling
     /// and an animation all report every frame, so a gap this long means it
     /// has stopped.
     static let restDelay: TimeInterval = 0.12
+    /// Number of scheduled rest-check tasks still waiting to fire.
+    static var pendingRestChecks = 0
 
     var proxy: ScrollViewProxy?
     var isVisible = false
@@ -661,7 +696,9 @@ private final class CarouselStripMotion {
     ) {
         generation += 1
         let expected = generation
+        Self.pendingRestChecks += 1
         Task { @MainActor [weak self] in
+            defer { Self.pendingRestChecks = max(0, Self.pendingRestChecks - 1) }
             try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
             guard let self, self.generation == expected else { return }
             onRest()
@@ -789,6 +826,13 @@ struct CanvasStoryViewer: View {
     var safeAreaInsets = EdgeInsets()
     /// The rail card's player, when a playing card was tapped.
     var handover: StoryHandover? = nil
+
+    // YAML harness seams kept from `main` (#328) so the harness compiles. The shared
+    // `StoryViewer` does not read them yet: it ticks on the real clock and presents
+    // through the story layer (no `.fullScreenCover`). Always unset in production.
+    static var tickSleepForTesting: ((UInt64) async throws -> Void)?
+    static var uptimeForTesting: (() -> TimeInterval)?
+    static var disableCoverAnimationForTesting = false
 
     @Environment(\.canvasInteractions) private var reportInteraction
 

@@ -319,3 +319,9 @@ private struct StoryCTAButton: View {
         .clipShape(RoundedRectangle(cornerRadius: CGFloat(item.ctaCornerRadius), style: .continuous))
     }
 }
+
+/// YAML harness seam kept from `main` (#328) so the harness compiles. The shared
+/// `StoryViewer` does not read it yet; always unset in production.
+enum DigiaInlineStoryTiming {
+    @MainActor static var tickSleepForTesting: ((UInt64) async throws -> Void)?
+}

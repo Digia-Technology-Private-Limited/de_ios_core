@@ -240,7 +240,7 @@ private struct FloaterStorySessionView: View {
             orchestrator.setStoryOverlayActive(true)
             hero.overlaysVisible = false
             presentStoryLayerIfNeeded()
-            if expand.isInstant {
+            if expand.isInstant || FloaterStoryOrchestrator.disableExitAnimationForTesting {
                 storyPhase = 1
                 hero.run(to: 1, duration: 0)
                 hero.overlaysVisible = true
@@ -257,7 +257,7 @@ private struct FloaterStorySessionView: View {
         }
         let collapse = config.behavior.collapseTransition
         hero.overlaysVisible = false
-        if collapse.isInstant {
+        if collapse.isInstant || FloaterStoryOrchestrator.disableExitAnimationForTesting {
             storyPhase = 0
             hero.run(to: 0, duration: 0)
             viewerMounted = false
