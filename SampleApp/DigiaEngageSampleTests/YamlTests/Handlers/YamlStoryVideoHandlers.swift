@@ -74,13 +74,21 @@ let yamlStoryVideoHandlers: [String: YamlHandler] = [
     },
 ]
 
-/// Every story-video player the running test has seen, sampled from the live
+/// Every story-video turn the running test has seen, sampled from the live
 /// view hierarchy. Held strongly: an `ObjectIdentifier` of a released player
 /// could be reused by the next one.
 final class YamlStoryVideos {
     final class Entry {
-        init(_ player: AVPlayer) { self.player = player }
+        init(_ player: AVPlayer, epoch: Int, viewer: Bool) {
+            self.player = player
+            self.epoch = epoch
+            self.viewer = viewer
+        }
         let player: AVPlayer
+        /// Which turn of the player this is (`YamlFakePlayer.turnEpoch`): the
+        /// engine's pool hands one player to several videos in a row, and each
+        /// new turn is the next video's entry.
+        let epoch: Int
         var startMs: Int?
         var everPlayed = false
         var gone = false
@@ -89,46 +97,51 @@ final class YamlStoryVideos {
     var seen: [Entry] = []
 }
 
-/// Every canvas-video player the running test has seen, sampled from the
+/// Every canvas-video turn the running test has seen, sampled from the
 /// live view hierarchy like the story log. A canvas card renders through the
-/// engine's `MediaVideo`; a card with controls puts its real `AVPlayer` in an
+/// engine's `MediaVideo`; a card with controls puts its player in an
 /// `AVPlayerViewController`, which the walk below finds. Play, pause and
 /// restart are read off the player's own state.
 final class YamlCanvasVideos {
     final class Entry {
+        init(_ player: AVPlayer, epoch: Int) {
+            self.player = player
+            self.epoch = epoch
+        }
         let player: AVPlayer
+        let epoch: Int
         var startMs: Int?
         var everPlayed = false
         var playing = false
         var gone = false
-        init(_ player: AVPlayer) { self.player = player }
     }
     var seen: [Entry] = []
 }
 
-/// Merges the canvas video players on screen into the World's canvas log.
+/// Merges the canvas video turns on screen into the World's canvas log.
 /// Canvas video renders in an AVPlayerViewController, not in a layer-hosting
 /// view, so the story walk never sees it.
 @MainActor func scanCanvasPlayers(_ world: YamlWorld) {
     guard let window = world.window else { return }
-    var found: [AVPlayer] = []
+    var found: [(player: AVPlayer, epoch: Int)] = []
     func walk(_ vc: UIViewController?) {
         guard let vc else { return }
         if let playerVC = vc as? AVPlayerViewController, let player = playerVC.player {
-            found.append(player)
+            found.append((player, (player as? YamlFakePlayer)?.turnEpoch ?? 0))
         }
         for child in vc.children { walk(child) }
         walk(vc.presentedViewController)
     }
     walk(window.rootViewController)
-    // New players first, so a started one is not read as gone on this pass.
-    for player in found
-        where !world.canvasVideos.seen.contains(where: { $0.player === player })
-    {
-        world.canvasVideos.seen.append(YamlCanvasVideos.Entry(player))
+    for live in found
+    where !world.canvasVideos.seen.contains(where: {
+        $0.player === live.player && $0.epoch == live.epoch
+    }) {
+        world.canvasVideos.seen.append(YamlCanvasVideos.Entry(live.player, epoch: live.epoch))
     }
     for entry in world.canvasVideos.seen {
-        if found.contains(where: { $0 === entry.player }) {
+        let live = found.first { $0.player === entry.player }
+        if let live, live.epoch == entry.epoch {
             if entry.player.rate > 0 {
                 entry.everPlayed = true
                 entry.playing = true
@@ -141,16 +154,21 @@ final class YamlCanvasVideos {
                 entry.playing = false
             }
         } else {
+            // Left the screen, or the player went on to a newer turn.
             entry.gone = true
         }
     }
 }
 
-/// Merges the players on screen into the World's story log.
+/// Merges the players on screen into the World's story log. An entry is one
+/// turn of one player: the engine's pool hands one player to several videos
+/// in a row, and each new turn — a play that follows a seek
+/// (`YamlFakePlayer.turnEpoch`) — is the next video's entry. An entry whose
+/// player is no longer on screen, or whose player has moved to a newer turn,
+/// has left.
 @MainActor func scanStoryPlayers(_ world: YamlWorld) {
     guard let window = world.window else { return }
-    var found: [AVPlayer] = []
-    var viewerOf: [ObjectIdentifier: Bool] = [:]
+    var found: [(player: AVPlayer, epoch: Int, viewer: Bool)] = []
     func walk(_ view: UIView) {
         // The engine's bare video layer host (`MediaVideo`'s PlayerLayerView):
         // story pages, rail tiles and other surfaces without controls. A
@@ -159,23 +177,30 @@ final class YamlCanvasVideos {
         if view is PlayerLayerView,
            let player = (view.layer as? AVPlayerLayer)?.player
         {
-            found.append(player)
+            let epoch = (player as? YamlFakePlayer)?.turnEpoch ?? 0
             let frame = view.convert(view.bounds, to: window)
-            viewerOf[ObjectIdentifier(player)] =
-                frame.width >= window.bounds.width * 0.9
+            let viewer = frame.width >= window.bounds.width * 0.9
+            if let index = found.firstIndex(where: { $0.player === player }) {
+                // One player under two layers (a tile and the viewer page it
+                // was handed to): the widest reads as the viewer.
+                if viewer { found[index].viewer = true }
+            } else {
+                found.append((player, epoch, viewer))
+            }
         }
         for subview in view.subviews { walk(subview) }
     }
     walk(window)
-    for player in found
-        where !world.storyVideos.seen.contains(where: { $0.player === player })
-    {
-        let entry = YamlStoryVideos.Entry(player)
-        entry.viewer = viewerOf[ObjectIdentifier(player)] ?? false
-        world.storyVideos.seen.append(entry)
+    for live in found
+    where !world.storyVideos.seen.contains(where: {
+        $0.player === live.player && $0.epoch == live.epoch
+    }) {
+        world.storyVideos.seen.append(
+            YamlStoryVideos.Entry(live.player, epoch: live.epoch, viewer: live.viewer))
     }
     for entry in world.storyVideos.seen {
-        if found.contains(where: { $0 === entry.player }) {
+        let live = found.first { $0.player === entry.player }
+        if let live, live.epoch == entry.epoch {
             if entry.player.rate > 0 {
                 entry.everPlayed = true
                 if entry.startMs == nil {
