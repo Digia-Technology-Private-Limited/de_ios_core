@@ -453,7 +453,20 @@ struct CampaignCanvasParser {
     }
 
     private func parseButton(_ box: CampaignCanvasBox, _ props: [String: Any]) throws -> CampaignCanvasWidget {
-        let label = try parseTextBlock(propertyObject(props["label"]) ?? [:], buttonDefaults: true)
+        var label = try parseTextBlock(propertyObject(props["label"]) ?? [:], buttonDefaults: true)
+        if label.spans.isEmpty {
+            // An unlabeled button reads "Button", as on Flutter: the fallback
+            // is the label's own text (what a click reports in `cta_label`),
+            // not a render-time guess.
+            label.spans = [CampaignCanvasTextSpan(
+                text: "Button",
+                typography: CampaignTypography(
+                    fontFamily: nil, fontSize: 16, fontWeight: 600, lineHeight: nil, letterSpacing: nil
+                ),
+                color: nil, highlightColor: nil, italic: false, decoration: .none,
+                decorationColor: nil, decorationThickness: nil, actions: []
+            )]
+        }
         let styleJSON = propertyObject(props["style"]) ?? [:]
         let style: CampaignCanvasButtonStyle
         let outlineJSON = propertyObject(styleJSON["outline"])

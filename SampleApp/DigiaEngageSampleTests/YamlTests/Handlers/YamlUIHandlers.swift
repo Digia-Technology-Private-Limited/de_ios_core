@@ -90,6 +90,20 @@ let yamlUiHandlers: [String: YamlHandler] = [
         try TouchSynthesizer.tap(at: viewerTap, in: window)
         return
     }
+    // A plain text tap prefers the whole visible string — as find.text does on
+    // Flutter and Android's merged tree does — so "Button" taps the button
+    // labelled Button rather than a longer text that merely contains it.
+    // Substring stays as the fallback, as Android's unmerged-tree pass is.
+    if text != nil, !exact {
+        do {
+            try await tapSettled(world, window, what: what, exactlyOne: false) {
+                YamlWorld.shownText(of: $0) == text
+            }
+            return
+        } catch {
+            // No whole-string match settled on screen; fall back to substring.
+        }
+    }
     try await tapSettled(world, window, what: what, exactlyOne: exact, matches)
 }
 
