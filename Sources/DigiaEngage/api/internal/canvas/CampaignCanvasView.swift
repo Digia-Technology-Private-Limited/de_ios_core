@@ -1913,9 +1913,15 @@ private struct CanvasVideoRenderer: View {
                     if let poster {
                         // Under the transparent surface: the video's first frame covers it.
                         SplashGateMember { ready in
-                            MediaImage(
-                                url: poster.url, fit: MediaFit(authored: fit),
-                                blurHash: poster.blurHash, onSuccess: ready, onFailure: ready)
+                            // Pinned to the box like CanvasRemoteImage: a cover image otherwise
+                            // takes its overflowing fill size and the node places it top-leading.
+                            GeometryReader { geometry in
+                                MediaImage(
+                                    url: poster.url, fit: MediaFit(authored: fit),
+                                    blurHash: poster.blurHash, onSuccess: ready, onFailure: ready)
+                                    .frame(width: geometry.size.width, height: geometry.size.height)
+                                    .clipped()
+                            }
                         }
                     }
                     SplashVideoSurface(
