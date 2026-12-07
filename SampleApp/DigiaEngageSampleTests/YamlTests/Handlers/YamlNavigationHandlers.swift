@@ -27,7 +27,7 @@ let yamlNavigationHandlers: [String: YamlHandler] = [
     }
     let rid: String? = (name?.isEmpty == true) ? nil : name
     let t: String? = (title?.isEmpty == true) ? nil : title
-    // Both nil means a typeless screen: iOS reports its type name.
+    // Both nil means a typeless screen: it reports nothing.
     return (rid, t)
 }
 

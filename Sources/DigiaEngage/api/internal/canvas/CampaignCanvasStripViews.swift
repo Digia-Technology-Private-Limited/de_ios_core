@@ -492,9 +492,10 @@ struct CanvasCarouselRenderer: View {
                             .onChange(of: isTouching) { _, touching in
                                 motion.fingerDown = touching
                                 if touching {
-                                    if InlineCarouselRenderer.autoPlaySleepForTesting == nil {
-                                        stopAutoPlay()
-                                    }
+                                    // A full interval counts from the finger, in the
+                                    // tests' fake clock too: the settle on lifting
+                                    // restarts it, so the pre-touch beat never fires.
+                                    stopAutoPlay()
                                     // Whatever the strip does next is the finger's doing.
                                     advancedAutomatically = false
                                 } else {
