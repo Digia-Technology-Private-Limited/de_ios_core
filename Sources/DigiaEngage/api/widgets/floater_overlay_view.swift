@@ -728,14 +728,19 @@ private struct FloaterChromeView: View {
             }
             .overlay(alignment: .bottom) {
                 if showsProgress {
-                    FloaterProgressBarView(orchestrator: orchestrator)
-                        // The window border straddles the window's edge
-                        // (SwiftUI strokes centre on the path), so its inner
-                        // half would bury the bar's lower rows: lift the bar
-                        // above it, so the full 4pt reads exactly like
-                        // Flutter's, whose bar sits directly above its border
-                        // in the goldens.
-                        .padding(.bottom, config.collapsed.borderWidthDp / 2)
+                    // Inside the border, as Flutter draws it: the bar is
+                    // inset by the border width on the left, right and bottom
+                    // and clipped to the border's inner rounded rect, so the
+                    // border runs unbroken around the whole window.
+                    let border = max(0, config.collapsed.borderWidthDp)
+                    Color.clear
+                        .overlay(alignment: .bottom) {
+                            FloaterProgressBarView(orchestrator: orchestrator)
+                        }
+                        .clipShape(ClampedRoundedRectangle(
+                            cornerRadius: max(0, config.collapsed.cornerRadiusDp - border)))
+                        .padding(border)
+                        .allowsHitTesting(false)
                 }
             }
     }
