@@ -195,6 +195,7 @@ struct CanvasCarouselRenderer: View {
 
     @State private var scrollPosition: Int?
     @State private var timer: Timer?
+    @State private var autoPlayTask: Task<Void, Never>?
     /// True while the last page change came from the autoplay timer rather than the user's finger,
     /// which is the distinction the legacy carousel's `auto` flag draws.
     @State private var advancedAutomatically = false
@@ -516,8 +517,35 @@ struct CanvasCarouselRenderer: View {
         slideCount: Int,
         loopEnabled: Bool
     ) {
-        stopAutoPlay()
-        guard autoPlay, slideCount > 1 else { return }
+        guard autoPlay, slideCount > 1 else {
+            stopAutoPlay()
+            return
+        }
+        if let sleep = InlineCarouselRenderer.autoPlaySleepForTesting {
+            guard autoPlayTask == nil else { return }
+            let intervalNs = UInt64(max(0.001, autoPlayInterval) * 1_000_000_000)
+            autoPlayTask = Task { @MainActor in
+                while !Task.isCancelled {
+                    do { try await sleep(intervalNs) } catch { return }
+                    guard !Task.isCancelled else { return }
+                    guard !motion.fingerDown else { continue }
+                    let current = motion.restingPage?.page ?? scrollPosition ?? (loopEnabled ? loopClones : 0)
+                    guard let next = carouselAutoPlayNextPage(
+                        current: current,
+                        displayCount: displayCount,
+                        loopClones: loopClones,
+                        loopEnabled: loopEnabled
+                    ) else { continue }
+                    advancedAutomatically = true
+                    if #available(iOS 18, *), let proxy = motion.proxy {
+                        proxy.scrollTo(next, anchor: .center)
+                    } else {
+                        scrollPosition = next
+                    }
+                }
+            }
+            return
+        }
         let timer = Timer(timeInterval: autoPlayInterval, repeats: true) { _ in
             Task { @MainActor in
                 // A finger holds the strip or it is still travelling: leave it.
@@ -553,6 +581,8 @@ struct CanvasCarouselRenderer: View {
     private func stopAutoPlay() {
         timer?.invalidate()
         timer = nil
+        autoPlayTask?.cancel()
+        autoPlayTask = nil
     }
 }
 
