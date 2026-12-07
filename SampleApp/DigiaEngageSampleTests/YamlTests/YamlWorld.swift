@@ -181,10 +181,12 @@ final class YamlWorld {
         // 4 s in (playing), so the chrome progress matches every stack. The
         // engine's pool makes the players, so the fake is served as the
         // campaign's pool when the campaigns come from a pip fixture (set by
-        // the `mockApi` step above); other suites keep the real player.
-        if pipFixtureServed {
-            MediaServices.override(videoPool: pipPlayerPool(MediaServices.current.videoLoader))
-        }
+        // the `mockApi` step above); every other suite gets the general fake,
+        // because a real player never loads the fixture media reliably in a
+        // test process (the story and canvas videos it leaves flaky).
+        MediaServices.override(videoPool: pipFixtureServed
+            ? pipPlayerPool(MediaServices.current.videoLoader)
+            : yamlVideoPlayerPool(MediaServices.current.videoLoader))
         // The reset clears the screen but not the logger's copy of it.
         DigiaLogger.currentScreenName = nil
         if !sinkAttached {
