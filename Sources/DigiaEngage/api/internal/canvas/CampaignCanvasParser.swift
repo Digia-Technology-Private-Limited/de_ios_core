@@ -242,7 +242,16 @@ struct CampaignCanvasParser {
         _ props: [String: Any]
     ) throws -> CampaignCanvasWidget? {
         let preset = props["preset"] as? String ?? "unitBoxes"
-        guard preset == "text" || preset == "unitBoxes" else { return nil }
+        guard preset == "text" || preset == "unitBoxes" else {
+            // Bad input, not absent input: the timer is unreadable, so the
+            // campaign is dropped whole at parse time (malformed_campaign_skipped),
+            // like Flutter does — a card with a broken timer is worse than no card.
+            throw CampaignParseScope.report(
+                "Canvas timer skipped — unknown preset (preset=\(preset))",
+                reason: TimelineReason.malformedCampaignSkipped,
+                extras: ["preset": preset]
+            )
+        }
         let unitJSON = propertyObject(props["units"]) ?? [:]
         let labelJSON = propertyObject(props["labels"]) ?? [:]
         var units: [CampaignTimerUnit: CampaignTimerUnitVisibility] = [:]
@@ -252,7 +261,14 @@ struct CampaignCanvasParser {
             switch raw {
             case let value as String where value == "autoHide": units[unit] = .autoHide
             case let value as Bool: units[unit] = value ? .show : .hide
-            default: return nil
+            default:
+                // Bad input, not absent input: drop the whole campaign
+                // (malformed_campaign_skipped), like an unknown preset does.
+                throw CampaignParseScope.report(
+                    "Canvas timer skipped — unknown visibility for unit \(unit.rawValue)",
+                    reason: TimelineReason.malformedCampaignSkipped,
+                    extras: ["unit": unit.rawValue, "value": String(describing: raw)]
+                )
             }
             labels[unit] = labelJSON[unit.rawValue] as? String ?? unit.defaultLabel
         }
