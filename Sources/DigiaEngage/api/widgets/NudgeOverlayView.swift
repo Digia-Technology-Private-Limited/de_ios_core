@@ -12,6 +12,8 @@ func performCanvasAction(
     variables: VariableContext?,
     dismiss: @escaping () -> Void
 ) {
+    // Once a CTA tap has started closing the nudge, a later tap on it does nothing.
+    guard SDKInstance.shared.controller.takeNudgeCtaTap(request.actions) else { return }
     defer {
         SDKInstance.shared.nudgeOrchestrator.reportPrimaryCTAClick(
             elementId: request.elementId, isPrimary: request.isPrimary

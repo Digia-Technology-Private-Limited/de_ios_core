@@ -291,6 +291,8 @@ private struct NudgeButtonView: View {
     }
 
     private func handleTap() {
+        // As `performCanvasAction`: no second tap once one has started closing the nudge.
+        guard SDKInstance.shared.controller.takeNudgeCtaTap(node.actions) else { return }
         if node.isPrimary {
             let action = node.actions.first?.resolved(with: variables)
             SDKInstance.shared.nudgeOrchestrator.emitNudgeClick(
