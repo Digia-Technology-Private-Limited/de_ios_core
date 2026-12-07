@@ -130,7 +130,7 @@ private final class SlotExposureView: UIView {
         var visible = convert(bounds, to: window).intersection(window.bounds)
         var ancestor: UIView? = self
         while let view = ancestor {
-            if view.isHidden || view.alpha < 0.01 { return false }
+            if view.isHidden { return false }
             if view.clipsToBounds {
                 visible = visible.intersection(view.convert(view.bounds, to: window))
             }
