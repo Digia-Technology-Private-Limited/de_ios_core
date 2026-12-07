@@ -405,6 +405,9 @@ private func bodyContains(_ have: Any?, _ want: Any?) -> Bool {
         // A list of campaign files, served in order (each one campaign or a list).
         items = try list.flatMap { item -> [Any] in
             guard let path = item as? String, path.hasSuffix(".json") else { return [item] }
+            // A pip campaign file: its video is the frozen PiP parity fake,
+            // as for a `fixture:` item (see `YamlPipFake`).
+            if path.contains("/pip/") { world.pipFixtureServed = true }
             let loaded = try world.json(path)
             return (loaded as? [Any]) ?? [loaded as Any]
         }

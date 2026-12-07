@@ -56,7 +56,7 @@ class YamlFakePlayer: AVPlayer {
     /// first frame and the play, the way it does against a real player.
     private var pendingPlay: DispatchWorkItem?
 
-    private static let playStartup: TimeInterval = 0.25
+    class var playStartup: TimeInterval { 0.25 }
 
     /// Which turn of this player the driver's video log is looking at. The
     /// engine's pool hands one player to several videos in a row (a rail's
@@ -87,6 +87,11 @@ class YamlFakePlayer: AVPlayer {
             self.playing = true
             self.didChangeValue(for: \.timeControlStatus)
             self.didChangeValue(for: \.rate)
+        }
+        guard Self.playStartup > 0 else {
+            pendingPlay = nil
+            start.perform()
+            return
         }
         pendingPlay = start
         DispatchQueue.main.asyncAfter(
@@ -183,6 +188,11 @@ final class YamlFakePipPlayer: YamlFakePlayer {
 
     override func currentTime() -> CMTime { CMTime(seconds: 4, preferredTimescale: 600) }
 
+    /// Plays at once, as main's PiP fake did: the startup beat above is for
+    /// the story rail's bookkeeping, and a golden captured inside it showed
+    /// the PiP chrome's play glyph instead of main's pause.
+    override class var playStartup: TimeInterval { 0 }
+
     /// The stub item never changes behind the getter's back: a pool
     /// re-pointing the player at another URL rebuilds the stub from the URL
     /// the new item was made for (so a reused fake still answers the new
@@ -249,6 +259,7 @@ private var yamlFakeURLKey: UInt8 = 0
 /// so the PiP's parity fake holds and the failure rule (`does-not-exist`,
 /// missing file) still drops the campaign.
 func pipPlayerPool(_ loader: MediaResourceLoader) -> VideoPlayerPool {
+    _ = yamlPipReadyForDisplay
     let pool = VideoPlayerPool(
         maxPlayers: 3,
         makeItem: { url in
@@ -300,3 +311,21 @@ func blackenYamlPipSurface(in window: UIWindow, player: AVPlayer) {
     }
     walk(window)
 }
+
+/// The fake decodes nothing, so its layer never turns ready for display and the
+/// engine keeps the video hidden behind its still (the window's navy backdrop
+/// in the goldens). main's floater fake was drawn at once; answer "ready" for a
+/// layer showing the PiP fake, so the first frame lands and the blackened layer
+/// shows, as on main and the Flutter/Android fakes. Every other layer keeps
+/// AVFoundation's own answer. Installed once, by the PiP pool.
+private let yamlPipReadyForDisplay: Void = {
+    let cls: AnyClass = AVPlayerLayer.self
+    let selector = #selector(getter: AVPlayerLayer.isReadyForDisplay)
+    guard let method = class_getInstanceMethod(cls, selector) else { return }
+    typealias Getter = @convention(c) (AnyObject, Selector) -> Bool
+    let original = unsafeBitCast(method_getImplementation(method), to: Getter.self)
+    let block: @convention(block) (AVPlayerLayer) -> Bool = { layer in
+        layer.player is YamlFakePipPlayer || original(layer, selector)
+    }
+    method_setImplementation(method, imp_implementationWithBlock(block))
+}()
