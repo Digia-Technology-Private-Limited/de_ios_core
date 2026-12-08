@@ -510,7 +510,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             analyticsQueue: analyticsQueue,
             appEventQueue: appEventQueue,
             networkMonitor: makeNetworkMonitor(),
-            appEventNetworkMonitor: makeNetworkMonitor()
+            appEventNetworkMonitor: makeNetworkMonitor(),
+            submissionNetworkMonitor: makeNetworkMonitor()
         )
         self.services = services
         // Skin storage and rewards are namespaced by user: a change must not
@@ -545,6 +546,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         pendingUserChange = nil
 
         services.submissionReporter.configure(config: config)
+        // Survey submissions a previous run could not deliver (decision D7).
+        services.submissionReporter.queue.initialize()
         isDebugBuild = DigiaDebugDetection.isDebugBuild()
         font = DigiaFont(fontFamily: config.fontFamily)
         CampaignCanvasTheme.shared.update(config.themeMode)
