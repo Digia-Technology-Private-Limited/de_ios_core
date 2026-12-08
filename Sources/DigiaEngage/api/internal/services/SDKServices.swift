@@ -36,7 +36,9 @@ final class SDKServices {
         networkMonitor: any NetworkMonitor = AlwaysOnlineNetworkMonitor(),
         // Its own monitor: a monitor reports to one listener only, so sharing
         // it would leave queued app events deaf to the network coming back.
-        appEventNetworkMonitor: any NetworkMonitor = AlwaysOnlineNetworkMonitor()
+        appEventNetworkMonitor: any NetworkMonitor = AlwaysOnlineNetworkMonitor(),
+        // The survey submission queue's own monitor, for the same reason.
+        submissionNetworkMonitor: any NetworkMonitor = AlwaysOnlineNetworkMonitor()
     ) {
         let identityManager = IdentityManager(
             storage: storage.scoped("identity"),
@@ -124,7 +126,11 @@ final class SDKServices {
         }
         self.submissionReporter = SubmissionReporter(
             sessionIdProvider: { [weak sessionManager] in sessionManager?.sessionId },
-            networkClient: networkClient
+            queue: SubmissionQueue(
+                storage: storage.scoped("survey"),
+                networkClient: networkClient,
+                networkMonitor: submissionNetworkMonitor
+            )
         )
     }
 
@@ -138,5 +144,6 @@ final class SDKServices {
     func tearDown() {
         analyticsService?.clear()
         appEventsService?.clear()
+        submissionReporter.queue.dispose()
     }
 }

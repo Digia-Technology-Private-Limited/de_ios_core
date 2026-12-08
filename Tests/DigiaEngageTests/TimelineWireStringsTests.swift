@@ -52,6 +52,7 @@ struct TimelineWireStringsTests {
         #expect(TimelineReason.storyPresentFailed.wire == "story_present_failed")
         #expect(TimelineReason.actionHandlerMissing.wire == "action_handler_missing")
         #expect(TimelineReason.surveySubmissionFailed.wire == "survey_submission_failed")
+        #expect(TimelineReason.surveySubmissionDropped.wire == "survey_submission_dropped")
         #expect(TimelineReason.appEventInvalid.wire == "app_event_invalid")
         #expect(TimelineReason.appEventRateLimited.wire == "app_event_rate_limited")
         #expect(TimelineReason.appEventBlocked.wire == "app_event_blocked")
@@ -73,7 +74,7 @@ struct TimelineWireStringsTests {
         #expect(TimelineReason.waitCancelled.wire == "wait_cancelled")
         #expect(TimelineReason.waitEnded.wire == "wait_ended")
         #expect(CEPPluginReason.bridgeUnavailable.wire == "cep_bridge_unavailable")
-        #expect(TimelineReason.allCases.count == 47)
+        #expect(TimelineReason.allCases.count == 48)
     }
 
     /// The delivery enums *are* the timeline's reasons for a delivery — no
