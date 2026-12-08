@@ -47,7 +47,8 @@ struct DigiaInlineStoryView: View {
             cardHeight: CGFloat(config.card.height),
             cardCornerRadius: CGFloat(config.card.borderRadius),
             cardSpacing: CGFloat(config.card.spacing),
-            overlayOpen: overlayController.activeStoryOverlay != nil
+            overlayOpen: overlayController.activeStoryOverlay != nil,
+            fallbackDurationMs: { [config] _ in config.defaultDuration }
         ) { openStory(at: $0, handover: $1) }
         .environment(\.digiaCampaignKey, payload.campaignKey)
     }

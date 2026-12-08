@@ -241,9 +241,17 @@ struct StoryPageClock: Equatable {
     /// so it reports no health.
     static let stallLimit: TimeInterval = 10
 
+    /// How long a page whose video failed for good stays up before the story moves on.
+    static let brokenVideoTime: TimeInterval = 0.5
+
     let isVideo: Bool
     /// The page's own time, nil to move on at once.
-    let duration: TimeInterval?
+    let authoredDuration: TimeInterval?
+    /// The video failed for good (it reported health): the page is skipped at once.
+    private(set) var broken = false
+    /// The time the page runs once it runs its own: the authored time, or the short skip of a
+    /// broken video.
+    var duration: TimeInterval? { broken ? Self.brokenVideoTime : authoredDuration }
     private(set) var pageTimer = StoryPageTimer()
     private var stallTimer = StoryPageTimer()
     private(set) var videoProgress: Double = 0
@@ -255,7 +263,7 @@ struct StoryPageClock: Equatable {
 
     init(isVideo: Bool, duration: TimeInterval?, now: TimeInterval) {
         self.isVideo = isVideo
-        self.duration = duration
+        self.authoredDuration = duration
         pageTimer.reset(now: now)
     }
 
@@ -277,9 +285,10 @@ struct StoryPageClock: Equatable {
 
     /// The video failed, stalled or lost its player: its still shows and the page's own time
     /// starts now.
-    mutating func giveUp(now: TimeInterval) {
+    mutating func giveUp(now: TimeInterval, broken: Bool = false) {
         guard isVideo, !gaveUp else { return }
         gaveUp = true
+        self.broken = broken
         pageTimer.reset(now: now)
     }
 
@@ -360,6 +369,8 @@ struct StoryViewer<Chrome: View>: View {
 
     @StateObject private var session: StoryViewerSession
     @State private var clock: StoryPageClock
+    /// Pages whose video last failed for good (it reported health).
+    @State private var brokenPages: Set<Int> = []
     @State private var player: (index: Int, player: DigiaVideoPlayer)?
     @State private var applicationActive = UIApplication.shared.applicationState == .active
     @State private var held = false
@@ -510,7 +521,10 @@ struct StoryViewer<Chrome: View>: View {
                     guard index == session.currentIndex else { return }
                     navigate { session.videoEnded() }
                 },
-                onFailure: { giveUp(index) },
+                onFailure: { giveUp(index, broken: brokenPages.contains(index)) },
+                onFailureUnrecoverable: { unrecoverable in
+                    if unrecoverable { brokenPages.insert(index) } else { brokenPages.remove(index) }
+                },
                 onLost: { giveUp(index) },
                 onMutedByOther: { session.pageMutedByOther(index: index) }
             )
@@ -587,10 +601,12 @@ struct StoryViewer<Chrome: View>: View {
 
     /// The current video cannot play (it failed, or lost its player): its still stays and the
     /// page's own time starts now, then the story moves on.
-    private func giveUp(_ index: Int) {
+    private func giveUp(_ index: Int, broken: Bool = false) {
         guard index == session.currentIndex else { return }
         player = nil
-        clock.giveUp(now: StoryPageTimer.clock)
+        // A video that failed for good is skipped at once; one that may heal (network, 5xx,
+        // decoder lost) runs the page's own time.
+        clock.giveUp(now: StoryPageTimer.clock, broken: broken)
         pageHoldsItsPlayer()
     }
 

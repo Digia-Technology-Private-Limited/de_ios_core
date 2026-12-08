@@ -24,6 +24,8 @@ struct StoryThumbnail: View {
     let playing: Bool
     let repeatWindow: Bool
     let restartGeneration: Int
+    /// How long a card whose video may heal (network, 5xx) stays on its still before handing over.
+    let fallbackDurationMs: Int
     let onWindowCompleted: @MainActor () -> Void
     let onFailed: @MainActor () -> Void
     let onSkipped: @MainActor () -> Void
@@ -37,6 +39,7 @@ struct StoryThumbnail: View {
                     item: item,
                     poolKey: poolKey,
                     repeatWindow: repeatWindow,
+                    fallbackDurationMs: fallbackDurationMs,
                     onWindowCompleted: onWindowCompleted,
                     onFailed: onFailed,
                     onSkipped: onSkipped
@@ -125,6 +128,8 @@ struct StoryVideoSurface: View {
     var onReady: (DigiaVideoPlayer) -> Void = { _ in }
     var onEnded: () -> Void = {}
     var onFailure: () -> Void = {}
+    /// Called before `onFailure`: whether the failure cannot heal (it reported health).
+    var onFailureUnrecoverable: (Bool) -> Void = { _ in }
     var onLost: () -> Void = {}
     var onMutedByOther: () -> Void = {}
 
@@ -165,6 +170,7 @@ struct StoryVideoSurface: View {
                     failed = true
                     onFailure()
                 },
+                onFailureUnrecoverable: onFailureUnrecoverable,
                 onMutedByOther: onMutedByOther
             )
             if failed || (!bare && !firstFrameShown && item.thumbnail != nil) {
@@ -188,11 +194,14 @@ private struct StoryThumbnailVideo: View {
     let item: StoryItemConfig
     let poolKey: String
     let repeatWindow: Bool
+    let fallbackDurationMs: Int
     let onWindowCompleted: @MainActor () -> Void
     let onFailed: @MainActor () -> Void
     let onSkipped: @MainActor () -> Void
 
     @State private var driver: Task<Void, Never>?
+    @State private var unrecoverable = false
+    @State private var failureWait: Task<Void, Never>?
     @State private var player: DigiaVideoPlayer?
     @State private var startMs: Int64 = 0
     @State private var startRevalidated = false
@@ -228,8 +237,15 @@ private struct StoryThumbnailVideo: View {
             onEnded: { windowEnded() },
             onFailure: {
                 stopDriver()
-                if !gone { onFailed() }
+                guard !gone else { return }
+                if unrecoverable {
+                    // Failed for good (it reported health): skipped for the session.
+                    onFailed()
+                    return
+                }
+                waitThenHandOver()
             },
+            onFailureUnrecoverable: { unrecoverable = $0 },
             onLost: {
                 stopDriver()
                 if !gone { onSkipped() }
@@ -242,6 +258,24 @@ private struct StoryThumbnailVideo: View {
         .onDisappear {
             gone = true
             stopDriver()
+            failureWait?.cancel()
+        }
+    }
+
+    /// May heal (network, 5xx, a stall): keep the turn for the card's time, then hand over; the
+    /// card's next turn opens it again.
+    private func waitThenHandOver() {
+        let waitMs = storyThumbnailFailureWaitMs(item, fallbackDurationMs: fallbackDurationMs)
+        failureWait = Task { @MainActor in
+            // The story timers' clock: the YAML driver's fake one in tests.
+            let nanoseconds = UInt64(max(waitMs, 0)) * 1_000_000
+            if let sleep = StoryPageTimer.tickSleepForTesting {
+                try? await sleep(nanoseconds)
+            } else {
+                try? await Task.sleep(nanoseconds: nanoseconds)
+            }
+            guard !Task.isCancelled, !gone else { return }
+            onWindowCompleted()
         }
     }
 
@@ -301,7 +335,8 @@ private struct StoryThumbnailVideo: View {
                         continue
                     }
                     stopDriver()
-                    onFailed()
+                    // A stall may heal: wait the card's time, hand over, try again next turn.
+                    waitThenHandOver()
                     return
                 }
                 let reachedStart = startMs == 0 || position + storyRailSeekRevealTolerance >= startMs
@@ -332,4 +367,11 @@ private struct StoryThumbnailVideo: View {
         guard time.isNumeric, time.seconds.isFinite else { return 0 }
         return Int64(time.seconds * 1_000)
     }
+}
+
+/// A failed card's wait under the owner rule: its fixed thumbnail window, else the story default.
+func storyThumbnailFailureWaitMs(_ item: StoryItemConfig, fallbackDurationMs: Int) -> Int {
+    let playback = item.thumbnailPlayback
+    if playback.durationMode == .fixed, let fixed = playback.durationMs { return Int(fixed) }
+    return fallbackDurationMs
 }

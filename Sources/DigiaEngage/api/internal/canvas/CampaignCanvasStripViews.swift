@@ -751,7 +751,9 @@ struct CanvasStoryRailRenderer: View {
                         cardHeight: size.height,
                         cardCornerRadius: cardCornerRadius * scale,
                         cardSpacing: cardSpacing * scale,
-                        overlayOpen: openIndex != nil
+                        overlayOpen: openIndex != nil,
+                        // A canvas story has no story default: a card waits its page's own time.
+                        fallbackDurationMs: { [pages] index in Int(max(pages[index].duration, 0) * 1000) }
                     ) { index, handover in
                         // Reported at the tap, not in the viewer's onAppear: the viewer's own onAppear
                         // reports its first page, and a child appears before its parent, so the page's
