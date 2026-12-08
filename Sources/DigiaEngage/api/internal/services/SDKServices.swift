@@ -145,5 +145,6 @@ final class SDKServices {
         analyticsService?.clear()
         appEventsService?.clear()
         submissionReporter.queue.dispose()
+        sessionManager.stop()
     }
 }
