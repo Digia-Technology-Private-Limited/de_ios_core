@@ -219,11 +219,11 @@ final class SurveyReporter {
     private func relayLiveTestSubmission(state: ActiveSurveyState, answers: [String: SurveyAnswer]) {
         guard let invocationId = testInvocationIdOf(state.payload.cepCampaignId) else { return }
         // Live-test campaigns are parsed on the spot and never added to
-        // `campaignStore` — its own `id` (not the store's) is the only one in
-        // scope here.
-        guard let campaign = ctx.sdk.liveTestCampaigns[state.payload.cepCampaignId] else { return }
+        // `campaignStore`, and leave `liveTestCampaigns` once shown — so the
+        // id captured when the survey started is the only one in scope here.
+        guard let campaignId = state.campaignId else { return }
         let body = SurveySubmissionReporter.buildBody(
-            campaignId: campaign.id,
+            campaignId: campaignId,
             survey: state.config,
             answers: answers,
             startedAt: state.startedAt,
