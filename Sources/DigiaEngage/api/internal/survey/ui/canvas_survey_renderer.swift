@@ -279,7 +279,10 @@ struct CanvasSurveyPanel: View {
 // Recompute the fade and layout curves from elapsed time on every display frame.
 // Animating a plain @State Double only interpolates the resulting view properties.
 @MainActor
-private final class CanvasSurveyTransitionClock: NSObject, ObservableObject {
+final class CanvasSurveyTransitionClock: NSObject, ObservableObject {
+    /// Number of scene transitions still running. The YAML driver reads it to
+    /// wait a transition out; nothing in production does.
+    static var running = 0
     @Published private(set) var progress = 1.0
     private var displayLink: CADisplayLink?
     private var startedAt: CFTimeInterval = 0
@@ -292,10 +295,12 @@ private final class CanvasSurveyTransitionClock: NSObject, ObservableObject {
         updateProgress(0)
         let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
         displayLink = link
+        Self.running += 1
         link.add(to: .main, forMode: .common)
     }
 
     func stop() {
+        if displayLink != nil { Self.running = max(0, Self.running - 1) }
         displayLink?.invalidate()
         displayLink = nil
         completion = nil
