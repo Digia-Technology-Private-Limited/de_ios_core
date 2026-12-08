@@ -42,24 +42,6 @@ let yamlStoryVideoHandlers: [String: YamlHandler] = [
             expected: "a stack whose story videos download over the network",
             actual: "file-loaded videos, with nothing to wait for")
     },
-    "mockStoryCache": { _, _ in
-        throw YamlTestFailure(
-            "mockStoryCache is not supported on iOS",
-            expected: "a stack with a download cache to shrink",
-            actual: "file-loaded videos, with no download cache to shrink")
-    },
-    "demandStoryVideos": { _, _ in
-        throw YamlTestFailure(
-            "demandStoryVideos is not supported on iOS",
-            expected: "a stack whose story videos download through a queue",
-            actual: "file-loaded videos, with no queue to drive")
-    },
-    "releaseMedia": { _, _ in
-        throw YamlTestFailure(
-            "releaseMedia is not supported on iOS",
-            expected: "a stack whose story videos download over the network",
-            actual: "file-loaded videos, with no download to hold")
-    },
     "mockPoster": { _, _ in
         throw YamlTestFailure(
             "mockPoster is not supported on iOS",
