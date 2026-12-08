@@ -319,7 +319,11 @@ let yamlHostHandlers: [String: YamlHandler] = [
         return view.subviews.contains(where: scrolling)
     }
     try? await world.waitUntil("the swipe to come to rest", timeout: 3) { !scrolling(window) }
-    ComponentTestHost.drainRunLoop(for: 0.15)
+    // Awaited, not a run-loop drain: the rail's 100 ms rest timer is a
+    // main-actor task, and a drain running inside this main-actor step
+    // cannot let it run, so the step could end before the rail re-reads
+    // which cards are in view.
+    try? await Task.sleep(nanoseconds: 200_000_000)
     await world.settle()
 }
 
