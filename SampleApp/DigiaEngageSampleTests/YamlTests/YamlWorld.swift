@@ -246,6 +246,9 @@ final class YamlWorld {
             mounts.belowFold = []
             mounts.transparent = false
             navStack = []
+            // A fresh install has played no video: `assertVideo` reads this install's starts.
+            storyVideos.seen = []
+            canvasVideos.seen = []
             // Fleet-health dedup is per app session, and the sink is a process
             // singleton: a fresh install starts with none seen.
             HealthSink.shared.resetForTest()

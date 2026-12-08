@@ -118,6 +118,11 @@ let yamlHostHandlers: [String: YamlHandler] = [
     } else {
         // The index-th card, laid out from the parsed card config the way the
         // hand-written card taps compute it.
+        if let point = canvasRailCardPoint(key: key, index: index, slotFrame: frameInWindow) {
+            try TouchSynthesizer.tap(at: point, in: window)
+            await waitForStoryViewer(world)
+            return
+        }
         guard let config = SDKInstance.shared.inlineController.getStoryConfig(key) else {
             throw YamlTestFailure(
                 "no story in slot \"\(key)\"",
@@ -134,19 +139,45 @@ let yamlHostHandlers: [String: YamlHandler] = [
             in: window)
     }
     if SDKInstance.shared.inlineController.getStoryConfig(key) != nil {
-        // A story card opens the full-screen viewer: give it a beat to be
-        // presented (and its cross-dissolve to finish, so the next touch
-        // reaches the viewer rather than the page under it). Other slots
-        // carry on without waiting; the following assertStoryViewer is the
-        // gatekeeper.
-        let deadline = Date().addingTimeInterval(3)
-        while presentedStoryViewer(world) == nil, Date() <= deadline {
-            try? await Task.sleep(nanoseconds: 10_000_000)
-        }
-        if presentedStoryViewer(world) != nil {
-            TouchSynthesizer.drainRunLoop(for: 0.05)
-        }
+        await waitForStoryViewer(world)
     }
+}
+
+/// A story card opens the full-screen viewer: give it a beat to be presented
+/// (and its cross-dissolve to finish, so the next touch reaches the viewer
+/// rather than the page under it). The following assertStoryViewer is the
+/// gatekeeper.
+@MainActor private func waitForStoryViewer(_ world: YamlWorld) async {
+    let deadline = Date().addingTimeInterval(3)
+    while presentedStoryViewer(world) == nil, Date() <= deadline {
+        try? await Task.sleep(nanoseconds: 10_000_000)
+    }
+    if presentedStoryViewer(world) != nil {
+        TouchSynthesizer.drainRunLoop(for: 0.05)
+    }
+}
+
+/// The centre of the index-th card of a canvas story rail in the slot, laid
+/// out from the parsed canvas the way the rail lays it out: cards as tall as
+/// the widget, `cardAspectRatio` wide, `cardSpacing` apart and at the start,
+/// scaled by slot width / canvas width. Nil when the slot holds no rail with
+/// that many cards.
+@MainActor private func canvasRailCardPoint(key: String, index: Int, slotFrame: CGRect) -> CGPoint? {
+    guard let config = SDKInstance.shared.inlineController.getCanvasConfig(key),
+          config.canvas.width > 0
+    else { return nil }
+    for child in config.canvas.children {
+        guard case .widget(_, let rect, let widget) = child,
+              case .story(_, let pages, let ratio, _, let spacing, let showRail, _, _, _) = widget,
+              showRail, pages.indices.contains(index)
+        else { continue }
+        let scale = slotFrame.width / config.canvas.width
+        let width = rect.height * ratio
+        return CGPoint(
+            x: slotFrame.minX + (rect.x + spacing + CGFloat(index) * (width + spacing) + width / 2) * scale,
+            y: slotFrame.minY + (rect.y + rect.height / 2) * scale)
+    }
+    return nil
 }
 
 /// A real tap at the centre of the mounted slot's frame, as a user tapping
