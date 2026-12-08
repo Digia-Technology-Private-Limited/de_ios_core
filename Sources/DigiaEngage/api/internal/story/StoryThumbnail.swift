@@ -243,20 +243,7 @@ private struct StoryThumbnailVideo: View {
                     onFailed()
                     return
                 }
-                // May heal (network, 5xx): keep the turn for the card's time, then hand over;
-                // the card's next turn opens it again.
-                let waitMs = storyThumbnailFailureWaitMs(item, fallbackDurationMs: fallbackDurationMs)
-                failureWait = Task { @MainActor in
-                    // The story timers' clock: the YAML driver's fake one in tests.
-                    let nanoseconds = UInt64(max(waitMs, 0)) * 1_000_000
-                    if let sleep = StoryPageTimer.tickSleepForTesting {
-                        try? await sleep(nanoseconds)
-                    } else {
-                        try? await Task.sleep(nanoseconds: nanoseconds)
-                    }
-                    guard !Task.isCancelled, !gone else { return }
-                    onWindowCompleted()
-                }
+                waitThenHandOver()
             },
             onFailureUnrecoverable: { unrecoverable = $0 },
             onLost: {
@@ -272,6 +259,23 @@ private struct StoryThumbnailVideo: View {
             gone = true
             stopDriver()
             failureWait?.cancel()
+        }
+    }
+
+    /// May heal (network, 5xx, a stall): keep the turn for the card's time, then hand over; the
+    /// card's next turn opens it again.
+    private func waitThenHandOver() {
+        let waitMs = storyThumbnailFailureWaitMs(item, fallbackDurationMs: fallbackDurationMs)
+        failureWait = Task { @MainActor in
+            // The story timers' clock: the YAML driver's fake one in tests.
+            let nanoseconds = UInt64(max(waitMs, 0)) * 1_000_000
+            if let sleep = StoryPageTimer.tickSleepForTesting {
+                try? await sleep(nanoseconds)
+            } else {
+                try? await Task.sleep(nanoseconds: nanoseconds)
+            }
+            guard !Task.isCancelled, !gone else { return }
+            onWindowCompleted()
         }
     }
 
@@ -331,7 +335,8 @@ private struct StoryThumbnailVideo: View {
                         continue
                     }
                     stopDriver()
-                    onFailed()
+                    // A stall may heal: wait the card's time, hand over, try again next turn.
+                    waitThenHandOver()
                     return
                 }
                 let reachedStart = startMs == 0 || position + storyRailSeekRevealTolerance >= startMs
