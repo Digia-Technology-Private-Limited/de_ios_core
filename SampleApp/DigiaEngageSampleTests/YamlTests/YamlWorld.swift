@@ -630,6 +630,7 @@ final class YamlWorld {
                 line: step.line)
         }
         if let workspace = FixtureLoader.workspaceURL() {
+            text = YamlNetworkFake.missingAssetsOverTheWire(in: text, workspace: workspace)
             text = FixtureLoader.resolveAssetOrigin(in: text, workspaceUrl: workspace)
         }
         guard let parsed = try? JSONSerialization.jsonObject(
@@ -854,6 +855,26 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
             return name
         }
         return absolute
+    }
+
+    /// A fixture asset the mock server does not ship (`does-not-exist.mp4`) is
+    /// asked for over the wire, `https://testkit.local/assets/...`, where
+    /// `YamlTestkitURLProtocol` answers 404 as the mock server does for the
+    /// Android and Flutter players. As a `file://` URL it failed as a transport
+    /// fault instead, which no server would report.
+    static func missingAssetsOverTheWire(in text: String, workspace: URL) -> String {
+        let placeholder = "{{TESTKIT_ASSET_ORIGIN}}/assets/"
+        guard text.contains(placeholder),
+              let pattern = try? NSRegularExpression(pattern: #"\{\{TESTKIT_ASSET_ORIGIN\}\}/assets/([^"?#\s]+)"#)
+        else { return text }
+        let assets = workspace.appendingPathComponent("testkit/mock-server/assets")
+        let result = NSMutableString(string: text)
+        for match in pattern.matches(in: text, range: NSRange(location: 0, length: result.length)).reversed() {
+            let file = result.substring(with: match.range(at: 1))
+            if FileManager.default.fileExists(atPath: assets.appendingPathComponent(file).path) { continue }
+            result.replaceCharacters(in: match.range, with: "https://testkit.local/assets/" + file)
+        }
+        return result as String
     }
 
     /// Keeps `https://testkit.local/assets/...` video URLs as they are. On the

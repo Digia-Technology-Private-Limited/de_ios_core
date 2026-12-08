@@ -17,12 +17,7 @@ let yamlStoryVideoHandlers: [String: YamlHandler] = [
     "playThumbnails": playThumbnails,
     "endVideo": endVideo,
     "assertStoryViewer": assertStoryViewer,
-    "failVideo": { _, _ in
-        throw YamlTestFailure(
-            "failVideo is not supported on iOS",
-            expected: "a stack with a fault seam for its video player",
-            actual: "a real AVPlayer, which cannot be broken mid-play; the open-fail variant covers the skip")
-    },
+    "failVideo": failVideo,
     "stallVideos": { _, _ in
         throw YamlTestFailure(
             "stallVideos is not supported on iOS",
@@ -278,6 +273,36 @@ final class YamlCanvasVideos {
         endCanvasVideo(entry)
     }
     ComponentTestHost.drainRunLoop(for: 0.45)
+    await world.settle()
+}
+
+/// Every currently-playing story video breaks now, as the engine reports a
+/// failure of `kind` (decode, network, decoderBusy), through the SDK's
+/// test-only `MediaVideoTestFaults` seam. A step error when none is playing.
+@MainActor private func failVideo(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    let kind: MediaVideoTestFaults.Kind
+    switch args["kind"] as? String ?? "decode" {
+    case "decode": kind = .decode
+    case "network": kind = .network
+    case "decoderBusy": kind = .decoderBusy
+    case let other:
+        throw YamlTestFailure(
+            "unknown failVideo kind",
+            expected: "decode | network | decoderBusy",
+            actual: other,
+            line: world.step.line)
+    }
+    scanStoryPlayers(world)
+    if world.storyVideos.seen.filter({ !$0.gone && $0.player.rate > 0 }).isEmpty {
+        throw YamlTestFailure(
+            "no story video playing",
+            expected: "a playing story video to fail",
+            actual: "none",
+            line: world.step.line)
+    }
+    MediaVideoTestFaults.fail.send(kind)
+    ComponentTestHost.drainRunLoop(for: 0.1)
     await world.settle()
 }
 

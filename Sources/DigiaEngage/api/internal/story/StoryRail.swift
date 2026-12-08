@@ -233,6 +233,8 @@ struct StoryRail: View {
     let cardCornerRadius: CGFloat
     let cardSpacing: CGFloat
     let overlayOpen: Bool
+    /// A card's wait when its video fails in a way that may heal (inline: the story default).
+    let fallbackDurationMs: (Int) -> Int
     let onOpen: @MainActor (Int, StoryHandover?) -> Void
 
     @State private var playback: StoryRailState
@@ -250,6 +252,7 @@ struct StoryRail: View {
         cardCornerRadius: CGFloat,
         cardSpacing: CGFloat,
         overlayOpen: Bool,
+        fallbackDurationMs: @escaping (Int) -> Int = { _ in 5000 },
         onOpen: @escaping @MainActor (Int, StoryHandover?) -> Void
     ) {
         self.items = items
@@ -258,6 +261,7 @@ struct StoryRail: View {
         self.cardCornerRadius = cardCornerRadius
         self.cardSpacing = cardSpacing
         self.overlayOpen = overlayOpen
+        self.fallbackDurationMs = fallbackDurationMs
         self.onOpen = onOpen
         _playback = State(initialValue: StoryRailState())
     }
@@ -343,6 +347,7 @@ struct StoryRail: View {
             playing: decision.play,
             repeatWindow: decision.repeatWindow,
             restartGeneration: playback.restartGeneration,
+            fallbackDurationMs: fallbackDurationMs(index),
             onWindowCompleted: { playback = playback.complete(index: index) },
             onFailed: { playback = playback.fail(index: index) },
             onSkipped: { playback = playback.skip(index: index) }
