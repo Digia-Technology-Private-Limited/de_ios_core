@@ -84,11 +84,20 @@ struct EngageActionParser {
     func parseReportingUnknown(_ onClick: [String: Any]?) -> (
         actions: [EngageAction], hasUnknown: Bool
     ) {
-        guard let steps = onClick?["steps"] as? [[String: Any]] else { return ([], false) }
+        guard let steps = onClick?["steps"] as? [Any] else { return ([], false) }
         var actions: [EngageAction] = []
         actions.reserveCapacity(steps.count)
         var hasUnknown = false
-        for step in steps {
+        for raw in steps {
+            guard let step = raw as? [String: Any] else {
+                log.w(
+                    "Malformed action step skipped (not an object)",
+                    campaign: CampaignParseScope.current?.campaignKey,
+                    stage: .parse
+                )
+                hasUnknown = true
+                continue
+            }
             if let action = parseStep(step) { actions.append(action) }
             else { hasUnknown = true }
         }
