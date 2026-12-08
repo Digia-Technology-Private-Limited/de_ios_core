@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 @testable import DigiaEngage
 
 /// The host screen's own views (slots and anchors the test mounts), plus
@@ -310,6 +311,15 @@ let yamlHostHandlers: [String: YamlHandler] = [
         from: start,
         by: translation, in: window, duration: 0.2)
     ComponentTestHost.drainRunLoop(for: 0.35)
+    // A fling can still be decelerating here, and the story rail reads card
+    // visibility only once its scroll has rested 100 ms: wait for both, as a
+    // finger lifted on a device would.
+    func scrolling(_ view: UIView) -> Bool {
+        if let scroll = view as? UIScrollView, scroll.isDragging || scroll.isDecelerating { return true }
+        return view.subviews.contains(where: scrolling)
+    }
+    try? await world.waitUntil("the swipe to come to rest", timeout: 3) { !scrolling(window) }
+    ComponentTestHost.drainRunLoop(for: 0.15)
     await world.settle()
 }
 
