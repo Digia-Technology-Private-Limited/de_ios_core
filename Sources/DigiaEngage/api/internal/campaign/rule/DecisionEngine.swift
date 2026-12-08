@@ -75,6 +75,10 @@ final class DecisionEngine {
 
     var isReady: Bool { gate.isOpen }
 
+    /// A user-context fetch is in flight (see ``holdForContext()``). Read by
+    /// the YAML driver to await a `setUserId`; behaviour is unchanged.
+    var isAwaitingContext: Bool { !contextGate.isOpen }
+
     /// The campaigns are loaded: replays the held signals. The user context is
     /// not waited for; see ``holdForContext()``.
     func ready() {
