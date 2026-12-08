@@ -400,6 +400,9 @@ private func bodyContains(_ have: Any?, _ want: Any?) -> Bool {
 }
 
 @MainActor private func campaigns(_ world: YamlWorld, _ raw: Any?) throws -> [[String: Any]] {
+    // A pip campaign file as the whole body: its video is the frozen PiP
+    // parity fake, as for a listed path or a `fixture:` item (see `YamlPipFake`).
+    if let path = raw as? String, path.contains("/pip/") { world.pipFixtureServed = true }
     let body = try world.json(raw)
     let items: [Any]
     if let list = body as? [Any] {
