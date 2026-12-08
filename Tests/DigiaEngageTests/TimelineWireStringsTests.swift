@@ -120,6 +120,7 @@ struct TimelineWireStringsTests {
                 "fetch_failed_response",
                 "plugin_not_registered",
                 "survey_submission_failed",
+                "survey_submission_dropped",
                 "media_load_failed",
                 "video_decoder_busy",
                 "cep_bridge_unavailable",
@@ -161,6 +162,7 @@ struct TimelineWireStringsTests {
         #expect(HealthReasons.detailKeys["fetch_failed_response"] == ["http_status"])
         #expect(HealthReasons.detailKeys["plugin_not_registered"] == [])
         #expect(HealthReasons.detailKeys["survey_submission_failed"] == ["http_status"])
+        #expect(HealthReasons.detailKeys["survey_submission_dropped"] == ["reason", "http_status"])
         #expect(HealthReasons.detailKeys["media_load_failed"] == ["media_kind", "cause"])
         #expect(HealthReasons.detailKeys["video_decoder_busy"] == ["device_class", "media_performance_class", "live_players", "replaced"])
         #expect(HealthReasons.detailKeys["cep_bridge_unavailable"] == ["selector"])

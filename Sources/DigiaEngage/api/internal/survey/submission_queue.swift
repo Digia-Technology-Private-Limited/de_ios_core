@@ -29,6 +29,12 @@ final class SubmissionQueue {
     private var draining = false
     private var disposed = false
     private var retryTask: Task<Void, Never>?
+    /// True while a send is in flight. For the YAML driver, which settles it.
+    /// Also true while a backoff timer is armed but not yet waiting.
+    var isSendingForTest: Bool { !inFlight.isEmpty || timerStarting }
+    private var timerStarting = false
+    /// True while a backoff timer is armed. For the YAML driver.
+    var retryArmedForTest: Bool { retryTask != nil }
     /// Failed sends in a row (any kind); picks the next backoff delay.
     private var failureStreak = 0
 
@@ -170,7 +176,9 @@ final class SubmissionQueue {
         let delay = Self.backoffMs[min(failureStreak, Self.backoffMs.count - 1)]
         failureStreak += 1
         guard !disposed, networkMonitor.isOnline, retryTask == nil else { return }
+        timerStarting = true
         retryTask = Task { @MainActor [weak self] in
+            self?.timerStarting = false
             do {
                 try await SurveyClock.sleep(nanoseconds: UInt64(delay) * 1_000_000)
             } catch {

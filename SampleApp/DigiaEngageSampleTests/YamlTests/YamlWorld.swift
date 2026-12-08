@@ -196,6 +196,23 @@ final class YamlWorld {
         }
         let clock = self.clock
         let time = self.time
+        // A timer's survey submission send settles before the clock moves on,
+        // so a retry it schedules counts from its own time (bounded; a `hang`
+        // is skipped).
+        clock.afterWake = { [weak self] in
+            guard let self else { return }
+            let deadline = Date().addingTimeInterval(5)
+            while Date() < deadline,
+                  SDKInstance.shared.services?.submissionReporter.queue.isSendingForTest == true,
+                  !self.network.isHolding("surveySubmission") {
+                try? await Task.sleep(nanoseconds: 1_000_000)
+            }
+            // A just-armed backoff timer reaches the fake clock one actor hop
+            // later: give it that hop, so the clock sees its sleeper.
+            if SDKInstance.shared.services?.submissionReporter.queue.retryArmedForTest == true {
+                for _ in 0..<3 { try? await Task.sleep(nanoseconds: 1_000_000) }
+            }
+        }
         DigiaOverlayController.autoDismissSleepForTesting = { try await clock.sleep(nanoseconds: $0) }
         FloaterOrchestrator.autoDismissSleepForTesting = { try await clock.sleep(nanoseconds: $0) }
         FloaterStoryOrchestrator.autoDismissSleepForTesting = { try await clock.sleep(nanoseconds: $0) }
@@ -1378,6 +1395,8 @@ final class YamlFakeClock {
     private var now: UInt64 = 0
     var nowSeconds: TimeInterval { Double(now) / 1_000_000_000 }
     private var nextId = 0
+    /// Runs after each due time's tasks woke, before the clock moves on.
+    var afterWake: (@MainActor () async -> Void)?
     private var sleepers: [(id: Int, due: UInt64, wake: CheckedContinuation<Void, Error>)] = []
 
     func sleep(nanoseconds: UInt64) async throws {
@@ -1413,6 +1432,7 @@ final class YamlFakeClock {
             // Let the woken tasks run on the main actor before moving on.
             for _ in 0..<5 { await Task.yield() }
             try? await Task.sleep(nanoseconds: 500_000)
+            await afterWake?()
         }
         now = max(now, target)
     }
