@@ -15,8 +15,11 @@ import Testing
 @MainActor
 struct SurveyCanvasBranchingOperatorTests {
 
-    private func survey(operator op: String, value: String, text: Bool = false) throws -> SurveyConfigModel {
+    private func survey(
+        operator op: String, value: String, text: Bool = false, conditionsJson: String? = nil
+    ) throws -> SurveyConfigModel {
         // D1: contains / not_contains are a substring on a text question and exact membership on a choice question.
+        let conditions = conditionsJson ?? #""conditions": [ { "operator": "\#(op)", "value": \#(value) } ]"#
         let input = text
             ? #"{ "type": "short_text", "required": false }"#
             : #"{ "type": "multi_select", "required": false, "options": [ { "id": "a", "label": "A" }, { "id": "b", "label": "B" }, { "id": "c", "label": "C" } ] }"#
@@ -30,7 +33,7 @@ struct SurveyCanvasBranchingOperatorTests {
           ],
           "flow": { "rootNodeId": "node_q", "nodes": [
             { "id": "node_q", "sceneId": "scene_q",
-              "rules": [ { "id": "rule", "conditions": [ { "operator": "\(op)", "value": \(value) } ],
+              "rules": [ { "id": "rule", \(conditions),
                            "target": { "kind": "node", "nodeId": "node_yes" } } ],
               "fallback": { "kind": "node", "nodeId": "node_no" } },
             { "id": "node_yes", "sceneId": "scene_yes", "rules": [], "fallback": { "kind": "end" } },
@@ -119,6 +122,22 @@ struct SurveyCanvasBranchingOperatorTests {
         #expect(try matches("not_known", #""""#, answer: values("")))
         #expect(try !matches("is_not_answered", #""""#, answer: values("a")))
         #expect(try !matches("greater_than", #""3""#, answer: values("lots")))
+    }
+
+    // Fails if: canvas_survey_config_parser.swift `branchRule` stops putting the rule's
+    // `conditionOperator` on its condition group (it was read as AND when put on the expression).
+    @Test("an or rule over two conditions routes when either matches and falls back when neither does")
+    func orRuleOverTwoConditions() throws {
+        let survey = try survey(
+            operator: "equals", value: "",
+            conditionsJson: #""conditionOperator": "or", "conditions": [ { "operator": "equals", "value": "a" }, { "operator": "equals", "value": "b" } ]"#
+        )
+        func next(_ value: String) -> String {
+            SurveyLogicHandler.nextStep(survey: survey, currentNodeId: "node_q", answers: ["node_q": values(value)]).nextNodeId
+        }
+        #expect(next("a") == "node_yes")
+        #expect(next("b") == "node_yes")
+        #expect(next("c") == "node_no")
     }
 
     // Fails if: survey_logic_handler.swift `nextStep` stops finishing for a node id it does not
