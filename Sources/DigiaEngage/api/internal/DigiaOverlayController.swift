@@ -22,12 +22,32 @@ final class DigiaOverlayController: ObservableObject {
             nudgeAutoDismissTask?.cancel()
             nudgeAutoDismissTask = nil
             nudgeImpressed = false
+            nudgeCtaDismissStarted = false
         }
     }
     private var nudgeAutoDismissTask: Task<Void, Never>?
     /// Whether this presentation already reported its impression. SwiftUI can run
     /// `onAppear` more than once for one presentation; Viewed is sent once.
     var nudgeImpressed = false
+    /// Whether a CTA tap has started closing the nudge on screen. See `takeNudgeCtaTap`.
+    private var nudgeCtaDismissStarted = false
+
+    /// Takes a tap on one of the nudge's CTAs: `false` once an earlier tap has
+    /// started closing the nudge.
+    ///
+    /// A CTA's actions start only after its tap handler returns, so their dismiss
+    /// lands later, and until then the nudge is on screen and takes taps. A quick
+    /// second tap must report no click and run no action, as on Android and
+    /// Flutter, where the actions run inside the tap handler and a second tap
+    /// finds the nudge already closing. A CTA that leaves the nudge up (a link, a
+    /// copy) takes a tap every time.
+    func takeNudgeCtaTap(_ actions: [EngageAction]) -> Bool {
+        if nudgeCtaDismissStarted { return false }
+        if activeNudge != nil, actions.contains(.dismiss) {
+            nudgeCtaDismissStarted = true
+        }
+        return true
+    }
 
     /// Test seam: how the auto-dismiss waits out its delay, in nanoseconds.
     /// `nil` (always, in a shipped app) sleeps on the real clock. Tests set a
