@@ -364,8 +364,9 @@ struct StoryRail: View {
     }
 
     private func settle(_ geometry: StoryRailGeometry) {
-        guard let rail = geometry.rail, !rail.isNull, !rail.isEmpty, !geometry.cards.isEmpty,
-              !viewportBounds.isNull, !viewportBounds.isEmpty else { return }
+        // A null viewport is the rail scrolled off-screen: it still settles, as not visible, so
+        // the playing card pauses (`storyRailVisibility` reads it as `slotVisible: false`).
+        guard let rail = geometry.rail, !rail.isNull, !rail.isEmpty, !geometry.cards.isEmpty else { return }
         let visibility = storyRailVisibility(rail: rail, cards: geometry.cards, viewport: viewportBounds)
         guard visibility.isMateriallyDifferent(from: lastSettledVisibility, retaining: playback.eligible) else { return }
         lastSettledVisibility = visibility

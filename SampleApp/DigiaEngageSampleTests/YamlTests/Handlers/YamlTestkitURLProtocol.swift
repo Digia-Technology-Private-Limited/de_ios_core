@@ -85,7 +85,7 @@ final class YamlTestkitURLProtocol: URLProtocol {
                    .appendingPathComponent(relative),
                let data = try? Data(contentsOf: file)
             {
-                answer(status: 200, data: data)
+                answerAsset(data)
                 return
             }
             // A Test Kit asset the mock server does not ship falls back to
@@ -116,6 +116,65 @@ final class YamlTestkitURLProtocol: URLProtocol {
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: data)
         client?.urlProtocolDidFinishLoading(self)
+    }
+
+    /// A Test Kit asset as the mock server serves it: with its size and type,
+    /// and a `Range` request answered 206 with that slice. The video engine's
+    /// range cache reads videos in ranges and needs the size to cache them; a
+    /// bare 200 with no headers left its player item loading forever.
+    private func answerAsset(_ data: Data) {
+        guard let url = request.url else { return }
+        let total = data.count
+        var headers = ["Content-Type": Self.mimeType(url), "Accept-Ranges": "bytes"]
+        if let range = Self.byteRange(request.value(forHTTPHeaderField: "Range"), total: total) {
+            headers["Content-Range"] = "bytes \(range.lowerBound)-\(range.upperBound - 1)/\(total)"
+            headers["Content-Length"] = "\(range.count)"
+            respond(url: url, status: 206, headers: headers, data: data.subdata(in: range))
+        } else {
+            headers["Content-Length"] = "\(total)"
+            respond(url: url, status: 200, headers: headers, data: data)
+        }
+    }
+
+    private func respond(url: URL, status: Int, headers: [String: String], data: Data) {
+        let response = HTTPURLResponse(
+            url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: data)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    /// `bytes=a-b`, `bytes=a-` or `bytes=-n`, clamped to the asset; nil for no
+    /// header or one this stand-in does not read (the whole asset is served).
+    private static func byteRange(_ header: String?, total: Int) -> Range<Int>? {
+        guard let header, header.hasPrefix("bytes="), total > 0 else { return nil }
+        let parts = header.dropFirst("bytes=".count).split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count == 2 else { return nil }
+        let start: Int, end: Int
+        if parts[0].isEmpty {
+            guard let suffix = Int(parts[1]), suffix > 0 else { return nil }
+            start = max(total - suffix, 0)
+            end = total - 1
+        } else {
+            guard let first = Int(parts[0]), first < total else { return nil }
+            start = first
+            end = parts[1].isEmpty ? total - 1 : min(Int(parts[1]) ?? total - 1, total - 1)
+        }
+        guard start <= end else { return nil }
+        return start ..< end + 1
+    }
+
+    private static func mimeType(_ url: URL) -> String {
+        switch url.pathExtension.lowercased() {
+        case "mp4", "m4v": return "video/mp4"
+        case "mov": return "video/quicktime"
+        case "jpg", "jpeg": return "image/jpeg"
+        case "png": return "image/png"
+        case "webp": return "image/webp"
+        case "gif": return "image/gif"
+        case "svg": return "image/svg+xml"
+        default: return "application/octet-stream"
+        }
     }
 
     private static func isRasterImage(_ url: URL) -> Bool {
