@@ -188,6 +188,7 @@ final class FloaterOrchestrator: ObservableObject {
     /// pauses (if configured) and visible-time accounting stops, but the floater is
     /// not dismissed. Driven by `SDKInstance.syncFloatersObscured`.
     private var obscured = false
+    private var resumeAfterBackground = false
     private var mediaEnded = false
     private var tokenCounter: Int64 = 0
     private var moveCount = 0
@@ -713,15 +714,20 @@ final class FloaterOrchestrator: ObservableObject {
 
     /// Pause/resume across app lifecycle. Never restarts from zero.
     func setAppForegrounded(_ foregrounded: Bool) {
-        guard let active = state else { return }
+        guard state != nil else { return }
         if !foregrounded {
             if surface == .expanded { accumulateExpandedMs() }
+            // Only a video that was playing plays again on return; one the user paused stays paused.
+            resumeAfterBackground = resumeAfterBackground
+                || (player.map { $0.avPlayer.timeControlStatus != .paused } ?? false)
             player?.pause()
             return
         }
+        let resume = resumeAfterBackground
+        resumeAfterBackground = false
         guard !obscured else { return }
         if surface == .expanded { expandedStartedAtMs = expandedStartedAtMs ?? now() }
-        if active.config.media.autoplay { player?.play() }
+        if resume { player?.play() }
     }
 
     /// The corner the window is resting in, for the `last_position` property.
