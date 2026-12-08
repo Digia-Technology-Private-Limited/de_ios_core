@@ -670,6 +670,9 @@ final class YamlWorld {
         if SDWebImageManager.shared.isRunning { return true }
         if DigiaImagePipeline.imageManager.isRunning { return true }
         if CarouselStripMotion.pendingRestChecks > 0 { return true }
+        // A survey's scene crossfade runs on a display link, not a CA
+        // animation; a tap before it ends can miss the incoming page.
+        if CanvasSurveyTransitionClock.running > 0 { return true }
         if let services = SDKInstance.shared.services {
             if services.analyticsService?.isDispatching == true { return true }
             if services.appEventsService?.isDispatching == true { return true }
