@@ -110,13 +110,15 @@ final class YamlCanvasVideos {
         walk(vc.presentedViewController)
     }
     walk(window.rootViewController)
+    // A card that left the screen and came back on the same player and turn
+    // (the view remounted) is a new entry: the gone one stays released.
     for live in found
     where !world.canvasVideos.seen.contains(where: {
-        $0.player === live.player && $0.epoch == live.epoch
+        $0.player === live.player && $0.epoch == live.epoch && !$0.gone
     }) {
         world.canvasVideos.seen.append(YamlCanvasVideos.Entry(live.player, epoch: live.epoch))
     }
-    for entry in world.canvasVideos.seen {
+    for entry in world.canvasVideos.seen where !entry.gone {
         let live = found.first { $0.player === entry.player }
         if let live, live.epoch == entry.epoch {
             if entry.player.rate > 0 {
