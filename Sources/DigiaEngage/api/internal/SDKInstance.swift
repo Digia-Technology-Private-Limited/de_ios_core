@@ -1877,9 +1877,9 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         let supportsLiveTest: Bool
         switch campaign.config {
         case .guide, .floater, .floaterStory,
-             .nudge, .survey, .inline, .inlineCanvas, .gamification:
+             .nudge, .survey, .inline, .inlineCanvas, .story, .gamification:
             supportsLiveTest = true
-        case .banner, .story: supportsLiveTest = false
+        case .banner: supportsLiveTest = false
         case .unsupported: supportsLiveTest = false
         }
         guard supportsLiveTest else {
