@@ -1743,6 +1743,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         let digiaPresents = controller.activeNudge != nil || surveyOrchestrator.state != nil
         let window = attached ? DigiaHostAttachment.window : ViewControllerUtil.keyWindow()
         guard !digiaPresents, let modal = DigiaHostAttachment.appPresentation(in: window) else { return nil }
+        // Digia's own story layer (an expanded story floater) is left to the surface rule.
+        if modal is DigiaStoryLayerPresentation { return nil }
         return (.hostModalOpen, "the app is presenting \(type(of: modal))")
     }
 

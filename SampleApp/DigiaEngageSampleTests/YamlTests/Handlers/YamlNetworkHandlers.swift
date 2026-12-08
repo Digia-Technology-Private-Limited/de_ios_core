@@ -28,8 +28,8 @@ let yamlNetworkHandlers: [String: YamlHandler] = [
 
 /// Missing Test Kit media fails as the server would instead of a stand-in
 /// (failMissing), so a campaign whose media cannot be had is never shown.
-/// Callable before launchApp. On iOS asset URLs resolve to files on disk, so
-/// a missing asset already fails with no interception to configure.
+/// Callable before launchApp. Turns off the image stub's strawberry stand-in
+/// for missing Test Kit files, so they 404; cleared in tearDown.
 @MainActor private func mockMedia(_ world: YamlWorld, _ args: [String: Any]) async throws {
     guard args["failMissing"] as? Bool == true else {
         throw YamlTestFailure(
@@ -37,6 +37,7 @@ let yamlNetworkHandlers: [String: YamlHandler] = [
             expected: "mockMedia: { failMissing: true }",
             line: world.step.line)
     }
+    YamlImageStubLoader.failMissing = true
 }
 
 @MainActor private func mock(_ world: YamlWorld, _ args: [String: Any], once: Bool) async throws {

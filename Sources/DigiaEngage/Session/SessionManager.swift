@@ -84,11 +84,16 @@ final class SessionManager: @unchecked Sendable {
         #endif
     }
 
-    deinit {
+    deinit { stop() }
+
+    /// Stops following the app lifecycle, so a torn-down instance no longer
+    /// reports sessions alongside its replacement.
+    func stop() {
         #if canImport(UIKit)
         for observer in observers {
             NotificationCenter.default.removeObserver(observer)
         }
+        observers = []
         #endif
     }
 

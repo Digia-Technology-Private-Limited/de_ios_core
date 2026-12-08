@@ -590,6 +590,7 @@ final class YamlWorld {
         UIView.setAnimationsEnabled(true)
         stop()
         StoryRailState.thumbnailPlaybackDisabledForTesting = false
+        YamlImageStubLoader.failMissing = false
         Digia.setCustomKVHandler(nil)
         if inBackground {
             // The next test starts in the foreground.

@@ -85,7 +85,8 @@ final class SurveySurface: CampaignSurface {
     private unowned let sdk: SDKInstance
 
     func start(_ request: CampaignRequest, _ config: SurveyConfigModel) -> RoutingVerdict {
-        guard sdk.surveyOrchestrator.start(payload: request.payload, config: config) else {
+        guard sdk.surveyOrchestrator.start(
+            payload: request.payload, config: config, campaignId: request.campaign.id) else {
             return request.invalidConfig("survey could not start", cause: "start_failed")
         }
         return .accepted(payload: request.payload, kind: .modal)

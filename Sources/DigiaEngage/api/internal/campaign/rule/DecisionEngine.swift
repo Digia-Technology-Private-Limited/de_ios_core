@@ -197,7 +197,9 @@ final class DecisionEngine {
             if inSlot {
                 log.d(
                     "Skipped — already in slot \(slotWinner.slot)",
-                    campaign: campaign.campaignKey)
+                    campaign: campaign.campaignKey,
+                    stage: .gating,
+                    extras: ["outcome": "already_in_slot"])
             } else {
                 for candidate in [campaign] + slotWinner.heldBack {
                     reportDefaultedPriority(candidate)
