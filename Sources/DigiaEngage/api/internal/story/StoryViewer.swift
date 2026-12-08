@@ -379,7 +379,7 @@ struct StoryViewer<Chrome: View>: View {
     @State private var pressStartedAt: TimeInterval?
     @State private var driver: StoryPlanDriver?
     @State private var plannedSlow = false
-    @State private var lastShownIndex: Int?
+    @State private var lastShownPage: [Int]?
     @GestureState private var holding = false
 
     @Environment(\.mediaServices) private var mediaServices
@@ -577,8 +577,11 @@ struct StoryViewer<Chrome: View>: View {
     }
 
     private func pageShown(_ index: Int) {
-        guard lastShownIndex != index else { return }
-        lastShownIndex = index
+        // A replay of the page on screen (back on the first page, a one-page loop) is the page
+        // shown again, as Android keys Step Viewed on (index, replayTick).
+        let page = [index, session.replayTick]
+        guard lastShownPage != page else { return }
+        lastShownPage = page
         entry.onPageShown(index)
     }
 
