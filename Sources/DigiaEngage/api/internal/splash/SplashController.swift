@@ -166,8 +166,11 @@ final class SplashController {
     ) {
         applyRenderSettings(loaded.entry)
         var timeline = SplashTimeline(durationMs: config.durationMs)
-        if loadingBegun { timeline.beginLoading(maxWaitSeconds: lowestMaxWait) }
-        if loadingFinished { timeline.finish(at: clock()) }
+        // The loading handle belongs to the launch: a live test shows for its duration only.
+        if !immediate {
+            if loadingBegun { timeline.beginLoading(maxWaitSeconds: lowestMaxWait) }
+            if loadingFinished { timeline.finish(at: clock()) }
+        }
         self.timeline = timeline
         let hasVideo = SplashMedia.containsVideo(in: loaded.campaign)
         current = ShowContext(
