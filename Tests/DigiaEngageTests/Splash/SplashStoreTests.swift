@@ -68,6 +68,25 @@ struct SplashStoreTests {
         #expect(text.contains("file:"))
     }
 
+    @Test("a re-signed URL of the same asset reuses its file and maps the exact URL")
+    func resignedUrlReusesFile() async throws {
+        let first = "https://x.test/a.png?v=2&X-Amz-Signature=aaa&X-Amz-Expires=60"
+        let second = "https://x.test/a.png?v=2&X-Amz-Signature=bbb&X-Amz-Expires=60"
+        #expect(SplashStore.fileName(for: first) == SplashStore.fileName(for: second))
+        #expect(SplashStore.fileName(for: first) != SplashStore.fileName(for: "https://x.test/a.png?v=3&X-Amz-Signature=aaa"))
+        let (store, _, _) = makeStore()
+        _ = try await store.publish(
+            slot: .chosen, entry: entry(updatedAt: "t1"), campaignJSON: json(campaign([first])), designTokensJSON: nil
+        ) { _ in bytes(10) }.get()
+        let fetches = Counter()
+        let published = try await store.publish(
+            slot: .chosen, entry: entry(updatedAt: "t2"), campaignJSON: json(campaign([second])), designTokensJSON: nil
+        ) { _ in fetches.bump(); return bytes(10) }.get()
+        #expect(fetches.value == 0)
+        #expect(published.assets == [second: SplashStore.fileName(for: second)])
+        #expect(store.loadValid(.chosen) != nil)
+    }
+
     @Test("a download that fails on the last file leaves the previous entry untouched")
     func failedPublishKeepsPrevious() async throws {
         // Guards the order in publish: the manifest pointer is written after every file arrives.
