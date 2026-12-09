@@ -13,7 +13,7 @@ struct SplashConfig: Equatable {
     /// Already clamped to 500 to 10000 ms.
     let durationMs: Int
     let priority: Int
-    /// `container.safeAreaMode`. Missing or unknown is `.none` (full bleed); only `.insetContent` insets.
+    /// `container.safeAreaMode`. `none`, `insetContent` or `insetSurface`; missing or unknown is `.none` (full bleed).
     var safeAreaMode: BottomSafeAreaMode = .none
 
     /// The fixed full-screen surface the canvas draws in: no close control, no barrier.

@@ -1,22 +1,32 @@
 import SwiftUI
 
-/// The splash canvas: the authored background full bleed, the content inset by the safe areas only
-/// when `safeAreaMode` is `insetContent`, no actions. Sized from the splash window's own bounds, never from the host's key window.
+/// The splash canvas, no actions. `none`: background and content full bleed. `insetContent`: background
+/// full bleed, content inside the safe areas. `insetSurface`: background and content inside the safe
+/// areas, over an opaque black backdrop so the host never shows through the bars. Sized from the splash window's own bounds, never from the host's key window.
 struct SplashView: View {
     let config: SplashConfig
     let campaignKey: String
     @ObservedObject var gate: SplashGateReporter
 
     var body: some View {
+        // The outer reader respects the safe area so it sees the real insets; the inner one ignores it
+        // (which zeroes its own `safeAreaInsets`) to size the canvas full bleed.
+        GeometryReader { outer in
+        let insets = outer.safeAreaInsets
         GeometryReader { geometry in
-            let safe = config.safeAreaMode == .insetContent ? geometry.safeAreaInsets : EdgeInsets()
+            let safe = config.safeAreaMode == .none ? EdgeInsets() : insets
+            let insetSurface = config.safeAreaMode == .insetSurface
             let safeSize = CGSize(
                 width: max(1, geometry.size.width - safe.leading - safe.trailing),
                 height: max(1, geometry.size.height - safe.top - safe.bottom))
             ZStack {
+                if insetSurface { Color.black }
                 CampaignCanvasBackgroundView(paint: config.canvas.background)
-                    .frame(width: geometry.size.width, height: geometry.size.height)
+                    .frame(
+                        width: insetSurface ? safeSize.width : geometry.size.width,
+                        height: insetSurface ? safeSize.height : geometry.size.height)
                     .clipped()
+                    .padding(insetSurface ? EdgeInsets(top: safe.top, leading: safe.leading, bottom: safe.bottom, trailing: safe.trailing) : EdgeInsets())
                 CampaignCanvasView(
                     canvas: config.canvas,
                     surface: config.surface,
@@ -36,6 +46,7 @@ struct SplashView: View {
             .frame(width: geometry.size.width, height: geometry.size.height)
         }
         .ignoresSafeArea()
+        }
         .environment(\.digiaCampaignKey, campaignKey)
         .environment(\.digiaVariables, nil)
         .environment(\.digiaSplashPlayback, true)
