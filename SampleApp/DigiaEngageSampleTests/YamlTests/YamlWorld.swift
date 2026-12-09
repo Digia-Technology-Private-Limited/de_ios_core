@@ -249,6 +249,8 @@ final class YamlWorld {
             // A fresh install has played no video: `assertVideo` reads this install's starts.
             storyVideos.seen = []
             canvasVideos.seen = []
+            // A fresh install has downloaded no video: `assertMedia` reads this install's requests.
+            YamlTestkitVideoURLProtocol.reset()
             // Fleet-health dedup is per app session, and the sink is a process
             // singleton: a fresh install starts with none seen.
             HealthSink.shared.resetForTest()
@@ -882,10 +884,12 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
     }
 
     /// A fixture asset the mock server does not ship (`does-not-exist.mp4`) is
-    /// asked for over the wire, `https://testkit.local/assets/...`, where
-    /// `YamlTestkitURLProtocol` answers 404 as the mock server does for the
-    /// Android and Flutter players. As a `file://` URL it failed as a transport
-    /// fault instead, which no server would report.
+    /// asked for over the wire, `https://testkit.local/assets/...`, as is
+    /// every fixture video: the SDK's range cache then downloads it through
+    /// `YamlTestkitVideoURLProtocol`, which serves it from disk and logs the
+    /// request, as Android's video fake does. As a `file://` URL a video
+    /// bypassed the cache and a missing asset failed as a transport fault
+    /// instead, which no server would report.
     static func missingAssetsOverTheWire(in text: String, workspace: URL) -> String {
         let placeholder = "{{TESTKIT_ASSET_ORIGIN}}/assets/"
         guard text.contains(placeholder),
@@ -895,7 +899,8 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
         let result = NSMutableString(string: text)
         for match in pattern.matches(in: text, range: NSRange(location: 0, length: result.length)).reversed() {
             let file = result.substring(with: match.range(at: 1))
-            if FileManager.default.fileExists(atPath: assets.appendingPathComponent(file).path) { continue }
+            let isVideo = ["mp4", "mov", "m4v"].contains((file as NSString).pathExtension.lowercased())
+            if !isVideo, FileManager.default.fileExists(atPath: assets.appendingPathComponent(file).path) { continue }
             result.replaceCharacters(in: match.range, with: "https://testkit.local/assets/" + file)
         }
         return result as String

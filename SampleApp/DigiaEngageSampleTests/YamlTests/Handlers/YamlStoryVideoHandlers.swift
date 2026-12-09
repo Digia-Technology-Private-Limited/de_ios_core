@@ -2,6 +2,7 @@ import AVFoundation
 import AVKit
 import Foundation
 import UIKit
+import DigiaVideoEngine
 @testable import DigiaEngage
 
 /// Story-video commands: holds, rotation control and the player log. Mirrors
@@ -18,25 +19,10 @@ let yamlStoryVideoHandlers: [String: YamlHandler] = [
     "endVideo": endVideo,
     "assertStoryViewer": assertStoryViewer,
     "failVideo": failVideo,
-    "stallVideos": { _, _ in
-        throw YamlTestFailure(
-            "stallVideos is not supported on iOS",
-            expected: "a stack with a download gate for its story videos",
-            actual: "file-loaded videos, which open with no download to hold")
-    },
+    "stallVideos": stallVideos,
     "assertVideo": assertVideo,
-    "assertMedia": { _, _ in
-        throw YamlTestFailure(
-            "assertMedia is not supported on iOS",
-            expected: "a stack whose story videos download over the network",
-            actual: "file-loaded videos, with no download to observe")
-    },
-    "assertStoryCache": { _, _ in
-        throw YamlTestFailure(
-            "assertStoryCache is not supported on iOS",
-            expected: "a stack whose story videos download over the network",
-            actual: "file-loaded videos, with nothing to wait for")
-    },
+    "assertMedia": assertMedia,
+    "assertStoryCache": assertStoryCache,
     "mockPoster": { _, _ in
         throw YamlTestFailure(
             "mockPoster is not supported on iOS",
@@ -224,6 +210,8 @@ final class YamlCanvasVideos {
     _ = try world.sdk
     scanStoryPlayers(world)
     StoryRailState.thumbnailPlaybackDisabledForTesting = false
+    // A rail already on screen re-reads the flag and starts its rotation now.
+    await world.settle()
 }
 
 /// Every currently-playing story video ends now, as if it ran to its
@@ -486,4 +474,98 @@ private func pointOnScreen(_ point: String, in window: UIWindow) throws -> CGPoi
     }
     let size = window.bounds.size
     return CGPoint(x: size.width * x / 100, y: size.height * y / 100)
+}
+
+/// While stalled, the fake origin answers no video request (they wait, as
+/// against a stalled origin); false answers every waiting one in order. Lets
+/// a test move past a page whose video is still on the way.
+@MainActor private func stallVideos(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    guard let stall = args["stall"] as? Bool else {
+        throw YamlTestFailure(
+            "stallVideos needs stall",
+            expected: "stallVideos: { stall: true }",
+            actual: "\(args)",
+            line: world.step.line)
+    }
+    YamlTestkitVideoURLProtocol.hold(stall)
+    if !stall { await world.settle() }
+}
+
+/// What the SDK asked the fake origin for since launch, in arrival order:
+/// every video download `YamlTestkitVideoURLProtocol` saw start. Read at the
+/// server boundary, never from the SDK's cache. Polls, as downloads start off
+/// the main thread a beat after the demand.
+@MainActor private func assertMedia(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    if args.isEmpty {
+        throw YamlTestFailure(
+            "assertMedia: nothing to check",
+            expected: "one of requests, count",
+            line: world.step.line)
+    }
+    func matches(_ want: Any, _ got: Any) -> Bool {
+        if let matcher = YamlMatch.valueMatcher(want) {
+            return YamlMatch.matchValue(matcher, got, present: true)
+        }
+        if let number = want as? NSNumber, let count = got as? Int { return number.intValue == count }
+        return (want as? String) == (got as? String)
+    }
+    func failure(_ got: [String]) -> YamlTestFailure? {
+        if let want = args["count"], !matches(want, got.count) {
+            return YamlTestFailure(
+                "video downloads: \(got)", expected: "count: \(want)", actual: "\(got.count)",
+                line: world.step.line)
+        }
+        if let want = args["requests"] {
+            let list = want as? [Any] ?? []
+            if list.count != got.count || !zip(list, got).allSatisfy({ matches($0, $1) }) {
+                return YamlTestFailure(
+                    "video downloads: \(got)", expected: "\(list)", actual: "\(got)",
+                    line: world.step.line)
+            }
+        }
+        return nil
+    }
+    let deadline = Date().addingTimeInterval(5)
+    var error = failure(YamlTestkitVideoURLProtocol.requests)
+    while error != nil, Date() <= deadline {
+        try? await Task.sleep(nanoseconds: 15_000_000)
+        error = failure(YamlTestkitVideoURLProtocol.requests)
+    }
+    if let error { throw error }
+}
+
+/// Every listed video has its head kept in the SDK's range cache (its
+/// content info is stored), so a test can wait out the rail's warm before
+/// moving on. Polls in real time, as the warm runs off the main thread.
+@MainActor private func assertStoryCache(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    guard let want = (args["cached"] as? [Any])?.compactMap({ $0 as? String }) else {
+        throw YamlTestFailure(
+            "assertStoryCache needs cached",
+            expected: "assertStoryCache: { cached: [url] }",
+            actual: "\(args)",
+            line: world.step.line)
+    }
+    let store = MediaServices.current.videoStore
+    var missing = want
+    let deadline = Date().addingTimeInterval(5)
+    repeat {
+        var still: [String] = []
+        for raw in want {
+            guard let url = URL(string: raw), await store.contentInfo(for: url) != nil else {
+                still.append(raw)
+                continue
+            }
+        }
+        missing = still
+        if missing.isEmpty { return }
+        try? await Task.sleep(nanoseconds: 15_000_000)
+    } while Date() <= deadline
+    throw YamlTestFailure(
+        "story videos not kept: \(missing)",
+        expected: "cached: \(want)",
+        actual: "missing: \(missing)",
+        line: world.step.line)
 }

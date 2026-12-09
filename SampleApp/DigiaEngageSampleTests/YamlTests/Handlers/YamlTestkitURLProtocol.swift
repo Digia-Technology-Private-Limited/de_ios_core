@@ -19,9 +19,10 @@ import Foundation
 ///   not through image loading.
 ///
 /// Fixture `{{TESTKIT_ASSET_ORIGIN}}` placeholders resolve to `file://` URLs
-/// that never reach here. Installed once per process from `bootForTest`, like
-/// the image stub loader.
-final class YamlTestkitURLProtocol: URLProtocol {
+/// that never reach here, except videos, which the video range cache
+/// downloads through `YamlTestkitVideoURLProtocol`. Installed once per process
+/// from `bootForTest`, like the image stub loader.
+class YamlTestkitURLProtocol: URLProtocol {
     private static var installed = false
     private static var strawberryData: Data?
 
@@ -49,7 +50,7 @@ final class YamlTestkitURLProtocol: URLProtocol {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.protocolClasses = [YamlTestkitURLProtocol.self]
+        configuration.protocolClasses = [YamlTestkitVideoURLProtocol.self]
         return URLSession(configuration: configuration)
     }
 
@@ -146,7 +147,7 @@ final class YamlTestkitURLProtocol: URLProtocol {
 
     /// `bytes=a-b`, `bytes=a-` or `bytes=-n`, clamped to the asset; nil for no
     /// header or one this stand-in does not read (the whole asset is served).
-    private static func byteRange(_ header: String?, total: Int) -> Range<Int>? {
+    fileprivate static func byteRange(_ header: String?, total: Int) -> Range<Int>? {
         guard let header, header.hasPrefix("bytes="), total > 0 else { return nil }
         let parts = header.dropFirst("bytes=".count).split(separator: "-", omittingEmptySubsequences: false)
         guard parts.count == 2 else { return nil }
@@ -184,5 +185,101 @@ final class YamlTestkitURLProtocol: URLProtocol {
     private static func isImageURL(_ url: URL) -> Bool {
         let ext = url.pathExtension.lowercased()
         return rasterExtensions.contains(ext) || ext == "svg"
+    }
+}
+
+/// The video range cache's own downloads (`mediaSession`), answered as the
+/// base protocol answers them, at the fake origin's boundary, as Android's
+/// `YamlVideoFake` does:
+/// - `requests` (read by `assertMedia`) lists every download the SDK started,
+///   in arrival order. A request is a new download when it is the URL's first,
+///   or when it asks for any byte this origin already sent for that URL (the
+///   SDK fetching it again). A request for bytes never sent before continues
+///   the URL's download: AVFoundation reads a video as a two-byte probe and
+///   then the rest, two requests for one download.
+/// - While `hold` is set (`stallVideos`) no answer leaves, as against a
+///   stalled origin; releasing answers every waiting request in order.
+final class YamlTestkitVideoURLProtocol: YamlTestkitURLProtocol {
+    private static let lock = NSLock()
+    private static var downloads: [String] = []
+    /// Per URL, the byte ranges this origin has sent.
+    private static var sent: [String: [Range<Int>]] = [:]
+    private static var holding = false
+    private static var waiting: [(YamlTestkitVideoURLProtocol, Thread)] = []
+
+    /// Every download the SDK started since the last `reset`, as URLs, in arrival order.
+    static var requests: [String] { lock.withLock { downloads } }
+
+    /// A new install: nothing downloaded, nothing held.
+    static func reset() {
+        hold(false)
+        lock.withLock {
+            downloads.removeAll()
+            sent.removeAll()
+        }
+    }
+
+    /// While true, requests wait unanswered; false answers every waiting one in order.
+    static func hold(_ on: Bool) {
+        let released: [(YamlTestkitVideoURLProtocol, Thread)] = lock.withLock {
+            holding = on
+            if on { return [] }
+            defer { waiting.removeAll() }
+            return waiting
+        }
+        for (request, thread) in released {
+            request.perform(#selector(serveNow), on: thread, with: nil, waitUntilDone: false)
+        }
+    }
+
+    override func startLoading() {
+        let url = request.url?.absoluteString ?? ""
+        let asked = Self.askedRange(request.value(forHTTPHeaderField: "Range"))
+        let held: Bool = Self.lock.withLock {
+            if let previous = Self.sent[url] {
+                if previous.contains(where: { $0.overlaps(asked) }) { Self.downloads.append(url) }
+            } else {
+                Self.downloads.append(url)
+                Self.sent[url] = []
+            }
+            if Self.holding { Self.waiting.append((self, Thread.current)) }
+            return Self.holding
+        }
+        if !held { serveNow() }
+    }
+
+    override func stopLoading() {
+        Self.lock.withLock { Self.waiting.removeAll { $0.0 === self } }
+    }
+
+    @objc private func serveNow() {
+        if let url = request.url, let size = Self.assetSize(url) {
+            let served = Self.byteRange(request.value(forHTTPHeaderField: "Range"), total: size) ?? 0 ..< size
+            Self.lock.withLock { Self.sent[url.absoluteString, default: []].append(served) }
+        }
+        super.startLoading()
+    }
+
+    /// The bytes a `Range` header asks for, open ends unbounded; the whole resource with none.
+    private static func askedRange(_ header: String?) -> Range<Int> {
+        guard let header, header.hasPrefix("bytes=") else { return 0 ..< Int.max }
+        let parts = header.dropFirst("bytes=".count).split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count == 2, let start = Int(parts[0]) else { return 0 ..< Int.max }
+        guard let end = Int(parts[1]) else { return start ..< Int.max }
+        return start ..< max(start, end) + 1
+    }
+
+    /// The size of the Test Kit asset behind `url`, when the mock server ships one.
+    private static func assetSize(_ url: URL) -> Int? {
+        guard url.host?.lowercased().hasSuffix("testkit.local") == true, url.path.hasPrefix("/assets/") else {
+            return nil
+        }
+        let relative = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard !relative.isEmpty, !relative.contains(".."),
+              let path = FixtureLoader.workspaceURL()?
+                  .appendingPathComponent("testkit/mock-server").appendingPathComponent(relative).path,
+              let size = (try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? Int
+        else { return nil }
+        return size
     }
 }
