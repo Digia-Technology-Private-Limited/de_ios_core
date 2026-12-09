@@ -622,7 +622,7 @@ private struct FloaterStorySessionView: View {
 
 /// The window's rect for the given screen size.
 ///
-/// Width is a fraction of the screen (capped on a large screen, see
+/// Width is a fraction of the screen (of the design width on a large screen, see
 /// `floaterStoryWindowWidth`) and height follows the authored aspect ratio — which
 /// the dashboard derives from the window canvas's own shape, so the box is always the box
 /// the author drew. Margins apply inside the safe area, so a top-corner window clears the
@@ -634,7 +634,7 @@ private func storyWindowRect(
     let width = floaterStoryWindowWidth(
         screenWidth: screenSize.width,
         widthFraction: config.window.widthFraction,
-        canvasWidth: config.canvas.width,
+        designWidth: config.designWidth,
         largeScreen: isLargeScreen(shortestSide: min(screenSize.width, screenSize.height))
     )
     let height = width / config.window.aspectRatio
