@@ -125,6 +125,14 @@ let yamlCaptureHandlers: [String: YamlHandler] = [
             expected: "count and/or fields of the latest upload",
             line: world.step.line)
     }
+    if world.loopback != nil {
+        // Over a real socket the upload may still be on its way to the server.
+        let want = args["count"] as? Int ?? 1
+        try? await world.waitUntil("the upload to reach the server", timeout: 2) {
+            world.network.logSnapshot(from: world.apiBaseline)
+                .filter { $0.endpoint == "recordPageCapture" }.count >= want
+        }
+    }
     let sent = world.network.logSnapshot(from: world.apiBaseline)
         .filter { $0.endpoint == "recordPageCapture" }
         .map { $0.body }

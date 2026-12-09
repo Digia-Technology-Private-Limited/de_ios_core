@@ -120,7 +120,10 @@ final class YamlLoopbackServer: @unchecked Sendable {
 
     private func serve(_ request: Request, on connection: NWConnection) async {
         guard let url = URL(string: root + request.path) else { connection.cancel(); return }
-        switch await network.answerOverWire(url: url, body: request.body, headers: request.headers) {
+        // A multipart upload is logged as its decoded `capture` field, as the
+        // in-process fake logs it (the file part is wire detail).
+        let body = Self.captureField(request) ?? request.body
+        switch await network.answerOverWire(url: url, body: body, headers: request.headers) {
         case .drop:
             // A reset mid-request: the client sees the connection lost.
             connection.forceCancel()
@@ -139,6 +142,22 @@ final class YamlLoopbackServer: @unchecked Sendable {
         case .stream:
             openStream(on: connection)
         }
+    }
+
+    /// The `capture` form field of a multipart body, or nil when not multipart.
+    private static func captureField(_ request: Request) -> Data? {
+        guard let type = request.headers["content-type"], type.hasPrefix("multipart/form-data"),
+              let boundary = type.components(separatedBy: "boundary=").last, let body = request.body
+        else { return nil }
+        let text = String(decoding: body, as: UTF8.self)
+        for part in text.components(separatedBy: "--" + boundary) where part.contains("name=\"capture\"") {
+            guard let sep = part.range(of: "\r\n\r\n") else { continue }
+            var value = String(part[sep.upperBound...])
+            // "\r\n" is one Character in Swift.
+            if value.hasSuffix("\r\n") { value.removeLast() }
+            return Data(value.utf8)
+        }
+        return nil
     }
 
     // MARK: - Live-test SSE
