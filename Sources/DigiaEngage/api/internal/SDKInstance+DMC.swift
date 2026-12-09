@@ -202,6 +202,9 @@ extension SDKInstance {
     }
 
     func appWillEnterForeground() {
+        // A background launch decides its splash first: a show holds the campaigns
+        // again and a skip releases them, so app_opened below never draws under it.
+        SplashHook.shared.willEnterForeground()
         // The session observes the notification itself, but don't rely on its observer
         // running first. Rotate here, so a session that timed out ends the waits before
         // this return's app_foregrounded starts its own.
