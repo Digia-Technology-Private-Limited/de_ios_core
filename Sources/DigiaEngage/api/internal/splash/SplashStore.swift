@@ -1,4 +1,5 @@
 import CryptoKit
+internal import DigiaVideoEngine
 import Foundation
 
 /// The SDK's one logging style — see ``DigiaLogger``.
@@ -282,10 +283,12 @@ final class SplashStore: @unchecked Sendable {
         try? url.setResourceValues(values)
     }
 
-    /// The URL hash plus a short, safe extension. The extension matters: the video player and the
+    /// The hash of the URL without its signing/expiry params (`mediaCacheIdentity`), so a re-signed
+    /// URL of the same asset is the same file, plus a short, safe extension. The extension matters: the video player and the
     /// image decoders read the type from it.
     static func fileName(for url: String) -> String {
-        let digest = SHA256.hash(data: Data(url.utf8)).map { String(format: "%02x", $0) }.joined()
+        let identity = mediaCacheIdentity(of: url.trimmingCharacters(in: .whitespacesAndNewlines))
+        let digest = SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
         let ext = URL(string: url)?.pathExtension.lowercased() ?? ""
         let safe = ext.count > 0 && ext.count <= 8 && ext.allSatisfy { $0.isLetter || $0.isNumber }
         return safe ? "\(digest).\(ext)" : digest
