@@ -10,6 +10,8 @@ let yamlHostHandlers: [String: YamlHandler] = [
     "unmountSlot": { try await unmount($0, "slot", $1["key"] as? String ?? "") },
     "mountAnchor": { try await mount($0, "anchor", $1["key"] as? String ?? "") },
     "unmountAnchor": { try await unmount($0, "anchor", $1["key"] as? String ?? "") },
+    "tapAnchor": { try await tapAnchor($0, $1["key"] as? String ?? "") },
+    "assertAnchorTapped": { try await assertAnchorTapped($0, $1["key"] as? String ?? "", count: $1["count"] as? Int ?? -1) },
     "tapSlot": { try await tapSlot($0, $1["key"] as? String ?? "", index: $1["index"] as? Int ?? 0) },
     "tapSlotCenter": { try await tapSlotCenter($0, $1["key"] as? String ?? "") },
     "swipeSlot": { try await swipeSlot($0, $1) },
@@ -37,8 +39,47 @@ let yamlHostHandlers: [String: YamlHandler] = [
             expected: "unmount it first",
             line: world.step.line)
     }
+    if kind == "anchor" { world.mounts.anchorTaps[key] = nil }
     world.mounts.items.append(item)
     await settleExposure(world)
+}
+
+/// A real tap at the centre of the mounted anchor's host box, delivered to
+/// whatever is on top there (a guide scrim included): UIKit hit-tests it.
+@MainActor private func tapAnchor(_ world: YamlWorld, _ key: String) async throws {
+    _ = try world.sdk
+    guard world.mounts.items.contains(YamlHostMounts.Item(kind: "anchor", key: key)),
+          let window = world.window,
+          let box = YamlWorld.find(in: window, where: { YamlWorld.shownText(of: $0) == "anchor \(key)" }),
+          !box.accessibilityFrame.isEmpty
+    else {
+        throw YamlTestFailure(
+            "no anchor \"\(key)\" is mounted",
+            expected: "a mountAnchor before this step",
+            line: world.step.line)
+    }
+    let f = box.accessibilityFrame
+    try TouchSynthesizer.tap(at: CGPoint(x: f.midX, y: f.midY), in: window)
+    await world.settle()
+}
+
+/// The real taps the mounted anchor's own box counted (see YamlHostHome).
+@MainActor private func assertAnchorTapped(_ world: YamlWorld, _ key: String, count: Int) async throws {
+    guard world.mounts.items.contains(YamlHostMounts.Item(kind: "anchor", key: key)) else {
+        throw YamlTestFailure(
+            "no anchor \"\(key)\" is mounted",
+            expected: "a mountAnchor before this step",
+            line: world.step.line)
+    }
+    await world.settle()
+    let taps = world.mounts.anchorTaps[key] ?? 0
+    guard taps == count else {
+        throw YamlTestFailure(
+            "anchor \"\(key)\" tap count",
+            expected: "\(count)",
+            actual: "\(taps)",
+            line: world.step.line)
+    }
 }
 
 /// Exposure is polled (`ExposureMonitor.interval`, 250 ms), not pushed: lets
