@@ -3,8 +3,9 @@ import Foundation
 /// A handle the app takes while it loads its first screen, so the splash stays up until the app is ready.
 ///
 /// Take it only if the app holds its own launch screen. Call ``finish()`` once the first screen can
-/// draw. The splash then leaves at the later of its own duration and `finish()`, but never waits past
-/// the `maxWait` given to ``DigiaSplash/beginAppLoading(maxWait:)``.
+/// draw. The splash always stays for its own duration (counted from when its content shows). Past that,
+/// it waits for `finish()`, but never longer than the `maxWait` given to
+/// ``DigiaSplash/beginAppLoading(maxWait:)``, counted from its first frame.
 ///
 /// A handle taken after the splash has left is not showing, and its `finish()` does nothing.
 @MainActor
@@ -41,7 +42,9 @@ public final class DigiaSplash {
 
     /// Tells the SDK the app is loading, so the splash stays at least until ``AppLoading/finish()``.
     ///
-    /// The splash leaves at `max(its duration, min(finish, maxWait))`, counted from its first frame.
+    /// The splash leaves at `max(reveal + duration, min(finish, maxWait))`: its duration counts from when
+    /// its content shows and always wins over a shorter `maxWait`; `maxWait` counts from its first frame
+    /// and only caps the extra wait for `finish()`.
     /// `maxWait` is in seconds, at most 10 (a larger value counts as 10, a negative one as 0). With
     /// several calls the lowest `maxWait` wins. Calling it again after `finish()` does not hold again.
     ///
