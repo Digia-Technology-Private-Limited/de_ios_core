@@ -82,8 +82,8 @@ app comes back from the background.
 - It needs iOS 17 or later. On older versions it does nothing.
 - On an iPhone it stays in portrait while it shows, and your app turns to the device after. On iPad it
   follows the window.
-- A video plays muted from the saved file, once, and keeps its last frame. It does not interrupt the
-  user's music.
+- A video plays muted from the saved file and follows its own loop setting: with loop on it repeats,
+  with loop off it plays once and keeps its last frame. It does not interrupt the user's music.
 - An alert from your own app draws below the splash.
 - An app that holds its own launch screen, or loads for a while before its first screen, takes a handle
   so the splash does not leave before the app is ready:
@@ -100,8 +100,9 @@ Task {
 Digia.splash.onDismissed { askForPermissions() }
 ```
 
-The splash leaves at the later of its own duration and `finish()`, but never waits past `maxWait`
-(`beginAppLoading(maxWait: 4)`, in seconds, at most 10). Several calls are fine and the lowest
+The splash always stays for its own duration (counted from when its content shows), even if
+`finish()` comes sooner or `maxWait` is shorter. Past that, it waits for `finish()`, but never longer
+than `maxWait` after its first frame (`beginAppLoading(maxWait: 4)`, in seconds, default and at most 10). Several calls are fine and the lowest
 `maxWait` wins. Call `beginAppLoading` as early as you can; it works before `Digia.initialize`. A
 handle taken after the splash has left is not showing and its `finish()` does nothing. `onDismissed`
 keeps one handler (a new call replaces it, `nil` clears it) and runs once, on the main thread, after the
