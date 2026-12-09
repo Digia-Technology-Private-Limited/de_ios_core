@@ -121,7 +121,10 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     private lazy var actionExecutor = EngageActionExecutor(
         hostActionExecutor: hostActionExecutor
     )
-    var font = DigiaFont()
+    var font: DigiaFont {
+        get { DigiaFont.current }
+        set { DigiaFont.current = newValue }
+    }
     /// Mirrors Android's `ScreenTracker`: the last screen name reported via
     /// `Digia.setCurrentScreen`, forwarded to the active plugin and read into
     /// analytics events (`screenName`).
@@ -512,6 +515,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             return
         }
         self.config = config
+        SplashController.shared.sdkConfigured = true
         // Pending mode (SP10): allowlisted records from here until `activate`
         // below are queued, not lost.
         healthSink.beginPending()

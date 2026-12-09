@@ -256,11 +256,15 @@ final class SplashController {
         return (try? CampaignModel.fromJson(loaded.campaign, designTokens: catalog, devicePlatform: "ios"))?.splashConfig
     }
 
+    /// Set by `SDKInstance.initialize` once it holds a config. Until then nothing here touches
+    /// `SDKInstance.shared`: building it on the cold-start main thread would delay frame 1.
+    var sdkConfigured = false
+
     /// The host's `DigiaConfig` does not exist yet at launch, so the theme mode and font travel with the entry.
     private func applyRenderSettings(_ entry: SplashEntry) {
-        guard SDKInstance.shared.config == nil else { return }
+        guard !sdkConfigured else { return }
         CampaignCanvasTheme.shared.update(entry.themeMode.flatMap(DigiaThemeMode.init(rawValue:)) ?? .auto)
-        SDKInstance.shared.font = DigiaFont(fontFamily: entry.fontFamily)
+        DigiaFont.current = DigiaFont(fontFamily: entry.fontFamily)
     }
 
     func skip(_ why: String) {
@@ -432,7 +436,7 @@ final class SplashController {
     /// Sends what is buffered once the SDK has an analytics service. Called when events are
     /// emitted and when `initialize` has built its services.
     func flushAnalytics() {
-        guard !buffer.isEmpty, let analytics = SDKInstance.shared.services?.analyticsService else { return }
+        guard !buffer.isEmpty, sdkConfigured, let analytics = SDKInstance.shared.services?.analyticsService else { return }
         let pending = buffer
         buffer = []
         for item in pending {

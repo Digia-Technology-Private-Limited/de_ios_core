@@ -47,7 +47,7 @@ let OptionDefaults = TextDefaults(sizePt: 16, weight: 500, color: SurveyTokens.t
 @MainActor
 func surveyFont(size: CGFloat, weight: Int = 400) -> Font {
     Font(
-        SDKInstance.shared.font.resolve(
+        DigiaFont.current.resolve(
             size: Double(size), weight: weight, italic: false
         ))
 }

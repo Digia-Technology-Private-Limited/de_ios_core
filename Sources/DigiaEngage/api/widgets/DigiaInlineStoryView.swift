@@ -306,7 +306,7 @@ private struct StoryCTAButton: View {
         Button(action: action) {
             Text(interpolate(item.ctaText ?? "", context: variables))
                 .font(
-                    Font(SDKInstance.shared.font.resolve(
+                    Font(DigiaFont.current.resolve(
                         size: 16,
                         weight: item.ctaFontWeight,
                         italic: false
