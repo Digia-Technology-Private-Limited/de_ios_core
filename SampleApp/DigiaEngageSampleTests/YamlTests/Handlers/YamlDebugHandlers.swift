@@ -248,7 +248,11 @@ private func severity(of raw: Any?, line: Int) throws -> DigiaLogSeverity {
         last = frame
         return steadyReads >= 3
     }
+    // As tapRow: let the run loop finish laying out the row before the
+    // touch, and deliver the touch's action before the next step.
+    ComponentTestHost.drainRunLoop(for: 0.05)
     try TouchSynthesizer.tap(at: CGPoint(x: last!.midX, y: last!.midY), in: window)
+    ComponentTestHost.drainRunLoop(for: 0.05)
 }
 
 /// A real tap on the title line of the row titled `title`, at its leading
