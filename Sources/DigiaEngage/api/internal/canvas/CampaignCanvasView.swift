@@ -2113,7 +2113,11 @@ struct CampaignCanvasPaintView: View {
                 type: type, angle: angle, centerX: x, centerY: y, radius: radius, start: start,
                 end: end, stops: stops, isDark: isDark)
         case .image(let source, let x, let y, let scale):
-            FocalCanvasImage(source: source, isDark: isDark, fit: "cover", x: x, y: y, scale: scale)
+            // In a splash the background joins the ready gate; elsewhere the member does nothing.
+            SplashGateMember { ready in
+                FocalCanvasImage(
+                    source: source, isDark: isDark, fit: "cover", x: x, y: y, scale: scale, onReady: ready)
+            }
         case .none: Color.clear
         }
     }
