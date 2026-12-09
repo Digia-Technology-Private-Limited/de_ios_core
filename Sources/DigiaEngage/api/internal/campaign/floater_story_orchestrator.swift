@@ -351,6 +351,9 @@ final class FloaterStoryOrchestrator: ObservableObject {
         awaitingArt = true
         DigiaImagePipeline.configureIfNeeded()
         let token = active.token
+        // Read on the main actor: the statics are main-actor isolated, the task closure is not.
+        let loadOptions = MediaImage.loadOptions
+        nonisolated(unsafe) let loadContext = MediaImage.loadContext
         // Each answer, a picture or a failure, counts: the window waits for all of them, not
         // for all of them to succeed.
         Task { [weak self] in
@@ -359,8 +362,8 @@ final class FloaterStoryOrchestrator: ObservableObject {
                     group.addTask {
                         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
                             DigiaImagePipeline.imageManager.loadImage(
-                                with: url, options: MediaImage.loadOptions,
-                                context: MediaImage.loadContext, progress: nil
+                                with: url, options: loadOptions,
+                                context: loadContext, progress: nil
                             ) { _, _, _, _, _, _ in done.resume() }
                         }
                     }

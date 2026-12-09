@@ -85,7 +85,7 @@ struct TabletInlineAndFloaterLayoutTests {
 
     // MARK: - floaterStoryWindowWidth (pins large_screen.swift floaterStoryWindowWidth)
 
-    // Fails if `guard largeScreen` is dropped or the 1.4 factor leaks into the phone branch: phones change.
+    // Fails if `guard largeScreen` is dropped or the large-screen branch leaks into the phone: phones change.
     @Test("a phone keeps the authored fraction of the screen width")
     func phoneFloaterWidthUnchanged() {
         let width = floaterStoryWindowWidth(
@@ -93,20 +93,20 @@ struct TabletInlineAndFloaterLayoutTests {
         #expect(abs(width - 195) < 0.001)
     }
 
-    // Fails if `floaterStoryLargeScreenUpscale` changes: the tablet window stops being 1.4x the design width.
-    @Test("a large screen takes the fraction of 1.4x the design width")
-    func largeScreenFloaterUsesUpscaledDesignWidth() {
+    // Fails if an upscale is reintroduced: the tablet window stops matching Android and Flutter (1.0x).
+    @Test("a large screen takes the fraction of the design width")
+    func largeScreenFloaterUsesDesignWidth() {
         let width = floaterStoryWindowWidth(
             screenWidth: 1024, widthFraction: 0.5, designWidth: 360, largeScreen: true)
-        #expect(abs(width - 360 * 1.4 * 0.5) < 0.001)
+        #expect(abs(width - 360 * 0.5) < 0.001)
     }
 
     // Fails if `min(screenWidth, ...)` is dropped: a narrow large window would get a floater wider than itself.
-    @Test("the grown design width never exceeds the screen")
+    @Test("the design width never exceeds the screen")
     func largeScreenFloaterStaysInsideScreen() {
         let width = floaterStoryWindowWidth(
-            screenWidth: 400, widthFraction: 1, designWidth: 360, largeScreen: true)
-        #expect(abs(width - 400) < 0.001)
+            screenWidth: 300, widthFraction: 1, designWidth: 360, largeScreen: true)
+        #expect(abs(width - 300) < 0.001)
     }
 
     // Fails if `designWidth > 0` is dropped: the window would collapse to zero width.
