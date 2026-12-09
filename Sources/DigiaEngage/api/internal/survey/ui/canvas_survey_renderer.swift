@@ -242,7 +242,7 @@ struct CanvasSurveyPanel: View {
         lastAutoAdvanceKey = key
         autoAdvanceTask?.cancel()
         autoAdvanceTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 250_000_000)
+            try? await SurveyClock.sleep(nanoseconds: 250_000_000)
             if Task.isCancelled { return }
             guard vm.currentNode?.id == node.id else { return }
             SDKInstance.shared.surveyReporter.reportSurveyAnswered(stepId: node.id, answer: ans.toMap())
@@ -267,7 +267,7 @@ struct CanvasSurveyPanel: View {
             while remainingSecs > 0 {
                 if Task.isCancelled { return }
                 let paused = timer.pauseOnNonTimerBlock && (vm.currentBlock?.type.isContent == true)
-                try? await Task.sleep(nanoseconds: paused ? 500_000_000 : 1_000_000_000)
+                try? await SurveyClock.sleep(nanoseconds: paused ? 500_000_000 : 1_000_000_000)
                 if Task.isCancelled { return }
                 if !paused { remainingSecs = max(0, remainingSecs - 1) }
             }
@@ -279,7 +279,10 @@ struct CanvasSurveyPanel: View {
 // Recompute the fade and layout curves from elapsed time on every display frame.
 // Animating a plain @State Double only interpolates the resulting view properties.
 @MainActor
-private final class CanvasSurveyTransitionClock: NSObject, ObservableObject {
+final class CanvasSurveyTransitionClock: NSObject, ObservableObject {
+    /// Number of scene transitions still running. The YAML driver reads it to
+    /// wait a transition out; nothing in production does.
+    static var running = 0
     @Published private(set) var progress = 1.0
     private var displayLink: CADisplayLink?
     private var startedAt: CFTimeInterval = 0
@@ -292,10 +295,12 @@ private final class CanvasSurveyTransitionClock: NSObject, ObservableObject {
         updateProgress(0)
         let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
         displayLink = link
+        Self.running += 1
         link.add(to: .main, forMode: .common)
     }
 
     func stop() {
+        if displayLink != nil { Self.running = max(0, Self.running - 1) }
         displayLink?.invalidate()
         displayLink = nil
         completion = nil

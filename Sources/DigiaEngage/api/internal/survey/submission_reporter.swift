@@ -10,21 +10,28 @@ private let log = DigiaLogger()
 /// `engage/sdk/recordSubmission` endpoint. Fires once per `markSurveyCompleted`.
 typealias SurveySubmissionReporter = SubmissionReporter
 
+/// Carries a JSON-shaped body (plain values only) to the main actor.
+private struct UncheckedBody: @unchecked Sendable {
+    let value: [String: Any]
+    init(_ value: [String: Any]) { self.value = value }
+}
+
 final class SubmissionReporter: @unchecked Sendable {
     private(set) var config: DigiaConfig?
     private let sessionIdProvider: @Sendable () -> String?
     private let lock = NSLock()
 
-    private let networkClient: any NetworkClient
+    /// Persists each submission and sends it until the server takes it.
+    let queue: SubmissionQueue
 
     init(
         config: DigiaConfig? = nil,
         sessionIdProvider: @escaping @Sendable () -> String?,
-        networkClient: any NetworkClient
+        queue: SubmissionQueue
     ) {
         self.config = config
         self.sessionIdProvider = sessionIdProvider
-        self.networkClient = networkClient
+        self.queue = queue
     }
 
     func configure(config: DigiaConfig) {
@@ -56,45 +63,14 @@ final class SubmissionReporter: @unchecked Sendable {
             survey: survey,
             answers: answers,
             startedAt: startedAt,
-            now: Date(),
+            now: SurveyClock.now(),
             userId: userId,
             sessionId: sessionIdProvider()
         )
-        let client = self.networkClient
-        Task.detached { await Self.post(networkClient: client, body: body, campaignKey: campaignKey) }
-    }
-
-    // MARK: - Networking
-
-    private static func post(networkClient: any NetworkClient, body: [String: Any], campaignKey: String) async {
-        guard let url = endpoint() else { return }
-        do {
-            let data = try JSONSerialization.data(withJSONObject: body)
-            let request = NetworkRequest(
-                url: url,
-                method: .post,
-                headers: ["Content-Type": "application/json"],
-                body: data,
-                connectTimeout: 10,
-                readTimeout: 10
-            )
-            let response = try await networkClient.execute(request: request)
-            if !response.isSuccessful {
-                log.e(
-                    "Survey submission post failed (status=\(response.statusCode))",
-                    campaign: campaignKey,
-                    stage: .interaction,
-                    reason: TimelineReason.surveySubmissionFailed,
-                    extras: ["http_status": String(response.statusCode)]
-                )
-            }
-        } catch {
-            log.e("Survey submission post failed", error: error)
-        }
-    }
-
-    private static func endpoint() -> URL? {
-        URL(string: DigiaEndpoints.submission)
+        // Stored, then sent and retried by the queue (decision D7).
+        let queue = self.queue
+        let sendable = UncheckedBody(body)
+        Task { @MainActor in queue.submit(body: sendable.value, campaignKey: campaignKey) }
     }
 
     // MARK: - Body
@@ -156,26 +132,27 @@ final class SubmissionReporter: @unchecked Sendable {
             "title": block.title.text,
         ]
 
-        switch block.type {
-        case .nps, .rating, .number:
+        if block.type == .nps || block.type == .rating || block.type == .number {
             if let n = answer.asNumber() {
                 if n.rounded() == n { obj["value"] = Int(n) } else { obj["value"] = n }
             } else {
                 obj["value"] = answer.values.first ?? ""
             }
-        case .multiSelect, .tierList, .upvote:
+        } else if block.type.isMultiSelect {
             obj["value"] = answer.values
             let labels = answer.values.compactMap { id in
                 block.options.first(where: { $0.id == id })?.label
             }
             if !labels.isEmpty { obj["valueLabel"] = labels }
-        case .singleSelect, .reaction, .thisOrThat:
+        } else if block.type.isChoice {
+            // Single-pick blocks — upvote included — submit one scalar value and
+            // one scalar label, as Android and Flutter do.
             let v = answer.values.first ?? ""
             obj["value"] = v
             if let label = block.options.first(where: { $0.id == v })?.label {
                 obj["valueLabel"] = label
             }
-        default:
+        } else {
             obj["value"] = answer.values.first ?? ""
         }
 

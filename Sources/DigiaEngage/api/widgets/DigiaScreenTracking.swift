@@ -35,8 +35,9 @@ extension UIViewController {
 /// ```
 ///
 /// The screen name reported is the view controller's `restorationIdentifier` or `title` if
-/// set, falling back to its runtime type name. For edge cases where that name isn't the right
-/// one to report, call `digiaScreen(_:)` directly instead.
+/// set; a view controller with neither reports nothing, and the previous screen stays
+/// current. For edge cases where that name isn't the right one to report, call
+/// `digiaScreen(_:)` directly instead.
 @MainActor
 public final class DigiaNavigationScreenObserver: NSObject, UINavigationControllerDelegate {
     public override init() {}
@@ -46,11 +47,14 @@ public final class DigiaNavigationScreenObserver: NSObject, UINavigationControll
         didShow viewController: UIViewController,
         animated: Bool
     ) {
-        let name = Self.screenName(for: viewController)
+        // An unnamed screen reports nothing, as on Flutter and Android: the
+        // previous screen stays current rather than a runtime type name
+        // standing in for it.
+        guard let name = Self.screenName(for: viewController) else { return }
         Digia.setCurrentScreen(name: name)
     }
 
-    static func screenName(for viewController: UIViewController) -> String {
+    static func screenName(for viewController: UIViewController) -> String? {
         if let restorationIdentifier = viewController.restorationIdentifier,
             !restorationIdentifier.isEmpty
         {
@@ -59,6 +63,6 @@ public final class DigiaNavigationScreenObserver: NSObject, UINavigationControll
         if let title = viewController.title, !title.isEmpty {
             return title
         }
-        return String(describing: type(of: viewController))
+        return nil
     }
 }

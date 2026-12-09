@@ -9,6 +9,9 @@ struct ActiveSurveyState: Equatable {
     let token: Int64
     let startedAt: Date
     let variableContext: VariableContext
+    /// The campaign's own `id`, captured at start: a live test's campaign
+    /// leaves `liveTestCampaigns` once the survey is shown, before it completes.
+    var campaignId: String? = nil
 }
 
 /// Holds the active survey. The in-progress answer state lives in the
@@ -24,7 +27,8 @@ final class SurveyOrchestrator: ObservableObject {
     @discardableResult
     func start(
         payload: CEPTriggerPayload,
-        config: SurveyConfigModel
+        config: SurveyConfigModel,
+        campaignId: String? = nil
     ) -> Bool {
         guard !config.nodes.isEmpty, !config.blocks.isEmpty else { return false }
         if state != nil { return false }
@@ -34,11 +38,12 @@ final class SurveyOrchestrator: ObservableObject {
             payload: payload,
             config: config,
             token: tokenCounter,
-            startedAt: Date(),
+            startedAt: SurveyClock.now(),
             variableContext: buildVariableContext(
                 schemas: config.variableSchemas,
                 cepVars: payload.variables
-            )
+            ),
+            campaignId: campaignId
         )
         return true
     }

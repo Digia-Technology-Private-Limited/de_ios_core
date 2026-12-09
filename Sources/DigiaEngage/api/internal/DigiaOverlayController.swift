@@ -22,12 +22,38 @@ final class DigiaOverlayController: ObservableObject {
             nudgeAutoDismissTask?.cancel()
             nudgeAutoDismissTask = nil
             nudgeImpressed = false
+            nudgeCtaDismissStarted = false
         }
     }
     private var nudgeAutoDismissTask: Task<Void, Never>?
     /// Whether this presentation already reported its impression. SwiftUI can run
     /// `onAppear` more than once for one presentation; Viewed is sent once.
     var nudgeImpressed = false
+    /// Whether a CTA tap has started closing the nudge on screen. See `takeNudgeCtaTap`.
+    private var nudgeCtaDismissStarted = false
+
+    /// Takes a tap on one of the nudge's CTAs: `false` once an earlier tap has
+    /// started closing the nudge.
+    ///
+    /// A CTA's actions start only after its tap handler returns, so their dismiss
+    /// lands later, and until then the nudge is on screen and takes taps. A quick
+    /// second tap must report no click and run no action, as on Android and
+    /// Flutter, where the actions run inside the tap handler and a second tap
+    /// finds the nudge already closing. A CTA that leaves the nudge up (a link, a
+    /// copy) takes a tap every time.
+    func takeNudgeCtaTap(_ actions: [EngageAction]) -> Bool {
+        if nudgeCtaDismissStarted { return false }
+        if activeNudge != nil, actions.contains(.dismiss) {
+            nudgeCtaDismissStarted = true
+        }
+        return true
+    }
+
+    /// Test seam: how the auto-dismiss waits out its delay, in nanoseconds.
+    /// `nil` (always, in a shipped app) sleeps on the real clock. Tests set a
+    /// fake clock so they can move time and fire the timer instantly, like
+    /// Flutter's `SDKInstance.waitClockForTesting`.
+    static var autoDismissSleepForTesting: ((UInt64) async throws -> Void)?
     @Published private(set) var activeStoryOverlay: InlineStoryOverlayState?
     /// The classic inline story's own layer (the one `StoryLayer` every story opens in).
     private let storyLayer = StoryLayer()
@@ -42,6 +68,18 @@ final class DigiaOverlayController: ObservableObject {
     func showNudge(_ presentation: DigiaNudgePresentation) {
         withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) {
             activeNudge = presentation
+        }
+        // `@Published` notifies *before* the value lands. When the same turn
+        // already changed other observed state (a live test superseding a
+        // guide, PiP or survey), SwiftUI can flush that pending transaction on
+        // this notification and render the overlay with the old nil nudge,
+        // then never render again: the sheet silently never appears. A second
+        // notice on the next turn makes it re-read. Not sent synchronously:
+        // that would flush this change's own transaction mid-call, before the
+        // caller has finished setting the presentation up.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.activeNudge?.id == presentation.id else { return }
+            self.objectWillChange.send()
         }
     }
 
@@ -82,8 +120,13 @@ final class DigiaOverlayController: ObservableObject {
         guard afterMs > 0 else { return }
         let nanoseconds = UInt64(afterMs) * 1_000_000
         nudgeAutoDismissTask = Task { [weak self] in
-            do { try await Task.sleep(nanoseconds: nanoseconds) }
-            catch { return }
+            do {
+                if let sleep = Self.autoDismissSleepForTesting {
+                    try await sleep(nanoseconds)
+                } else {
+                    try await Task.sleep(nanoseconds: nanoseconds)
+                }
+            } catch { return }
             guard !Task.isCancelled, self?.activeNudge?.id == nudge.id else { return }
             SDKInstance.shared.nudgeOrchestrator.markNudgeDismissed(reason: .autoTimeout)
         }

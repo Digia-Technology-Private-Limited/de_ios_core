@@ -128,6 +128,7 @@ extension SDKInstance {
         snapshot["app_opens"] = appOpens.value
         // Read at each evaluation, so a login or logout counts at once.
         snapshot["identified"] = services?.identityManager.userId != nil
+        if let pinned = deviceFactsForTesting { snapshot.merge(pinned) { $1 } }
         return snapshot
     }
 
@@ -196,8 +197,8 @@ extension SDKInstance {
     func appDidEnterBackground() {
         engine.pause()
         inBackground = true
-        // Held signals are of the app that was on screen.
-        if !engine.isReady { engine.dropHeld() }
+        // Nothing is dropped: a signal held for the campaigns or for the user context
+        // outlives the background and is decided when its hold settles (#211).
     }
 
     func appWillEnterForeground() {
@@ -205,6 +206,8 @@ extension SDKInstance {
         // running first. Rotate here, so a session that timed out ends the waits before
         // this return's app_foregrounded starts its own.
         services?.sessionManager.touch()
+        // A return to the foreground also sends pending survey submissions (D7).
+        if let queue = services?.submissionReporter.queue { Task { await queue.drain() } }
         // Waits keep counting in the background but end only on screen. The
         // clock keeps counting through sleep, so the return reads it directly.
         let wasBackground = inBackground

@@ -103,6 +103,10 @@ final class DecisionEngine {
 
     var isReady: Bool { gate.isOpen }
 
+    /// A user-context fetch is in flight (see ``holdForContext()``). Read by
+    /// the YAML driver to await a `setUserId`; behaviour is unchanged.
+    var isAwaitingContext: Bool { !contextGate.isOpen }
+
     /// The campaigns are loaded: replays the held signals. The user context is
     /// not waited for; see ``holdForContext()``.
     func ready() {
@@ -127,12 +131,6 @@ final class DecisionEngine {
     /// campaigns against the context now held.
     func contextSettled() {
         contextGate.open()
-    }
-
-    /// The app went to the background before ready: drops what was held.
-    func dropHeld() {
-        gate.dropHeld()
-        contextGate.dropHeld()
     }
 
     /// The app left the screen: waits keep counting but do not fire.
@@ -231,7 +229,9 @@ final class DecisionEngine {
             if inSlot {
                 log.d(
                     "Skipped — already in slot \(slotWinner.slot)",
-                    campaign: campaign.campaignKey)
+                    campaign: campaign.campaignKey,
+                    stage: .gating,
+                    extras: ["outcome": "already_in_slot"])
             } else {
                 for candidate in [campaign] + slotWinner.heldBack {
                     reportDefaultedPriority(candidate)

@@ -1880,7 +1880,7 @@ private struct CanvasRemoteLottie: View {
 }
 
 /// A canvas video plays through `MediaVideo` (T3): the authored controls, fit, loop, mute and
-/// autoplay as on `main`, with `MediaVideo`'s still, spinner and "Video failed" box (OD-7), on
+/// autoplay as on `main`, with `MediaVideo`'s still, spinner and "Video couldn't be loaded." box (OD-7), on
 /// every canvas, the story floater's window included (T8 retired its story media engine).
 private struct CanvasVideoRenderer: View {
     let box: CampaignCanvasBox

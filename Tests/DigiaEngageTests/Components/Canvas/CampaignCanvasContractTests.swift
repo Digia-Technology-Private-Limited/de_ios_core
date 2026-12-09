@@ -131,7 +131,9 @@ struct CampaignCanvasContractTests {
             Issue.record("Expected button")
             return
         }
-        #expect(label.spans.isEmpty)
+        // An unlabeled button reads "Button", the fallback Flutter's parser
+        // also applies; a click reports it in cta_label.
+        #expect(label.spans.map(\.text) == ["Button"])
         guard case .fill(let buttonFill) = style else {
             Issue.record("Expected fill style")
             return

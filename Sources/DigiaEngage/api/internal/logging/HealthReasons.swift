@@ -61,6 +61,7 @@ enum HealthReasons {
         "fetch_failed_response",
         "plugin_not_registered",
         "survey_submission_failed",
+        "survey_submission_dropped",
         "media_load_failed",
         // A video's player failed because no hardware decoder was free. Campaignless (the pool
         // knows no campaign), so once per session; it shows how often phones run out of decoders.
@@ -129,6 +130,7 @@ enum HealthReasons {
         "fetch_failed_response": ["http_status"],
         "plugin_not_registered": [],
         "survey_submission_failed": ["http_status"],
+        "survey_submission_dropped": ["reason", "http_status"],
         "media_load_failed": ["media_kind", "cause"],
         "video_decoder_busy": ["device_class", "media_performance_class", "live_players", "replaced"],
         "cep_bridge_unavailable": ["selector"],

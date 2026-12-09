@@ -47,6 +47,14 @@ struct StoryRailState: Equatable {
     var activeIndex: Int? = nil
     var restartGeneration = 0
 
+    /// Test-only: the YAML driver sets this for the whole run so goldens never
+    /// depend on thumbnail playback timing (mirrors Android blanking story
+    /// video TextureViews). Thumbnails stay on their static placeholder.
+    /// Default false: production behaviour unchanged. Set and read on the main
+    /// actor only (the driver sets it at boot/teardown; the rail reads it
+    /// while composing).
+    nonisolated(unsafe) static var thumbnailPlaybackDisabledForTesting = false
+
     var playable: Set<Int> { eligible.subtracting(failed) }
 
     private var turnCandidates: Set<Int> { playable.subtracting(skipped) }
@@ -111,6 +119,7 @@ struct StoryRailState: Equatable {
 
     func decision(index: Int) -> StoryRailDecision {
         let scheduled = playable.contains(index) && activeIndex == index
+            && !Self.thumbnailPlaybackDisabledForTesting
         return StoryRailDecision(
             play: scheduled && lifecycleActive && !overlayVisible && slotVisible,
             repeatWindow: playable.count == 1
@@ -224,6 +233,8 @@ struct StoryRail: View {
     let cardCornerRadius: CGFloat
     let cardSpacing: CGFloat
     let overlayOpen: Bool
+    /// A card's wait when its video fails in a way that may heal (inline: the story default).
+    let fallbackDurationMs: (Int) -> Int
     let onOpen: @MainActor (Int, StoryHandover?) -> Void
 
     @State private var playback: StoryRailState
@@ -241,6 +252,7 @@ struct StoryRail: View {
         cardCornerRadius: CGFloat,
         cardSpacing: CGFloat,
         overlayOpen: Bool,
+        fallbackDurationMs: @escaping (Int) -> Int = { _ in 5000 },
         onOpen: @escaping @MainActor (Int, StoryHandover?) -> Void
     ) {
         self.items = items
@@ -249,6 +261,7 @@ struct StoryRail: View {
         self.cardCornerRadius = cardCornerRadius
         self.cardSpacing = cardSpacing
         self.overlayOpen = overlayOpen
+        self.fallbackDurationMs = fallbackDurationMs
         self.onOpen = onOpen
         _playback = State(initialValue: StoryRailState())
     }
@@ -334,6 +347,7 @@ struct StoryRail: View {
             playing: decision.play,
             repeatWindow: decision.repeatWindow,
             restartGeneration: playback.restartGeneration,
+            fallbackDurationMs: fallbackDurationMs(index),
             onWindowCompleted: { playback = playback.complete(index: index) },
             onFailed: { playback = playback.fail(index: index) },
             onSkipped: { playback = playback.skip(index: index) }
@@ -350,8 +364,9 @@ struct StoryRail: View {
     }
 
     private func settle(_ geometry: StoryRailGeometry) {
-        guard let rail = geometry.rail, !rail.isNull, !rail.isEmpty, !geometry.cards.isEmpty,
-              !viewportBounds.isNull, !viewportBounds.isEmpty else { return }
+        // A null viewport is the rail scrolled off-screen: it still settles, as not visible, so
+        // the playing card pauses (`storyRailVisibility` reads it as `slotVisible: false`).
+        guard let rail = geometry.rail, !rail.isNull, !rail.isEmpty, !geometry.cards.isEmpty else { return }
         let visibility = storyRailVisibility(rail: rail, cards: geometry.cards, viewport: viewportBounds)
         guard visibility.isMateriallyDifferent(from: lastSettledVisibility, retaining: playback.eligible) else { return }
         lastSettledVisibility = visibility

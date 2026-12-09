@@ -225,8 +225,13 @@ enum TimelineReason: String, CaseIterable, DiagnosticReason {
     /// A custom-KV CTA ran with no host handler set.
     case actionHandlerMissing = "action_handler_missing"
 
-    /// The survey answers could not be posted; Digia rejected them.
+    /// One attempt to send a survey submission failed. The submission is kept
+    /// and retried (contract survey-submission.md, "Persistence and retry").
     case surveySubmissionFailed = "survey_submission_failed"
+
+    /// A stored survey submission was given up on; `reason` in extras says why
+    /// (`attempts`, `age`, `capacity`, `http_status`). The answers are lost.
+    case surveySubmissionDropped = "survey_submission_dropped"
 
     /// The pinned string form. Never derive this from the case name.
     var wire: String { rawValue }

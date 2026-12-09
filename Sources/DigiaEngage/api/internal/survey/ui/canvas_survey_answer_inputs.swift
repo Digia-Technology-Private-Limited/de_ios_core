@@ -146,18 +146,20 @@ private struct CanvasSurveyChoiceInputView: View {
             scaleFactor: scaleFactor,
             onTap: {
                 if input.type == .multiSelect {
-                    var values = selected
-                    if values.contains(option.id) {
-                        values.remove(option.id)
+                    // Ordered (tap order), not the Set: a Set's order changes per
+                    // launch, which made answer values/labels nondeterministic.
+                    var values = cappedValues(answer?.values ?? [], maximum: maximumSelections)
+                    if let index = values.firstIndex(of: option.id) {
+                        values.remove(at: index)
                     } else {
-                        values.insert(option.id)
+                        values.append(option.id)
                     }
                     if let maximum = maximumSelections, values.count > maximum {
                         onValidationError(maxSelectionsMessage(maximum))
                         return
                     }
                     onValidationError(nil)
-                    onAnswer(SurveyAnswer(values: Array(values)))
+                    onAnswer(SurveyAnswer(values: values))
                 } else {
                     onValidationError(nil)
                     onAnswer(SurveyAnswer(values: [option.id]))
@@ -923,10 +925,26 @@ private struct ReactionScale: View {
                             .opacity(selected == nil || selected == value ? 1 : 0.45)
                     }
                     .buttonStyle(.plain)
+                    .reactionTestLabel(value)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         }
+    }
+}
+
+private extension View {
+    /// Debug builds only: the face's answer value ("1".."5") as its
+    /// accessibility label and identifier, so automated tests (testkit
+    /// `tapOn: { label: "3" }`) can find a face that shows no text. Release
+    /// builds are unchanged, like `TestView`.
+    @ViewBuilder
+    func reactionTestLabel(_ value: String) -> some View {
+        #if DEBUG
+        self.accessibilityLabel(value).accessibilityIdentifier(value)
+        #else
+        self
+        #endif
     }
 }
 

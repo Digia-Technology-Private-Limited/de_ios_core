@@ -47,7 +47,8 @@ struct DigiaInlineStoryView: View {
             cardHeight: CGFloat(config.card.height),
             cardCornerRadius: CGFloat(config.card.borderRadius),
             cardSpacing: CGFloat(config.card.spacing),
-            overlayOpen: overlayController.activeStoryOverlay != nil
+            overlayOpen: overlayController.activeStoryOverlay != nil,
+            fallbackDurationMs: { [config] _ in config.defaultDuration }
         ) { openStory(at: $0, handover: $1) }
         .environment(\.digiaCampaignKey, payload.campaignKey)
     }
@@ -318,4 +319,10 @@ private struct StoryCTAButton: View {
         .background(Color(hex: item.ctaBackgroundColor) ?? Color(hex: "#4945FF") ?? .blue)
         .clipShape(RoundedRectangle(cornerRadius: CGFloat(item.ctaCornerRadius), style: .continuous))
     }
+}
+
+/// YAML harness seam kept from `main` (#328) so the harness compiles. The shared
+/// `StoryViewer` does not read it yet; always unset in production.
+enum DigiaInlineStoryTiming {
+    @MainActor static var tickSleepForTesting: ((UInt64) async throws -> Void)?
 }

@@ -290,6 +290,8 @@ private struct NudgeButtonView: View {
     }
 
     private func handleTap() {
+        // As `performCanvasAction`: no second tap once one has started closing the nudge.
+        guard SDKInstance.shared.controller.takeNudgeCtaTap(node.actions) else { return }
         if node.isPrimary {
             let action = node.actions.first?.resolved(with: variables)
             SDKInstance.shared.nudgeOrchestrator.emitNudgeClick(
@@ -467,7 +469,7 @@ private struct NudgeCarouselView: View {
 // MARK: - Video
 
 /// The nudge video plays through `MediaVideo` (T3): its still and spinner until the first frame
-/// (OD-7), `main`'s native controls when authored, and `MediaVideo`'s "Video failed" box.
+/// (OD-7), `main`'s native controls when authored, and `MediaVideo`'s "Video couldn't be loaded." box.
 private struct NudgeVideoView: View {
     let node: NudgeVideo
     let canvasMode: Bool
