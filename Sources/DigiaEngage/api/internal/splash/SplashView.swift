@@ -8,8 +8,12 @@ struct SplashView: View {
     @ObservedObject var gate: SplashGateReporter
 
     var body: some View {
+        // The outer reader respects the safe area so it sees the real insets; the inner one ignores it
+        // (which zeroes its own `safeAreaInsets`) to size the canvas full bleed.
+        GeometryReader { outer in
+        let insets = outer.safeAreaInsets
         GeometryReader { geometry in
-            let safe = config.safeAreaMode == .insetContent ? geometry.safeAreaInsets : EdgeInsets()
+            let safe = config.safeAreaMode == .insetContent ? insets : EdgeInsets()
             let safeSize = CGSize(
                 width: max(1, geometry.size.width - safe.leading - safe.trailing),
                 height: max(1, geometry.size.height - safe.top - safe.bottom))
@@ -36,6 +40,7 @@ struct SplashView: View {
             .frame(width: geometry.size.width, height: geometry.size.height)
         }
         .ignoresSafeArea()
+        }
         .environment(\.digiaCampaignKey, campaignKey)
         .environment(\.digiaVariables, nil)
         .environment(\.digiaSplashPlayback, true)
