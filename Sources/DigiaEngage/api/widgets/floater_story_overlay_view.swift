@@ -132,6 +132,13 @@ private struct FloaterStorySessionView: View {
                 : CGRect(
                     x: left + globalOrigin.x, y: top + globalOrigin.y,
                     width: resting.width, height: resting.height
+                ).union(
+                    // The inflated × can reach past a small-margin window's edge, and a host's
+                    // `hitTest` only claims touches inside this rect.
+                    closeHitRect(in: CGRect(
+                        x: left + globalOrigin.x, y: top + globalOrigin.y,
+                        width: resting.width, height: resting.height
+                    )) ?? .null
                 )
             // The window's box in this reader's own space, which is what the shield below and the
             // hero's growing box are both positioned in.
@@ -439,8 +446,27 @@ private struct FloaterStorySessionView: View {
                 .background(Color.black.opacity(0.55))
                 .clipShape(Circle())
         }
-        .padding(.top, config.controls.margin.top)
-        .padding(.trailing, config.controls.margin.right)
+        // Inflated to a 44pt target around the unchanged glyph: a 12pt × is too small to hit
+        // reliably, and a miss falls through to the canvas tap region and opens the game.
+        .frame(width: closeHitSide, height: closeHitSide)
+        .contentShape(Rectangle())
+        .padding(.top, config.controls.margin.top - closeHitInset)
+        .padding(.trailing, config.controls.margin.right - closeHitInset)
+    }
+
+    /// Side of the × glyph's own circle.
+    private var closeVisualSide: CGFloat { config.controls.iconSize * 1.6 }
+    private var closeHitSide: CGFloat { max(44, closeVisualSide) }
+    private var closeHitInset: CGFloat { (closeHitSide - closeVisualSide) / 2 }
+
+    /// The ×'s inflated tap box for a window at `activeRect`, which may extend past it.
+    private func closeHitRect(in activeRect: CGRect) -> CGRect? {
+        guard config.controls.showClose else { return nil }
+        return CGRect(
+            x: activeRect.maxX - config.controls.margin.right - closeVisualSide - closeHitInset,
+            y: activeRect.minY + config.controls.margin.top - closeHitInset,
+            width: closeHitSide, height: closeHitSide
+        )
     }
 
     // MARK: - Interaction
@@ -608,15 +634,7 @@ private struct FloaterStorySessionView: View {
 
     /// The × button's box, so the shield's tap does not also fire when the × is tapped.
     private func closeButtonRects(activeRect: CGRect) -> [CGRect] {
-        guard config.controls.showClose else { return [] }
-        let size = config.controls.iconSize * 1.6
-        return [
-            CGRect(
-                x: activeRect.maxX - config.controls.margin.right - size,
-                y: activeRect.minY + config.controls.margin.top,
-                width: size, height: size
-            )
-        ]
+        closeHitRect(in: activeRect).map { [$0] } ?? []
     }
 }
 
