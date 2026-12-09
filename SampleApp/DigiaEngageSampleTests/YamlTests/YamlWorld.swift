@@ -1495,6 +1495,10 @@ final class YamlHostMounts: ObservableObject {
     /// Whether the whole host is transparent (alpha 0 that keeps layout).
     @Published var transparent = false
 
+    /// Real taps each mounted anchor's own box received (`assertAnchorTapped`),
+    /// counted by the box's tap handler. Reset when the anchor is mounted.
+    var anchorTaps: [String: Int] = [:]
+
     func slotMounted(_ key: String) -> Bool {
         items.contains(Item(kind: "slot", key: key)) || belowFold.contains(Item(kind: "slot", key: key))
     }
@@ -1574,7 +1578,10 @@ struct YamlHostHome: View {
                 .accessibilityIdentifier("slot:\(item.key)")
         } else {
             DigiaAnchor(anchorKey: item.key) {
+                // The app's own tap handler counts the taps that reach it (assertAnchorTapped).
                 Text("anchor \(item.key)").font(.custom("Roboto", size: 14)).frame(maxWidth: .infinity, minHeight: 40, maxHeight: 40, alignment: .topLeading)
+                    .contentShape(Rectangle())
+                    .onTapGesture { mounts.anchorTaps[item.key, default: 0] += 1 }
             }
         }
     }
