@@ -165,7 +165,7 @@ class YamlTestkitURLProtocol: URLProtocol {
         return start ..< end + 1
     }
 
-    private static func mimeType(_ url: URL) -> String {
+    fileprivate static func mimeType(_ url: URL) -> String {
         switch url.pathExtension.lowercased() {
         case "mp4", "m4v": return "video/mp4"
         case "mov": return "video/quicktime"
@@ -196,7 +196,11 @@ class YamlTestkitURLProtocol: URLProtocol {
 ///   or when it asks for any byte this origin already sent for that URL (the
 ///   SDK fetching it again). A request for bytes never sent before continues
 ///   the URL's download: AVFoundation reads a video as a two-byte probe and
-///   then the rest, two requests for one download.
+///   then the rest, two requests for one download. A request after the
+///   origin broke off that URL's answer is a new download: the SDK trying again.
+/// - A URL whose query has `breakoff` breaks off its first answer that runs
+///   to the end of the file: half of it arrives, then the connection is
+///   lost, as Android's `YamlVideoFake` does. Every later answer is whole.
 /// - While `hold` is set (`stallVideos`) no answer leaves, as against a
 ///   stalled origin; releasing answers every waiting request in order.
 final class YamlTestkitVideoURLProtocol: YamlTestkitURLProtocol {
@@ -204,6 +208,10 @@ final class YamlTestkitVideoURLProtocol: YamlTestkitURLProtocol {
     private static var downloads: [String] = []
     /// Per URL, the byte ranges this origin has sent.
     private static var sent: [String: [Range<Int>]] = [:]
+    /// The `breakoff` URLs whose answer this origin already broke off.
+    private static var brokeOff: Set<String> = []
+    /// The URLs whose last answer broke off: their next request is a new download.
+    private static var retryPending: Set<String> = []
     private static var holding = false
     private static var waiting: [(YamlTestkitVideoURLProtocol, Thread)] = []
 
@@ -216,6 +224,8 @@ final class YamlTestkitVideoURLProtocol: YamlTestkitURLProtocol {
         lock.withLock {
             downloads.removeAll()
             sent.removeAll()
+            brokeOff.removeAll()
+            retryPending.removeAll()
         }
     }
 
@@ -236,7 +246,9 @@ final class YamlTestkitVideoURLProtocol: YamlTestkitURLProtocol {
         let url = request.url?.absoluteString ?? ""
         let asked = Self.askedRange(request.value(forHTTPHeaderField: "Range"))
         let held: Bool = Self.lock.withLock {
-            if let previous = Self.sent[url] {
+            if Self.retryPending.remove(url) != nil {
+                Self.downloads.append(url)
+            } else if let previous = Self.sent[url] {
                 if previous.contains(where: { $0.overlaps(asked) }) { Self.downloads.append(url) }
             } else {
                 Self.downloads.append(url)
@@ -255,9 +267,39 @@ final class YamlTestkitVideoURLProtocol: YamlTestkitURLProtocol {
     @objc private func serveNow() {
         if let url = request.url, let size = Self.assetSize(url) {
             let served = Self.byteRange(request.value(forHTTPHeaderField: "Range"), total: size) ?? 0 ..< size
-            Self.lock.withLock { Self.sent[url.absoluteString, default: []].append(served) }
+            let breaks: Bool = Self.lock.withLock {
+                let breaks = url.query?.contains("breakoff") == true && served.upperBound == size
+                    && served.count > 2 && Self.brokeOff.insert(url.absoluteString).inserted
+                if breaks { Self.retryPending.insert(url.absoluteString) }
+                let sentEnd = breaks ? served.lowerBound + served.count / 2 : served.upperBound
+                Self.sent[url.absoluteString, default: []].append(served.lowerBound ..< sentEnd)
+                return breaks
+            }
+            if breaks {
+                breakOff(url: url, range: served, total: size)
+                return
+            }
         }
         super.startLoading()
+    }
+
+    /// Announces `range` of the asset, sends its first half and loses the connection.
+    private func breakOff(url: URL, range: Range<Int>, total: Int) {
+        let relative = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard let file = FixtureLoader.workspaceURL()?
+            .appendingPathComponent("testkit/mock-server").appendingPathComponent(relative),
+            let data = try? Data(contentsOf: file)
+        else { return }
+        var headers = [
+            "Content-Type": Self.mimeType(url), "Accept-Ranges": "bytes", "Content-Length": "\(range.count)",
+        ]
+        let partial = request.value(forHTTPHeaderField: "Range") != nil
+        if partial { headers["Content-Range"] = "bytes \(range.lowerBound)-\(range.upperBound - 1)/\(total)" }
+        let response = HTTPURLResponse(
+            url: url, statusCode: partial ? 206 : 200, httpVersion: "HTTP/1.1", headerFields: headers)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: data.subdata(in: range.lowerBound ..< range.lowerBound + range.count / 2))
+        client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
     }
 
     /// The bytes a `Range` header asks for, open ends unbounded; the whole resource with none.
