@@ -28,6 +28,10 @@ final class SplashWindow {
             window.backgroundColor = .black
         } else if case .solid = config.canvas.background {
             window.backgroundColor = background
+        } else if case .image = config.canvas.background {
+            // An image background waits in the ready gate: an opaque theme fill keeps the live app from
+            // showing through while it decodes.
+            window.backgroundColor = Self.imageFill(scene: scene)
         }
         self.window = window
         if let scene { orientation = SplashOrientation.lockIfPhone(scene: scene, excluding: window) }
@@ -45,6 +49,12 @@ final class SplashWindow {
         guard let color else { return nil }
         let system: ColorScheme = (scene?.traitCollection.userInterfaceStyle ?? .light) == .dark ? .dark : .light
         return UIColor(CampaignCanvasTheme.shared.color(color, isDark: CampaignCanvasTheme.shared.isDark(system)))
+    }
+
+    /// White, or black in dark: the opaque fill behind an image background.
+    private static func imageFill(scene: UIWindowScene?) -> UIColor {
+        let system: ColorScheme = (scene?.traitCollection.userInterfaceStyle ?? .light) == .dark ? .dark : .light
+        return CampaignCanvasTheme.shared.isDark(system) ? .black : .white
     }
 
     /// One status bar style for the whole splash: light icons on a dark background, dark icons on a light
