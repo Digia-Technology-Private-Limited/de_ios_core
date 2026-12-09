@@ -158,7 +158,13 @@ private func severity(of raw: Any?, line: Int) throws -> DigiaLogSeverity {
     } else {
         data = "{}"
     }
-    try world.network.emitSse(event: event, data: data, line: world.step.line)
+    if let loopback = world.loopback {
+        // Over the socket: wait for the stream the switch opened to reach the server.
+        try await world.waitUntil("an open live-test stream", timeout: 10) { loopback.openStreamCount > 0 }
+        await loopback.emit(event: event, data: data)
+    } else {
+        try world.network.emitSse(event: event, data: data, line: world.step.line)
+    }
     await world.settle()
 }
 

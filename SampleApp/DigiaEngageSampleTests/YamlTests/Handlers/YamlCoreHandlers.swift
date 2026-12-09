@@ -32,6 +32,13 @@ let yamlCoreHandlers: [String: YamlHandler] = [
             expected: known.sorted().joined(separator: ", "),
             line: world.step.line)
     }
+    let networkMode = args["network"] as? String ?? "fake"
+    if networkMode != "fake" && networkMode != "real" {
+        throw YamlTestFailure(
+            "unknown network \"\(networkMode)\"",
+            expected: "fake or real",
+            line: world.step.line)
+    }
     try await world.bootForTest(
         clearState: args["clearState"] as? Bool ?? false,
         mountPhone: host == "phone",
@@ -41,7 +48,8 @@ let yamlCoreHandlers: [String: YamlHandler] = [
         waitForReady: args["waitForReady"] as? Bool ?? true,
         device: device,
         withCep: args["cep"] as? Bool ?? true,
-        wrapper: args["wrapper"] as? String)
+        wrapper: args["wrapper"] as? String,
+        realNetwork: networkMode == "real")
 }
 
 /// The host calls initialize again in the same process, as after a failed

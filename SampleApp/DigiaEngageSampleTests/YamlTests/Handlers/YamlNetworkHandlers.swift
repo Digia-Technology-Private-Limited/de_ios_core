@@ -116,6 +116,14 @@ let yamlNetworkHandlers: [String: YamlHandler] = [
             expected: "count, lastBody, lastHeaders and/or contains",
             line: world.step.line)
     }
+    if world.loopback != nil {
+        // Over a real socket a request may still be on its way to the
+        // server: give it a moment to arrive (counts only ever grow).
+        let want = count ?? 1
+        try? await world.waitUntil("\(endpoint) to reach the server", timeout: 2) {
+            world.network.logSnapshot(from: world.apiBaseline).filter { $0.endpoint == endpoint }.count >= want
+        }
+    }
     let sent = world.network.logSnapshot(from: world.apiBaseline)
         .filter { $0.endpoint == endpoint }
     if let count, sent.count != count {

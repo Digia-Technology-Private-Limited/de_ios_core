@@ -41,6 +41,9 @@ final class YamlWorld {
     private let campaignBox: YamlCampaignBox
 
     let network: YamlNetworkFake
+    /// The mock API on a real loopback socket while a `network: real`
+    /// launch runs; nil under the in-process fake.
+    var loopback: YamlLoopbackServer?
     let cep: YamlRecordingCep
     let logSink: YamlLogSink
     let platform: RecordingPlatform
@@ -157,7 +160,8 @@ final class YamlWorld {
     /// without `clearState` is a relaunch over the same storage.
     func bootForTest(
         clearState: Bool, mountPhone: Bool, mountTablet: Bool = false, mountHost: Bool = true, background: Bool = false,
-        waitForReady: Bool = true, device: [String: Any]? = nil, withCep: Bool = true, wrapper: String? = nil
+        waitForReady: Bool = true, device: [String: Any]? = nil, withCep: Bool = true, wrapper: String? = nil,
+        realNetwork: Bool = false
     ) async throws {
         let sdk = SDKInstance.shared
         // A relaunch keeps the first launch's host: the contract ignores `host`
@@ -337,8 +341,22 @@ final class YamlWorld {
                                   expected: "URLSessionNetworkClient",
                                   line: step.line)
         }
-        client.overrideForTesting = network
-        network.assembleHeaders = { [weak client] in client?.assembleHeaders(for: $0) ?? $0 }
+        if realNetwork {
+            // The real client sends real HTTP to the loopback server, which
+            // answers from the same rules and log (`network: real`).
+            if loopback == nil {
+                let server = YamlLoopbackServer(network: network)
+                try await server.start()
+                loopback = server
+            }
+            try DigiaEndpoints.setTestRoot(loopback!.root)
+            network.assembleHeaders = nil
+        } else {
+            loopback?.stop()
+            loopback = nil
+            client.overrideForTesting = network
+            network.assembleHeaders = { [weak client] in client?.assembleHeaders(for: $0) ?? $0 }
+        }
         // The survey's waits and now-reads count on the test's clocks too.
         SurveyClock.sleepForTesting = { try await clock.sleep(nanoseconds: $0) }
         SurveyClock.nowForTesting = { Date(timeIntervalSince1970: Double(time.wallMs) / 1000) }
@@ -627,6 +645,8 @@ final class YamlWorld {
         SurveyClock.backdropArmDelayNsForTesting = nil
         clock.cancelAll()
         network.releaseAll()
+        loopback?.stop()
+        loopback = nil
         if sinkAttached {
             sinkAttached = false
             DigiaLogger.unregisterSink(logSink)
@@ -1010,6 +1030,44 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
             }
         }
         return `default`(for: endpoint)
+    }
+
+    /// What the loopback server sends back for a request that crossed the
+    /// socket (`network: real`).
+    enum WireAnswer {
+        /// `fail: network`: the connection is reset.
+        case drop
+        case reply(NetworkResponse)
+        /// The live-test connect stream opens.
+        case stream
+    }
+
+    /// The same rules, log and holds as `execute`, for a request the SDK's
+    /// real client sent over the loopback socket. [headers] are as received.
+    func answerOverWire(url: URL, body: Data?, headers: [String: String]) async -> WireAnswer {
+        beginInFlight()
+        var tracked = true
+        defer { if tracked { endInFlight() } }
+        let (endpoint, _, rule) = decide(url: url, body: body, headers: headers)
+        if let rule {
+            if rule.hang {
+                tracked = false
+                endInFlight()
+                let heldAnswer = await withCheckedContinuation { continuation in
+                    lock.lock()
+                    held[endpoint, default: []].append(continuation)
+                    lock.unlock()
+                }
+                if let heldAnswer { return .reply(heldAnswer) }
+            } else if rule.networkError {
+                return .drop
+            } else if let response = answer(rule) {
+                if endpoint == "liveTestConnect", response.isSuccessful { return .stream }
+                return .reply(response)
+            }
+        }
+        if endpoint == "liveTestConnect" { return .stream }
+        return .reply(`default`(for: endpoint))
     }
 
     /// What an unmocked endpoint answers: the bundle serves the world's
