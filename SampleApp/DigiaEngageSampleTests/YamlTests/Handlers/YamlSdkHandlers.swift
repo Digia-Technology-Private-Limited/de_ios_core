@@ -99,6 +99,13 @@ let yamlSdkHandlers: [String: YamlHandler] = [
         if world.launched { SDKInstance.shared.engine.waits.schedule() }
         await world.settle()
     },
+    "waitRealTime": { world, args in
+        // Real seconds with the main actor free: SDK tasks sleeping on the
+        // real clock (the live-test reconnect backoff) wake and run.
+        let by = (args["by"] as! YamlDuration).milliseconds
+        try? await Task.sleep(nanoseconds: UInt64(max(by, 0)) * 1_000_000)
+        await world.settle()
+    },
     "setTime": { world, args in
         let text = args["time"] as? String ?? ""
         let formatter = ISO8601DateFormatter()
