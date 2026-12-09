@@ -4,6 +4,10 @@ import UIKit
 
 /// Creates all Digia Engage fonts from the host-configured family.
 struct DigiaFont {
+    /// The font every renderer resolves with. Lives here, not on `SDKInstance`, so the
+    /// pre-initialize splash can set and read it without constructing `SDKInstance.shared`.
+    @MainActor static var current = DigiaFont()
+
     private let family: String?
 
     init(fontFamily: String? = nil) {
@@ -180,5 +184,5 @@ private extension Comparable {
 /// `Text`; never `Font.system` / dynamic-type styles.
 @MainActor
 func digiaFont(size: CGFloat, weight: Int = 400) -> Font {
-    Font(SDKInstance.shared.font.resolve(size: Double(size), weight: weight, italic: false))
+    Font(DigiaFont.current.resolve(size: Double(size), weight: weight, italic: false))
 }

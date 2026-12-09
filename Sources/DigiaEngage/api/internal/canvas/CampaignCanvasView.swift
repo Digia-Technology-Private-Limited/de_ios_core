@@ -1313,7 +1313,7 @@ private struct CampaignCanvasTextView: View {
                 colorOverride ?? span.color.map {
                     UIColor(CampaignCanvasTheme.shared.color($0, isDark: isDark))
                 } ?? baseColor
-            let font = SDKInstance.shared.font.resolve(
+            let font = DigiaFont.current.resolve(
                 size: Double(typography?.fontSize ?? baseTypography.fontSize ?? 16),
                 weight: typography?.fontWeight ?? baseTypography.fontWeight ?? 400,
                 italic: span.italic,

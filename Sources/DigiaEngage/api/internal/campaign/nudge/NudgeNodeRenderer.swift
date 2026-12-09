@@ -103,7 +103,7 @@ private struct NudgeTextView: View {
     }
 
     private func runAttributes(_ style: NudgeSpanStyle?) -> [NSAttributedString.Key: Any] {
-        let font = SDKInstance.shared.font.resolve(
+        let font = DigiaFont.current.resolve(
             size: Double(style?.fontSize ?? node.fontSize),
             weight: style?.fontWeight ?? node.fontWeight,
             italic: style?.italic ?? false
@@ -259,7 +259,7 @@ private struct NudgeButtonView: View {
         Button(action: handleTap) {
             Text(interpolate(node.label, context: variables))
                 .font(
-                    Font(SDKInstance.shared.font.resolve(
+                    Font(DigiaFont.current.resolve(
                         size: Double(node.fontSize), weight: node.fontWeight, italic: false
                     ))
                 )

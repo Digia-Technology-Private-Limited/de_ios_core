@@ -186,7 +186,7 @@ struct MediaVideoFailedBox: View {
             Image(systemName: "exclamationmark.triangle")
                 .font(.system(size: 28))
             Text("Video couldn't be loaded.")
-                .font(Font(SDKInstance.shared.font.resolve(size: 13, weight: 400, italic: false)))
+                .font(Font(DigiaFont.current.resolve(size: 13, weight: 400, italic: false)))
         }
         .foregroundStyle(.white)
     }
