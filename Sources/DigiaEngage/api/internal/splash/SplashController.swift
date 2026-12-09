@@ -211,7 +211,7 @@ final class SplashController {
         timeline?.firstDraw(at: clock())
         log.i(
             "Splash shown (id=\(current?.id ?? ""), windowToFirstFrameMs=\(sinceWindowMs))",
-            campaign: current?.key, stage: .render, reason: TimelineReason.splashShown,
+            campaign: current?.key, stage: .render, reason: TimelineReason.splashShown, presentationId: current?.impressionId,
             extras: ["window_to_first_frame_ms": String(sinceWindowMs)])
         if let ctx = current, !ctx.isTest { emit(SplashEvent.Viewed(), ctx, at: Date()) }
         gate.markDrawn()
@@ -230,7 +230,7 @@ final class SplashController {
         let waitMs = now - drawn
         log.i(
             "Splash content shown (reason=\(reason.rawValue), waitMs=\(waitMs))",
-            campaign: ctx.key, stage: .render, reason: TimelineReason.splashContentShown,
+            campaign: ctx.key, stage: .render, reason: TimelineReason.splashContentShown, presentationId: ctx.impressionId,
             extras: ["reason": reason.rawValue, "waitMs": String(waitMs)])
         reporter?.reveal()
         schedule()
@@ -347,7 +347,7 @@ final class SplashController {
         let dwell = Int64(max(0, clock() - (firstDrawClockMs ?? clock())))
         log.i(
             "Splash dismissed (reason=\(reason.rawValue), dwellMs=\(dwell))",
-            campaign: ctx.key, stage: .render, reason: TimelineReason.splashDismissed,
+            campaign: ctx.key, stage: .render, reason: TimelineReason.splashDismissed, presentationId: ctx.impressionId,
             extras: ["reason": reason.rawValue, "dwell_ms": String(dwell)])
         if !ctx.isTest { emit(SplashEvent.Dismissed(dismissReason: reason.rawValue, dwellMs: dwell), ctx, at: Date()) }
         guard #available(iOS 17, *), let window = splashWindow as? SplashWindow else {
@@ -366,7 +366,7 @@ final class SplashController {
     private func abandon(why: String) {
         guard phase == .showing || phase == .leaving else { return }
         log.w("Splash abandoned (why=\(why))", campaign: current?.key, stage: .render,
-              reason: TimelineReason.splashAbandoned, extras: ["why": why])
+              reason: TimelineReason.splashAbandoned, presentationId: current?.impressionId, extras: ["why": why])
         let immediate = current?.immediateTest ?? false
         phase = .done
         if #available(iOS 17, *) { (splashWindow as? SplashWindow)?.detach() }
