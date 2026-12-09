@@ -15,14 +15,20 @@ final class SplashWindow {
     func present(
         config: SplashConfig, campaignKey: String, gate: SplashGateReporter, scene: UIWindowScene?, onFirstDraw: @escaping () -> Void
     ) {
-        let background = Self.backgroundColor(config.canvas.background, scene: scene)
+        // insetSurface keeps the canvas inside the safe areas; the bars around it are opaque black.
+        let background = config.safeAreaMode == .insetSurface
+            ? UIColor.black : Self.backgroundColor(config.canvas.background, scene: scene)
         let hosting = SplashHostingController(
             rootView: SplashView(config: config, campaignKey: campaignKey, gate: gate),
             statusBarStyle: Self.statusBarStyle(for: background), onFirstDraw: onFirstDraw)
         let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: UIScreen.main.bounds)
         window.windowLevel = .normal + 1
         window.rootViewController = hosting
-        if case .solid = config.canvas.background { window.backgroundColor = background }
+        if config.safeAreaMode == .insetSurface {
+            window.backgroundColor = .black
+        } else if case .solid = config.canvas.background {
+            window.backgroundColor = background
+        }
         self.window = window
         if let scene { orientation = SplashOrientation.lockIfPhone(scene: scene, excluding: window) }
         window.isHidden = false

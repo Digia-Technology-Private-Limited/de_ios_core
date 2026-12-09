@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// The splash canvas: the authored background full bleed, the content inset by the safe areas only
-/// when `safeAreaMode` is `insetContent`, no actions. Sized from the splash window's own bounds, never from the host's key window.
+/// The splash canvas, no actions. `none`: background and content full bleed. `insetContent`: background
+/// full bleed, content inside the safe areas. `insetSurface`: background and content inside the safe
+/// areas, over an opaque black backdrop so the host never shows through the bars. Sized from the splash window's own bounds, never from the host's key window.
 struct SplashView: View {
     let config: SplashConfig
     let campaignKey: String
@@ -13,14 +14,19 @@ struct SplashView: View {
         GeometryReader { outer in
         let insets = outer.safeAreaInsets
         GeometryReader { geometry in
-            let safe = config.safeAreaMode == .insetContent ? insets : EdgeInsets()
+            let safe = config.safeAreaMode == .none ? EdgeInsets() : insets
+            let insetSurface = config.safeAreaMode == .insetSurface
             let safeSize = CGSize(
                 width: max(1, geometry.size.width - safe.leading - safe.trailing),
                 height: max(1, geometry.size.height - safe.top - safe.bottom))
             ZStack {
+                if insetSurface { Color.black }
                 CampaignCanvasBackgroundView(paint: config.canvas.background)
-                    .frame(width: geometry.size.width, height: geometry.size.height)
+                    .frame(
+                        width: insetSurface ? safeSize.width : geometry.size.width,
+                        height: insetSurface ? safeSize.height : geometry.size.height)
                     .clipped()
+                    .padding(insetSurface ? EdgeInsets(top: safe.top, leading: safe.leading, bottom: safe.bottom, trailing: safe.trailing) : EdgeInsets())
                 CampaignCanvasView(
                     canvas: config.canvas,
                     surface: config.surface,
