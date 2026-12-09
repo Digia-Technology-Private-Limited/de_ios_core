@@ -55,6 +55,11 @@ final class SplashHook {
             let window = note.object as? UIWindow
             MainActor.assumeIsolated { self?.windowBecameVisible(window) }
         })
+        // A deferred launch decides at the first of these. `willEnterForeground` comes first, and the
+        // SDK sends `app_opened` from it, so the decision must land before that: see `willEnterForeground()`.
+        observers.append(center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.willEnterForeground() }
+        })
         observers.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.becameActive() }
         })
@@ -71,6 +76,16 @@ final class SplashHook {
             isPlainWindow: type(of: window) == UIWindow.self,
             inBackground: Self.inBackground(window.windowScene))
         handle(outcome, scene: window.windowScene)
+    }
+
+    /// The app is coming to the foreground after a background launch: decide now, before the SDK sends
+    /// `app_opened` and resumes its campaigns. `SDKInstance.appWillEnterForeground()` calls this first
+    /// as well, so the order holds whichever observer runs first. The scene is `.foregroundInactive`
+    /// here, which can already host the splash window. Idempotent: the gate decides once.
+    func willEnterForeground() {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState != .background }
+        handle(gate.becameForeground(), scene: scene)
     }
 
     private func becameActive() {
