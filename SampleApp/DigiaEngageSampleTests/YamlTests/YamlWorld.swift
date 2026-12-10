@@ -41,6 +41,9 @@ final class YamlWorld {
     private let campaignBox: YamlCampaignBox
 
     let network: YamlNetworkFake
+    /// The mock API on a real loopback socket while a `network: real`
+    /// launch runs; nil under the in-process fake.
+    var loopback: YamlLoopbackServer?
     let cep: YamlRecordingCep
     let logSink: YamlLogSink
     let platform: RecordingPlatform
@@ -160,7 +163,8 @@ final class YamlWorld {
     /// without `clearState` is a relaunch over the same storage.
     func bootForTest(
         clearState: Bool, mountPhone: Bool, mountTablet: Bool = false, mountHost: Bool = true, background: Bool = false,
-        waitForReady: Bool = true, device: [String: Any]? = nil, withCep: Bool = true, wrapper: String? = nil
+        waitForReady: Bool = true, device: [String: Any]? = nil, withCep: Bool = true, wrapper: String? = nil,
+        realNetwork: Bool = false
     ) async throws {
         let sdk = SDKInstance.shared
         // A relaunch keeps the first launch's host: the contract ignores `host`
@@ -252,6 +256,8 @@ final class YamlWorld {
             // A fresh install has played no video: `assertVideo` reads this install's starts.
             storyVideos.seen = []
             canvasVideos.seen = []
+            // A fresh install has downloaded no video: `assertMedia` reads this install's requests.
+            YamlTestkitVideoURLProtocol.reset()
             // Fleet-health dedup is per app session, and the sink is a process
             // singleton: a fresh install starts with none seen.
             HealthSink.shared.resetForTest()
@@ -340,8 +346,22 @@ final class YamlWorld {
                                   expected: "URLSessionNetworkClient",
                                   line: step.line)
         }
-        client.overrideForTesting = network
-        network.assembleHeaders = { [weak client] in client?.assembleHeaders(for: $0) ?? $0 }
+        if realNetwork {
+            // The real client sends real HTTP to the loopback server, which
+            // answers from the same rules and log (`network: real`).
+            if loopback == nil {
+                let server = YamlLoopbackServer(network: network)
+                try await server.start()
+                loopback = server
+            }
+            try DigiaEndpoints.setTestRoot(loopback!.root)
+            network.assembleHeaders = nil
+        } else {
+            loopback?.stop()
+            loopback = nil
+            client.overrideForTesting = network
+            network.assembleHeaders = { [weak client] in client?.assembleHeaders(for: $0) ?? $0 }
+        }
         // The survey's waits and now-reads count on the test's clocks too.
         SurveyClock.sleepForTesting = { try await clock.sleep(nanoseconds: $0) }
         SurveyClock.nowForTesting = { Date(timeIntervalSince1970: Double(time.wallMs) / 1000) }
@@ -636,6 +656,8 @@ final class YamlWorld {
         SurveyClock.backdropArmDelayNsForTesting = nil
         clock.cancelAll()
         network.releaseAll()
+        loopback?.stop()
+        loopback = nil
         if sinkAttached {
             sinkAttached = false
             DigiaLogger.unregisterSink(logSink)
@@ -892,10 +914,12 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
     }
 
     /// A fixture asset the mock server does not ship (`does-not-exist.mp4`) is
-    /// asked for over the wire, `https://testkit.local/assets/...`, where
-    /// `YamlTestkitURLProtocol` answers 404 as the mock server does for the
-    /// Android and Flutter players. As a `file://` URL it failed as a transport
-    /// fault instead, which no server would report.
+    /// asked for over the wire, `https://testkit.local/assets/...`, as is
+    /// every fixture video: the SDK's range cache then downloads it through
+    /// `YamlTestkitVideoURLProtocol`, which serves it from disk and logs the
+    /// request, as Android's video fake does. As a `file://` URL a video
+    /// bypassed the cache and a missing asset failed as a transport fault
+    /// instead, which no server would report.
     static func missingAssetsOverTheWire(in text: String, workspace: URL) -> String {
         let placeholder = "{{TESTKIT_ASSET_ORIGIN}}/assets/"
         guard text.contains(placeholder),
@@ -905,7 +929,8 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
         let result = NSMutableString(string: text)
         for match in pattern.matches(in: text, range: NSRange(location: 0, length: result.length)).reversed() {
             let file = result.substring(with: match.range(at: 1))
-            if FileManager.default.fileExists(atPath: assets.appendingPathComponent(file).path) { continue }
+            let isVideo = ["mp4", "mov", "m4v"].contains((file as NSString).pathExtension.lowercased())
+            if !isVideo, FileManager.default.fileExists(atPath: assets.appendingPathComponent(file).path) { continue }
             result.replaceCharacters(in: match.range, with: "https://testkit.local/assets/" + file)
         }
         return result as String
@@ -1020,6 +1045,44 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
             }
         }
         return `default`(for: endpoint)
+    }
+
+    /// What the loopback server sends back for a request that crossed the
+    /// socket (`network: real`).
+    enum WireAnswer {
+        /// `fail: network`: the connection is reset.
+        case drop
+        case reply(NetworkResponse)
+        /// The live-test connect stream opens.
+        case stream
+    }
+
+    /// The same rules, log and holds as `execute`, for a request the SDK's
+    /// real client sent over the loopback socket. [headers] are as received.
+    func answerOverWire(url: URL, body: Data?, headers: [String: String]) async -> WireAnswer {
+        beginInFlight()
+        var tracked = true
+        defer { if tracked { endInFlight() } }
+        let (endpoint, _, rule) = decide(url: url, body: body, headers: headers)
+        if let rule {
+            if rule.hang {
+                tracked = false
+                endInFlight()
+                let heldAnswer = await withCheckedContinuation { continuation in
+                    lock.lock()
+                    held[endpoint, default: []].append(continuation)
+                    lock.unlock()
+                }
+                if let heldAnswer { return .reply(heldAnswer) }
+            } else if rule.networkError {
+                return .drop
+            } else if let response = answer(rule) {
+                if endpoint == "liveTestConnect", response.isSuccessful { return .stream }
+                return .reply(response)
+            }
+        }
+        if endpoint == "liveTestConnect" { return .stream }
+        return .reply(`default`(for: endpoint))
     }
 
     /// What an unmocked endpoint answers: the bundle serves the world's
@@ -1505,6 +1568,10 @@ final class YamlHostMounts: ObservableObject {
     /// Whether the whole host is transparent (alpha 0 that keeps layout).
     @Published var transparent = false
 
+    /// Real taps each mounted anchor's own box received (`assertAnchorTapped`),
+    /// counted by the box's tap handler. Reset when the anchor is mounted.
+    var anchorTaps: [String: Int] = [:]
+
     func slotMounted(_ key: String) -> Bool {
         items.contains(Item(kind: "slot", key: key)) || belowFold.contains(Item(kind: "slot", key: key))
     }
@@ -1584,7 +1651,10 @@ struct YamlHostHome: View {
                 .accessibilityIdentifier("slot:\(item.key)")
         } else {
             DigiaAnchor(anchorKey: item.key) {
+                // The app's own tap handler counts the taps that reach it (assertAnchorTapped).
                 Text("anchor \(item.key)").font(.custom("Roboto", size: 14)).frame(maxWidth: .infinity, minHeight: 40, maxHeight: 40, alignment: .topLeading)
+                    .contentShape(Rectangle())
+                    .onTapGesture { mounts.anchorTaps[item.key, default: 0] += 1 }
             }
         }
     }

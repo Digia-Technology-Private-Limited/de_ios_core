@@ -312,8 +312,11 @@ public enum Digia {
     /// on a region this small apart from empty SwiftUI space, so every tap on the
     /// window fell straight through to the host's own content behind it.
     public static var floaterActiveRect: CGRect? {
-        SDKInstance.shared.floaterOrchestrator.activeRect
-            ?? SDKInstance.shared.floaterStoryOrchestrator.activeRect
+        if let rect = SDKInstance.shared.floaterOrchestrator.activeRect { return rect }
+        // The story window is hidden (and not hit-testable) while a game opens or loads;
+        // the rect must agree, or hosts capture taps on an invisible region.
+        guard !SDKInstance.shared.controller.gameOpen else { return nil }
+        return SDKInstance.shared.floaterStoryOrchestrator.activeRect
     }
 
     /// Sets the authenticated user ID for analytics identity stitching.

@@ -2410,6 +2410,14 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         }
     }
 
+    /// A step's `advanceOnTap` tap inside the cutout: off the last (or only) step it completes
+    /// the guide, as Next there does, never a scrim tap.
+    func advanceGuideFromCutoutTap() {
+        guard let state = guideOrchestrator.state else { return }
+        if !state.hasNext { guideOrchestrator.reportGuideCompletedIfNeeded(state) }
+        advanceGuide()
+    }
+
     func previousGuide() {
         guard let state = guideOrchestrator.state else { return }
         if isLiveTestCepId(state.payload.cepCampaignId),

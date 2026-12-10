@@ -542,6 +542,31 @@ struct GameBridgeTests {
         #expect(codes == ["unsupported", "bad_request", "unsupported"])
     }
 
+    @Test("an http call with a numeric id and a non-object body still reaches the host, body-less")
+    func httpNumericIdAndNonObjectBodyRouteLikeAndroid() throws {
+        let bridge = makeBridge()
+        var scripts: [String] = []
+        var requests: [GameBridgeRequest] = []
+        bridge.onSend = { scripts.append($0) }
+        bridge.onRequest = { requests.append($0) }
+
+        // Android reads `optString("id")` and `optJSONObject("body")`: a number id is its text
+        // and a body that is not an object is no body, never a rejection.
+        bridge.receive(
+            #"{"id":7,"type":"http","payload":{"method":"POST","path":"play","body":"x"}}"#)
+
+        // Guards the removed body guard in `parse` (restoring it drops the call) and
+        // `scalarString` (without it the numeric id is nil and the call drops).
+        #expect(scripts.isEmpty)
+        #expect(requests.count == 1)
+        if case .http(let id, let method, let path, let body) = requests[0] {
+            #expect(id == "7")
+            #expect(method == "POST")
+            #expect(path == "play")
+            #expect(body == nil)
+        } else { Issue.record("request 0 is not http") }
+    }
+
     @Test("a duplicate http id and a ninth in-flight call reply bad_request with health")
     func duplicateHttpIdAndNinthInFlightReject() throws {
         // The cap is pinned as a literal so widening it fails this test.

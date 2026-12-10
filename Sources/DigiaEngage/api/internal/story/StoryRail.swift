@@ -51,9 +51,12 @@ struct StoryRailState: Equatable {
     /// depend on thumbnail playback timing (mirrors Android blanking story
     /// video TextureViews). Thumbnails stay on their static placeholder.
     /// Default false: production behaviour unchanged. Set and read on the main
-    /// actor only (the driver sets it at boot/teardown; the rail reads it
-    /// while composing).
-    nonisolated(unsafe) static var thumbnailPlaybackDisabledForTesting = false
+    /// actor only (the driver sets it at boot/teardown and `playThumbnails`;
+    /// the rail reads it while composing).
+    nonisolated(unsafe) static var thumbnailPlaybackDisabledForTesting = false {
+        // A rail already on screen re-reads it (the driver may flip it mid-test).
+        didSet { NotificationCenter.default.post(name: storyRailTestPlaybackChanged, object: nil) }
+    }
 
     var playable: Set<Int> { eligible.subtracting(failed) }
 
@@ -242,6 +245,8 @@ struct StoryRail: View {
     @State private var viewportBounds = CGRect.null
     @State private var scrollSettleTask: Task<Void, Never>?
     @State private var lastSettledVisibility: StoryRailVisibility?
+    /// Bumped when the test-only playback flag flips, so the cards re-read it. Never in production.
+    @State private var testPlaybackGeneration = 0
     @Environment(\.digiaCampaignKey) private var campaignKey
     @Environment(\.mediaServices) private var services
 
@@ -329,6 +334,9 @@ struct StoryRail: View {
             scheduleSettle(latestGeometry)
         }
         .onChange(of: overlayOpen) { playback = playback.overlayChanged(visible: $0) }
+        .onReceive(NotificationCenter.default.publisher(for: storyRailTestPlaybackChanged)) { _ in
+            testPlaybackGeneration &+= 1
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             playback = playback.lifecycleChanged(active: true)
         }
@@ -339,6 +347,7 @@ struct StoryRail: View {
     }
 
     private func card(index: Int, item: StoryItemConfig) -> some View {
+        _ = testPlaybackGeneration
         let decision = playback.decision(index: index)
         let key = storyPoolKey(namespace: campaignKey, index: index)
         return StoryThumbnail(
@@ -382,6 +391,9 @@ struct StoryRail: View {
         }
     }
 }
+
+/// Posted when `StoryRailState.thumbnailPlaybackDisabledForTesting` changes. Test only.
+let storyRailTestPlaybackChanged = Notification.Name("tech.digia.engage.storyRailTestPlaybackChanged")
 
 private struct StoryRailConfigurationIdentity: Equatable {
     let items: [StoryItemConfig]

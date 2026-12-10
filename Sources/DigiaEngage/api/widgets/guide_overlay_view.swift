@@ -41,6 +41,7 @@ struct GuideOverlayView: View {
                             ? state.steps[state.stepIndex + 1].target.anchorlessTarget?.imageURL
                             : nil,
                         onAdvance: { SDKInstance.shared.advanceGuide() },
+                        onInsideTap: { SDKInstance.shared.advanceGuideFromCutoutTap() },
                         onOutsideTap: { SDKInstance.shared.advanceGuide(completesOnLast: false) },
                         onDismiss: { SDKInstance.shared.guideOrchestrator.dismissGuide() }
                     )
@@ -133,6 +134,8 @@ private struct GuideStepOverlay: View {
     let imageURL: URL?
     let nextImageURL: URL?
     let onAdvance: () -> Void
+    /// A step's `advanceOnTap` tap inside the cutout.
+    let onInsideTap: () -> Void
     let onOutsideTap: () -> Void
     let onDismiss: () -> Void
 
@@ -297,8 +300,8 @@ private struct GuideStepOverlay: View {
                     .position(x: anchorRect.midX, y: anchorRect.midY)
                 }
 
-                // `advanceOnTap` without `passThroughTap`: the cutout absorbs the tap but runs
-                // the outside-tap path. With both, the observer below does it instead.
+                // `advanceOnTap` without `passThroughTap`: the cutout absorbs the tap and advances,
+                // completing off the last step as Next does. With both, the observer below does it.
                 if isSpotlight, advanceOnTap, !passThroughTap, !spotlightHole.isEmpty {
                     Color.clear
                         .frame(width: spotlightHole.width, height: spotlightHole.height)
@@ -309,13 +312,13 @@ private struct GuideStepOverlay: View {
                             )
                         )
                         .position(x: spotlightHole.midX, y: spotlightHole.midY)
-                        .onTapGesture { onOutsideTap() }
+                        .onTapGesture { onInsideTap() }
                 }
 
                 // `advanceOnTap` with `passThroughTap`: the touch reaches the app and still
                 // advances, watched by a recognizer that never claims it.
                 if let passThroughRect, isPresentationReady, advanceOnTap {
-                    GuideCutoutTapObserver(windowRect: passThroughRect, onTap: onOutsideTap)
+                    GuideCutoutTapObserver(windowRect: passThroughRect, onTap: onInsideTap)
                         .frame(width: 0, height: 0)
                 }
 
