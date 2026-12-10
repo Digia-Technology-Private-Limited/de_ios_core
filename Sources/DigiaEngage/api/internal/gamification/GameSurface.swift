@@ -429,14 +429,10 @@ final class GameSurface {
         timing: GameOpenTiming = GameOpenTiming(intentAt: MonotonicClock.nowSeconds())
     ) -> GameOpenRequest {
         let campaignKey = campaign.campaignKey
-        // Resolved once per open (payload value, else user attribute, else fallback), so
+        // Resolved once per open from this payload's CEP values and their fallbacks, so
         // the skin only ever receives finished text in `init`.
-        let variableContext = gameVariableContext(
-            schemas: campaign.variableSchemas, payloadVariables: payload.variables,
-            userAttributes: sdk.services?.userContextManager.resolvedAttributes ?? [:])
-        reportUndeclaredGameTokens(
-            [config.values] + config.slots.map(\.values), context: variableContext,
-            campaignKey: campaignKey)
+        let variableContext = buildVariableContext(
+            schemas: campaign.variableSchemas, cepVars: payload.variables)
         // The funnel counts a shown game: `shown` arms the failure Dismissed,
         // so a game that never displayed reports only its open failure, never
         // a Dismissed without a Viewed.
