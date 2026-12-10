@@ -161,6 +161,8 @@ final class RewardsPageViewController: UIViewController, WKNavigationDelegate, W
         closeButton.addAction(UIAction { [weak self] _ in self?.closePage() }, for: .touchUpInside)
         observe()
         claimGameLayer()
+        // Floater media is owned by orchestrators, so the cover does not stop it.
+        SDKInstance.shared.rewardsPageOpen = true
         startLoad()
     }
 
@@ -284,6 +286,7 @@ final class RewardsPageViewController: UIViewController, WKNavigationDelegate, W
         gameHost = nil
         if let layerToken { GameLayerOwner.release(layerToken) }
         layerToken = nil
+        SDKInstance.shared.rewardsPageOpen = false
         // A game still open falls back to the root cover: have it re-read the gate.
         SDKInstance.shared.controller.objectWillChange.send()
         if Self.current === self { Self.current = nil }

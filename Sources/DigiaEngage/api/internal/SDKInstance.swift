@@ -459,12 +459,19 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         }
     }
 
-    /// Marks the floaters obscured while a nudge, survey or guide is an
-    /// occupant, so none is drawn under it or can be expanded beneath it.
-    /// Mirrors Flutter's `SDKInstance._syncFloatersObscured`.
+    /// True while the full-screen rewards page is open. Set by the page itself
+    /// (`RewardsPageViewController`) and folded into the floaters' obscured state,
+    /// so it composes with an open nudge, survey or guide.
+    var rewardsPageOpen = false {
+        didSet { if rewardsPageOpen != oldValue { syncFloatersObscured() } }
+    }
+
+    /// Marks the floaters obscured while a nudge, survey, guide or the rewards
+    /// page is an occupant, so none is drawn under it or can be expanded beneath
+    /// it. Mirrors Flutter's `SDKInstance._syncFloatersObscured`.
     private func syncFloatersObscured() {
         let blocked = controller.activeNudge != nil || surveyOrchestrator.state != nil
-            || guideOrchestrator.state != nil
+            || guideOrchestrator.state != nil || rewardsPageOpen
         floaterOrchestrator.setObscured(blocked)
         floaterStoryOrchestrator.setObscured(blocked)
     }
