@@ -66,9 +66,9 @@ internal func inlineCanvasMaxWidth(
 /// a portrait phone, whose width is the window's shortest side, so a phone takes it of
 /// the shortest side: the same in portrait and, held in landscape, not of the much wider
 /// screen. On a large screen that fraction is taken of the authored design width instead
-/// (never more than the shortest side), so the window stays the size the author drew on
+/// (never more than the screen width), so the window stays the size the author drew on
 /// a phone rather than scaling with the tablet. A missing or non-positive design width
-/// keeps the shortest-side fraction. Mirrors Android's `floaterStoryWidthBasePx`.
+/// takes the fraction of the screen width. Mirrors Android's `floaterStoryWidthBasePx`.
 internal func floaterStoryWindowWidth(
     screenWidth: CGFloat,
     screenHeight: CGFloat,
@@ -77,8 +77,9 @@ internal func floaterStoryWindowWidth(
     largeScreen: Bool
 ) -> CGFloat {
     let shortestSide = screenHeight > 0 ? min(screenWidth, screenHeight) : screenWidth
-    guard largeScreen, designWidth > 0 else { return shortestSide * widthFraction }
-    return min(shortestSide, designWidth) * widthFraction
+    guard largeScreen else { return shortestSide * widthFraction }
+    guard designWidth > 0 else { return screenWidth * widthFraction }
+    return min(screenWidth, designWidth) * widthFraction
 }
 
 /// Scale of a full-screen canvas. A phone covers the viewport with it. On a

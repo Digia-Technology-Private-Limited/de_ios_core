@@ -78,11 +78,11 @@ struct TabletInlineAndFloaterLayoutTests {
     }
 
     // Fails if `designWidth > 0` is dropped: the window would collapse to zero width.
-    @Test("a missing design width keeps the shortest-side fraction")
+    @Test("a missing design width takes the fraction of the screen width")
     func missingDesignWidthFallsBack() {
         let width = floaterStoryWindowWidth(
             screenWidth: 1024, screenHeight: 768, widthFraction: 0.5, designWidth: 0, largeScreen: true)
-        #expect(abs(width - 384) < 0.001)
+        #expect(abs(width - 512) < 0.001)
     }
 }
 
