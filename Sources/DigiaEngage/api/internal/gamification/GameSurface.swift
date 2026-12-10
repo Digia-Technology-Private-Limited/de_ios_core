@@ -165,7 +165,7 @@ final class GameSurface {
         GamePresenter.open(
             makeGameOpenRequest(
                 file: file, chanceId: chanceId, config: config, campaign: campaign,
-                payload: Self.payload(settle: settle, campaign: campaign),
+                payload: payload(settle: settle, campaign: campaign),
                 userId: Self.storageIdentity(
                     userId: userId,
                     deviceId: sdk.services?.identityManager.deviceId),
@@ -192,7 +192,7 @@ final class GameSurface {
         GamePrewarmer.warmGame(
             makeGameOpenRequest(
                 file: file, chanceId: chanceId, config: config, campaign: campaign,
-                payload: Self.payload(settle: settle, campaign: campaign),
+                payload: payload(settle: settle, campaign: campaign),
                 userId: Self.storageIdentity(
                     userId: userId,
                     deviceId: sdk.services?.identityManager.deviceId),
@@ -230,7 +230,7 @@ final class GameSurface {
                     warm: timing.warm ?? GamePrewarmer.warmKind(campaignKey: campaign.campaignKey),
                     tier: GamePrewarmer.deviceTier(),
                     msElapsed: timing.msElapsed, stage: timing.stage),
-                payload: Self.payload(settle: settle, campaign: campaign))
+                payload: payload(settle: settle, campaign: campaign))
         }
         if case .presentation(let payload, let entry) = settle, entry != .inlineTeaser, entry != .floating {
             settleDirectFailure(payload: payload, reason: reason)
@@ -278,7 +278,7 @@ final class GameSurface {
             }
         case .rewards(let chanceId):
             sdk.events.toDigia(
-                dismissed, payload: Self.rewardsPayload(chanceId: chanceId, campaign: campaign))
+                dismissed, payload: rewardsPayload(chanceId: chanceId, campaign: campaign))
             sdk.gamification.refreshRewards()
             NotificationCenter.default.post(name: .digiaRewardsGameClosed, object: nil)
         }
@@ -383,11 +383,11 @@ final class GameSurface {
         case .rewards(let chanceId):
             sdk.events.toDigia(
                 viewed,
-                payload: Self.rewardsPayload(chanceId: chanceId, campaign: campaign))
+                payload: rewardsPayload(chanceId: chanceId, campaign: campaign))
         }
     }
 
-    private static func payload(settle: GameSettle, campaign: CampaignModel) -> CEPTriggerPayload {
+    private func payload(settle: GameSettle, campaign: CampaignModel) -> CEPTriggerPayload {
         switch settle {
         case .presentation(let payload, _): return payload
         case .rewards(let chanceId): return rewardsPayload(chanceId: chanceId, campaign: campaign)
@@ -397,12 +397,22 @@ final class GameSurface {
     /// The rewards widget has no CEP presentation, so it opens with a
     /// synthetic payload: `rewards:<chanceId>` — impressions dedup by
     /// `cepCampaignId`, so reusing the campaign id would swallow repeat plays.
-    private static func rewardsPayload(
-        chanceId: String, campaign: CampaignModel
+    /// A Digia-managed campaign resolves its variables like a firing would;
+    /// a CEP campaign has no per-firing values here, so it uses its fallbacks.
+    private func rewardsPayload(chanceId: String, campaign: CampaignModel) -> CEPTriggerPayload {
+        Self.rewardsPayload(
+            chanceId: chanceId, campaign: campaign,
+            userAttributes: sdk.services?.userContextManager.resolvedAttributes ?? [:])
+    }
+
+    static func rewardsPayload(
+        chanceId: String, campaign: CampaignModel, userAttributes: [String: String]
     ) -> CEPTriggerPayload {
         CEPTriggerPayload(
             cepCampaignId: "rewards:\(chanceId)",
-            campaignKey: campaign.campaignKey, cepMetadata: [:], variables: nil)
+            campaignKey: campaign.campaignKey, cepMetadata: [:],
+            variables: campaign.rule != nil
+                ? firingVariables(campaign, userAttributes: userAttributes) : nil)
     }
 
     /// `element_id` of the Clicked for a window's first `/play`, and for every later one.
@@ -509,7 +519,7 @@ final class GameSurface {
                     return
                 }
                 self.sdk.events.toDigia(
-                    dismissed("failure"), payload: Self.payload(settle: settle, campaign: campaign))
+                    dismissed("failure"), payload: self.payload(settle: settle, campaign: campaign))
                 // A direct game that displayed and then died ends its
                 // presentation; an entry's teaser stays and is kept or hidden
                 // as after a close.
@@ -539,7 +549,7 @@ final class GameSurface {
                 self.sdk.events.toDigia(
                     GameEvent.Clicked(
                         elementId: op, chanceId: stats.chanceId, actionUrl: actionUrl, entry: entryValue),
-                    payload: Self.payload(settle: settle, campaign: campaign))
+                    payload: self.payload(settle: settle, campaign: campaign))
             },
             onShown: { [weak self] in
                 // A re-sent `ready` counts the impression once.
@@ -557,7 +567,7 @@ final class GameSurface {
             onHttpAnswer: { [weak self] path, request, response in
                 stats.recordHttp(path: path, request: request, response: response)
                 guard let self, path == "play" else { return }
-                let payload = Self.payload(settle: settle, campaign: campaign)
+                let payload = self.payload(settle: settle, campaign: campaign)
                 // Every `/play` is a Digia click: `play` first, `play_again` after.
                 // A Direct game also tells its CEP: the window holds the CEP slot until
                 // it closes, so the click can still land. An entry-opened game's slot is
@@ -604,7 +614,7 @@ final class GameSurface {
                         health: health, op: path,
                         code: GameBridgeError.timeout.rawValue, status: nil,
                         durationMs: durationMs),
-                    payload: Self.payload(settle: settle, campaign: campaign))
+                    payload: self.payload(settle: settle, campaign: campaign))
                 guard shown else { return }
                 self.sdk.events.toDigia(
                     GameOpenFailedEvent(
@@ -614,7 +624,7 @@ final class GameSurface {
                         warm: timing.warm ?? GamePrewarmer.warmKind(campaignKey: campaignKey),
                         tier: GamePrewarmer.deviceTier(),
                         msElapsed: timing.msElapsed, stage: GameOpenTiming.stageReady),
-                    payload: Self.payload(settle: settle, campaign: campaign))
+                    payload: self.payload(settle: settle, campaign: campaign))
             },
             onForeground: { stats.setForeground($0) },
             payload: payload,

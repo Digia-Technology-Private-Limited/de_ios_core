@@ -108,3 +108,37 @@ struct GameVariablesTests {
         #expect(entry.variableSchemas.first?.fallbackValue == "there")
     }
 }
+
+/// A game opened from the rewards page resolves `{{tokens}}` like its campaign's own
+/// firing would: a Digia-managed campaign sees the user's attributes, a CEP one does not.
+@MainActor
+struct RewardsPageGameVariablesTests {
+    private func campaign(managed: Bool) -> CampaignModel {
+        var campaign = CampaignModel(
+            id: "camp-1", campaignKey: "bill_pay_spin", campaignType: "gamification",
+            config: .gamification(
+                GamificationConfig.fromJson([
+                    "skinId": "wheel", "skinVersion": 2,
+                    "bundleUrl": "https://cdn.example.com/skins/wheel/2/index.html",
+                ])!),
+            targetScreenNames: [])
+        campaign.variableSchemas = [
+            VariableSchema(name: "user.first_name", type: "string", fallbackValue: "friend")
+        ]
+        if managed { campaign.rule = .invalid(InvalidRule(reason: .malformedRule, detail: "test")) }
+        return campaign
+    }
+
+    private func greeting(managed: Bool) -> String {
+        let campaign = campaign(managed: managed)
+        let payload = GameSurface.rewardsPayload(
+            chanceId: "ch-1", campaign: campaign, userAttributes: ["first_name": "Asha"])
+        let context = buildVariableContext(
+            schemas: campaign.variableSchemas, cepVars: payload.variables)
+        return interpolate("{{user.first_name}}", context: context)
+    }
+
+    // Fails if the `campaign.rule != nil` gate in `rewardsPayload` is dropped or inverted.
+    @Test func managedCampaignResolvesTheUserAttribute() { #expect(greeting(managed: true) == "Asha") }
+    @Test func cepCampaignKeepsItsFallback() { #expect(greeting(managed: false) == "friend") }
+}
