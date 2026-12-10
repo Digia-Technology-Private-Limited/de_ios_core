@@ -109,3 +109,20 @@ func bindContextVariables(
     }
     return bound
 }
+
+/// The variables a Digia-managed firing hands the campaign: the user's attributes, overlaid
+/// with the `user.` / `event.` context variables the campaign declares (a bound value wins).
+/// Shared by self-triggered firings and a DMC campaign's rewards-page game open.
+func firingVariables(
+    _ campaign: CampaignModel,
+    userAttributes: [String: String],
+    eventProperties: [String: Any] = [:]
+) -> [String: String] {
+    userAttributes.merging(
+        bindContextVariables(
+            campaign.variableSchemas,
+            userAttributes: userAttributes,
+            eventProperties: eventProperties
+        )
+    ) { _, bound in bound }
+}
