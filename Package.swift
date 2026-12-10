@@ -21,9 +21,15 @@ let package = Package(
         .package(name: "DigiaVideoEngine", path: "../media-cache"),
     ],
     targets: [
+        // Objective-C only: the one `+load` that starts the launch splash hook. Swift cannot define it.
+        .target(
+            name: "DigiaEngageSplashLoader",
+            path: "Sources/DigiaEngageSplashLoader"
+        ),
         .target(
             name: "DigiaEngage",
             dependencies: [
+                "DigiaEngageSplashLoader",
                 .product(name: "Lottie", package: "lottie-spm"),
                 .product(name: "SDWebImageSwiftUI", package: "SDWebImageSwiftUI"),
                 .product(name: "SDWebImageSVGCoder", package: "SDWebImageSVGCoder"),

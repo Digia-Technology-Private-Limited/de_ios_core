@@ -70,6 +70,51 @@ try await Digia.initialize(
 )
 ```
 
+### Launch splash
+
+A splash you design in the dashboard shows by itself on a normal cold start, before your first screen.
+There is nothing to call: the SDK installs its hook as your app loads, with no code from you. The
+splash is picked for the current user after `Digia.initialize`, saved on the device with its images,
+Lottie files and video, and shown from that copy on the **next** launch. With nothing saved, nothing
+shows. It also shows when the app was started by a deep link or a notification tap, and never when the
+app comes back from the background.
+
+- It needs iOS 17 or later. On older versions it does nothing.
+- On an iPhone it stays in portrait while it shows, and your app turns to the device after. On iPad it
+  follows the window.
+- A video plays muted from the saved file and follows its own loop setting: with loop on it repeats,
+  with loop off it plays once and keeps its last frame. It does not interrupt the user's music.
+- An alert from your own app draws below the splash.
+- An app that holds its own launch screen, or loads for a while before its first screen, takes a handle
+  so the splash does not leave before the app is ready:
+
+```swift
+let loading = Digia.splash.beginAppLoading()           // default wait cap is 10 s, never more
+// The splash covers your launch screen, so hide yours at once when it shows; otherwise after loading:
+if loading.isSplashShowing { hideMyLaunchScreen() }
+Task {
+    await loadSessionAndConfig()
+    hideMyLaunchScreen()
+    loading.finish()
+}
+Digia.splash.onDismissed { askForPermissions() }
+```
+
+The splash always stays for its own duration (counted from when its content shows), even if
+`finish()` comes sooner or `maxWait` is shorter. Past that, it waits for `finish()`, but never longer
+than `maxWait` after its first frame (`beginAppLoading(maxWait: 4)`, in seconds, default and at most 10). Several calls are fine and the lowest
+`maxWait` wins. Call `beginAppLoading` as early as you can; it works before `Digia.initialize`. A
+handle taken after the splash has left is not showing and its `finish()` does nothing. `onDismissed`
+keeps one handler (a new call replaces it, `nil` clears it) and runs once, on the main thread, after the
+splash phase is over: after the splash leaves, or as soon as the SDK knows none will show (nothing
+saved, iOS below 17). So prompts and onboarding placed there run on every launch. If the phase was
+over before you set a handler, the first handler you set runs once.
+
+Nudges, surveys and campaigns Digia triggers at app open wait until the splash has left, then run in
+the order they arrived. Third-party splash libraries (for example a React Native splash module that
+draws its own window above others) can cover or fight with this splash: hide them once
+`isSplashShowing` turns true.
+
 ### Use the local Test Kit
 
 Keep arbitrary hosts out of production configuration. A debug/noop harness can install a mock

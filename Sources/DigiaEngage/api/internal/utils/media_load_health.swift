@@ -61,6 +61,17 @@ func mediaFailureCause(videoFailure: VideoFailure) -> String? {
 /// Loads a remote Lottie or dotLottie file through the session's HTTP cache.
 /// On failure, returns the health cause from the download's HTTP status.
 func loadLottieSource(_ url: URL) async -> (source: LottieAnimationSource?, failureCause: String?) {
+    // A cached splash plays from its file: no HTTP rules, no network.
+    if url.isFileURL {
+        if url.pathExtension.lowercased() == "lottie" {
+            if let file = try? await DotLottieFile.loadedFrom(filepath: url.path, dotLottieCache: nil) {
+                return (file.animationSource, nil)
+            }
+        } else if let animation = LottieAnimation.filepath(url.path) {
+            return (animation.animationSource, nil)
+        }
+        return (nil, "decode")
+    }
     let session = StatusRecordingLottieSession()
     // A parsed-cache hit would skip HTTP freshness and revalidation checks.
     if url.pathExtension.lowercased() == "lottie" {

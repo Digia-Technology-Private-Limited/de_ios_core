@@ -67,6 +67,9 @@ final class YamlWorld {
     var tabletHost = false
     var bootedOnce = false
 
+    /// The launch splash as the host app sees it (YamlSplashHandlers).
+    let splash = YamlSplash()
+
     /// The test file's stem (`g01_overlay_golden` for
     /// `tests/golden/g01_overlay_golden.yaml`): per-stack goldens are stored
     /// under it. Set by the runner from the test path.
@@ -364,11 +367,14 @@ final class YamlWorld {
         SurveyClock.nowForTesting = { Date(timeIntervalSince1970: Double(time.wallMs) / 1000) }
         SurveyClock.backdropArmDelayNsForTesting = 0
         sdk.captureDelaySleepForTesting = { _ in await Task.yield() }
+        // Splash tests only: a new process for the splash.
+        prepareSplashLaunch(self)
         let pending = preLaunch
         preLaunch = []
         for call in pending { await call() }
         let config = DigiaConfig(apiKey: "test-api-key", fontFamily: GoldenFonts.family, wrapperBinding: wrapper)
         if waitForReady {
+            scheduleSplashSceneConnect(self)
             try await Digia.initialize(config)
             // A failed fetch still settles the state machine (ready with an
             // empty store, or failed): either way the launch goes on, like the
@@ -380,6 +386,7 @@ final class YamlWorld {
         } else {
             let before = network.logSnapshot(from: 0).filter { $0.endpoint == "getCampaigns" }.count
             Task { @MainActor in try? await Digia.initialize(config) }
+            scheduleSplashSceneConnect(self)
             // The customer's order: initialize(), then register() while it runs.
             if withCep { Digia.register(cep) }
             try await waitUntil("the campaign bundle request", timeout: 10) {
@@ -603,6 +610,8 @@ final class YamlWorld {
         onTablet = false
         activeFloaterWindowGeometryOverride = nil
         SDKInstance.shared.resetForTesting()
+        // Splash tests only: the process is gone, and its splash with it.
+        restoreSplashProcess(self)
         launched = false
     }
 
@@ -700,6 +709,7 @@ final class YamlWorld {
             if services.appEventsService?.isDispatching == true { return true }
             if services.sessionReporter.isBusy && !network.isHolding("session") { return true }
         }
+        if splashIsBusy { return true }
         return false
     }
 

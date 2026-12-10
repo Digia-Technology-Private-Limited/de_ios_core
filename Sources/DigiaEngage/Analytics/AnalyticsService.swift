@@ -145,6 +145,28 @@ final class AnalyticsService {
         )
     }
 
+    /// Records a splash event, whose campaign is named explicitly because the campaign store is
+    /// still empty when a cold-start splash shows. `occurredAt` is when it happened, which can be
+    /// well before this call.
+    func captureSplash(
+        _ event: EngageAnalyticsEvent,
+        campaignId: String,
+        campaignKey: String,
+        impressionId: String,
+        occurredAt: Date
+    ) {
+        guard config.enabled else { return }
+        enqueue(
+            eventName: event.eventName,
+            campaignId: campaignId,
+            campaignKey: campaignKey,
+            campaignType: "splash",
+            impressionId: impressionId,
+            properties: event.properties,
+            occurredAt: occurredAt
+        )
+    }
+
     /// Captures one SDK health event for Digia's own fleet diagnostics.
     ///
     /// An ordinary first-party event — same envelope, same queue, same
@@ -235,7 +257,8 @@ final class AnalyticsService {
         campaignType: String?,
         impressionId: String? = nil,
         properties: [String: Any] = [:],
-        isAppEvent: Bool = false
+        isAppEvent: Bool = false,
+        occurredAt: Date? = nil
     ) -> Int {
         let eventId = UUID().uuidString
         sessionManager.touch()
@@ -248,7 +271,7 @@ final class AnalyticsService {
         var payloadMap: [String: Any] = [
             "event_id": eventId,
             "event_name": eventName,
-            "occurred_at": isoNow(),
+            "occurred_at": isoString(occurredAt ?? Date()),
             "anonymous_id": identityManager.deviceId,
             "session_id": sessionManager.sessionId,
         ]
@@ -515,10 +538,10 @@ final class AnalyticsService {
         return max(0, Int(Double(delayMs) + jitter))
     }
 
-    private func isoNow() -> String {
+    private func isoString(_ date: Date) -> String {
         let fmt = ISO8601DateFormatter()
         fmt.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return fmt.string(from: Date())
+        return fmt.string(from: date)
     }
 
     static func buildStaticContext(
