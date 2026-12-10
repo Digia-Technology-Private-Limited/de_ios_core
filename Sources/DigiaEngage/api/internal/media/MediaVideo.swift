@@ -248,6 +248,9 @@ private struct MediaVideoContent: View {
     @State private var inactive = false
     /// The view cannot be seen though it is mounted (`pausesWhenHidden`).
     @State private var hidden = false
+    /// The player's layer (or the controller) has a frame to draw. The OS drops it when the app
+    /// goes to the background, and it is empty again for a moment after the app returns.
+    @State private var layerReady = false
 
     var body: some View {
         let still = MediaVideoStill(thumbnailUrl: video.thumbnailUrl, blurHash: video.blurHash)
@@ -260,14 +263,17 @@ private struct MediaVideoContent: View {
                 if !video.bare {
                     showing.firstFrameShown ? video.groundAfterFirstFrame : mediaVideoBackdrop
                 }
-                if !showing.firstFrameShown {
+                // Also while the layer has nothing to draw after the app returns from the background:
+                // the still, not the black ground, shows through that gap. Not for a bare video,
+                // whose caller owns what shows behind it.
+                if !showing.firstFrameShown || (!video.bare && !layerReady) {
                     video.stillView(still)
                 }
                 // Hidden until the first frame, also with controls: the still shows, not the
                 // controller's black backdrop, and the controls come on top with the frame (OD-7).
                 if let player = showing.player {
                     playerView(player)
-                        .opacity(showing.firstFrameShown ? 1 : 0)
+                        .opacity(showing.firstFrameShown && (video.bare || layerReady) ? 1 : 0)
                 }
                 if showing.showSpinner {
                     ProgressView()
@@ -346,9 +352,15 @@ private struct MediaVideoContent: View {
     @ViewBuilder
     private func playerView(_ player: DigiaVideoPlayer) -> some View {
         if video.showControls {
-            MediaPlayerControllerView(player: player.avPlayer, gravity: video.fit.videoGravity) { showing.frameShown() }
+            MediaPlayerControllerView(player: player.avPlayer, gravity: video.fit.videoGravity) { ready in
+                layerReady = ready
+                if ready { showing.frameShown() }
+            }
         } else {
-            MediaPlayerLayerView(player: player, gravity: video.fit.videoGravity) { showing.frameShown() }
+            MediaPlayerLayerView(player: player, gravity: video.fit.videoGravity) { ready in
+                layerReady = ready
+                if ready { showing.frameShown() }
+            }
         }
     }
 }
@@ -420,11 +432,11 @@ final class MediaVisibilityProbeView: UIView {
 }
 
 /// `main`'s native controls (`AVPlayerViewController`, as canvas and nudge video drew them).
-/// Reports when the video is ready to display, which is the first frame.
+/// Reports when the video is ready to display, which is the first frame, and when it is not again.
 private struct MediaPlayerControllerView: UIViewControllerRepresentable {
     let player: AVPlayer
     let gravity: AVLayerVideoGravity
-    let onReadyForDisplay: () -> Void
+    let onReadyForDisplay: (Bool) -> Void
 
     final class Coordinator {
         var readyObserver: NSKeyValueObservation?
@@ -448,8 +460,8 @@ private struct MediaPlayerControllerView: UIViewControllerRepresentable {
         controller.player = nil
         controller.player = player
         context.coordinator.readyObserver = controller.observe(\.isReadyForDisplay, options: [.initial, .new]) { _, change in
-            guard change.newValue == true else { return }
-            Task { @MainActor in onReadyForDisplay() }
+            guard let ready = change.newValue else { return }
+            Task { @MainActor in onReadyForDisplay(ready) }
         }
     }
 
@@ -462,11 +474,12 @@ private struct MediaPlayerControllerView: UIViewControllerRepresentable {
 
 /// The view's own backing `AVPlayerLayer`, attached to the engine player (`attach(layer:)`, one
 /// per view), so the video animates with the view's frame (PIP and floater expand and collapse).
-/// Reports when that layer is ready to display, which is this view's first frame.
+/// Reports when that layer is ready to display, which is this view's first frame, and when it is
+/// not again.
 private struct MediaPlayerLayerView: UIViewRepresentable {
     let player: DigiaVideoPlayer
     let gravity: AVLayerVideoGravity
-    let onReadyForDisplay: () -> Void
+    let onReadyForDisplay: (Bool) -> Void
 
     func makeUIView(context: Context) -> PlayerLayerView {
         let view = PlayerLayerView()
@@ -489,9 +502,9 @@ final class PlayerLayerView: UIView {
     private var playerLayer: AVPlayerLayer? { layer as? AVPlayerLayer }
     private weak var video: DigiaVideoPlayer?
     private var readyObserver: NSKeyValueObservation?
-    private var onReady: (() -> Void)?
+    private var onReady: ((Bool) -> Void)?
 
-    func apply(player: DigiaVideoPlayer, gravity: AVLayerVideoGravity, onReady: @escaping () -> Void) {
+    func apply(player: DigiaVideoPlayer, gravity: AVLayerVideoGravity, onReady: @escaping (Bool) -> Void) {
         guard let playerLayer else { return }
         self.onReady = onReady
         playerLayer.videoGravity = gravity
@@ -502,8 +515,8 @@ final class PlayerLayerView: UIView {
         // readiness, and so the first frame, is the new item's.
         player.attach(layer: playerLayer)
         readyObserver = playerLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
-            guard layer.isReadyForDisplay else { return }
-            DispatchQueue.main.async { self?.onReady?() }
+            let ready = layer.isReadyForDisplay
+            DispatchQueue.main.async { self?.onReady?(ready) }
         }
     }
 
