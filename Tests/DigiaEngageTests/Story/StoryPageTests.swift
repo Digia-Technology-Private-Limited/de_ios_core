@@ -28,6 +28,12 @@ private final class MuteProbe {
     var muted: Bool?
 }
 
+/// The page the viewer last handed its chrome.
+@MainActor
+private final class PageProbe {
+    var index: Int?
+}
+
 @MainActor
 private final class SilentReporter: StoryViewerReporter {
     func onCompleted(total: Int, timeToCompleteMs: Int64) {}
@@ -166,6 +172,69 @@ struct StoryPageTests {
         let key = storyPoolKey(namespace: MediaStage.campaign, index: 0)
         #expect(await waitUntilMedia { pool.priority(of: key) == .onScreen })
         #expect(await waitUntilMedia { !MediaOrigin.requests(for: video).isEmpty }, "read through the range cache")
+    }
+
+    // Guards `waitThenHandOver()` in `StoryThumbnailVideo.onAppear`: a card whose video never shows
+    // a frame holds the turn for the card's time only (here 1.5 s), then the next card plays. And
+    // `failureWait?.cancel()` in its `onReady`: a card that shows its frame in time is not cut off
+    // by that same wait.
+    @Test("a rail card whose video never shows a frame hands its turn over after the card's time")
+    func railCardThatNeverStartsHandsOverItsTurn() async throws {
+        install()
+        defer { MediaOrigin.end() }
+        let stuck = MediaOrigin.url("rail-stuck.mp4")
+        let good = MediaOrigin.url("rail-next.mp4")
+        MediaOrigin.set(.status(200, Data()), for: stuck, held: true)
+        MediaOrigin.set(.status(200, try testkitAsset("movie.mp4")), for: good)
+        let pool = MediaServices.current.videoPool
+        let items = [stuck, good].map { StoryItemConfig(type: .video, url: $0.absoluteString, duration: nil) }
+
+        let window = MediaStage.mount(StoryRail(
+            items: items, cardWidth: 100, cardHeight: 120, cardCornerRadius: 8, cardSpacing: 8,
+            overlayOpen: false, fallbackDurationMs: { _ in 1_500 }, onOpen: { _, _ in }))
+        defer { ComponentTestHost.unmount(window) }
+
+        #expect(await waitUntilMedia { pool.priority(of: poolKey(0)) == .onScreen }, "the first card has the turn")
+        _ = await waitUntilMedia(timeout: 0.8) { false }
+        #expect(pool.priority(of: poolKey(1)) == nil, "it keeps the turn while its time runs")
+
+        #expect(await waitUntilMedia(timeout: 5) { pool.priority(of: poolKey(1)) == .onScreen }, "then the next card plays")
+        _ = await waitUntilMedia(timeout: 2.2) { false }
+        #expect(pool.priority(of: poolKey(1)) == .onScreen, "and keeps the turn past the card's time, as it showed its frame")
+        #expect(pool.priority(of: poolKey(0)) == nil, "the stuck card does not get it back")
+    }
+
+    // Guards the viewer wiring of `StoryPageClock`'s wait for a first frame: the page's own time
+    // (`item.duration`, here 1 s) and then 0.5 s, and the story is on its next page.
+    @Test("a viewer page whose video never shows a frame is moved past after its page time")
+    func viewerPageThatNeverStartsIsMovedPast() async {
+        install()
+        defer { MediaOrigin.end() }
+        let stuck = MediaOrigin.url("page-stuck.mp4")
+        let next = MediaOrigin.url("page-next.png")
+        MediaOrigin.set(.status(200, Data()), for: stuck, held: true)
+        MediaOrigin.set(.status(200, solidPNG(.red)), for: next)
+        let stories = [
+            StoryItemConfig(type: .video, url: stuck.absoluteString, duration: 1_000),
+            StoryItemConfig(type: .image, url: next.absoluteString, duration: 60_000),
+        ]
+        let probe = PageProbe()
+
+        let window = MediaStage.mount(
+            StoryViewer(entry: StoryViewerEntry(
+                stories: stories, startIndex: 0, restartOnCompleted: false, startMuted: true,
+                defaultDurationMs: 60_000, reporter: SilentReporter(), onDismiss: {}
+            )) { context in
+                let _ = (probe.index = context.index)
+                EmptyView()
+            })
+        defer { ComponentTestHost.unmount(window) }
+
+        #expect(await waitUntilMedia { !MediaOrigin.requests(for: stuck).isEmpty }, "the page asked for its video")
+        _ = await waitUntilMedia(timeout: 0.7) { false }
+        #expect(probe.index == 0, "the page waits for its video within its time")
+
+        #expect(await waitUntilMedia(timeout: 5) { probe.index == 1 }, "then the story moves on")
     }
 
     // Guards `keepPlayersFor: firstFrameShown ? [] : [index - 1, index + 1]` in

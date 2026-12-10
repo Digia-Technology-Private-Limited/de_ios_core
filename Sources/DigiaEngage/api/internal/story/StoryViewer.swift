@@ -231,14 +231,23 @@ func storyPageDurationSeconds(item: StoryItemConfig?, defaultMs: Int) -> TimeInt
     return TimeInterval(ms) / 1_000
 }
 
+extension AVPlayer {
+    /// The player is not getting data: it is buffering, or its item failed (which reads as paused,
+    /// and is what a video held through a network drop looks like). A pause on a healthy item,
+    /// such as an audio interruption, is not waiting.
+    var storyWaitingForData: Bool {
+        timeControlStatus == .waitingToPlayAtSpecifiedRate || currentItem?.status == .failed
+    }
+}
+
 /// One page's timing: an image runs its own time; a video runs on its playhead until it fails,
-/// stalls or loses its player, and then shows its still for the page's own time. Pure, so every
-/// rule is tested on a fake clock.
+/// stalls, loses its player or never shows (see `tick`), and then shows its still for the page's
+/// own time. Pure, so every rule is tested on a fake clock.
 struct StoryPageClock: Equatable {
     /// A video that shows no playhead movement for this long after its first frame, while its
-    /// player is playing, is given up on (`main`'s 10 s inline watchdog). Buffering or a pause the
-    /// player did not choose (an audio interruption) is not a stall. A stall is a transport fault,
-    /// so it reports no health.
+    /// player is playing, is given up on (`main`'s 10 s inline watchdog). A pause the player did
+    /// not choose (an audio interruption) is not a stall; buffering is limited by the page's own
+    /// time instead (see `tick`). A stall is a transport fault, so it reports no health.
     static let stallLimit: TimeInterval = 10
 
     /// How long a page whose video failed for good stays up before the story moves on.
@@ -247,19 +256,24 @@ struct StoryPageClock: Equatable {
     let isVideo: Bool
     /// The page's own time, nil to move on at once.
     let authoredDuration: TimeInterval?
-    /// The video failed for good (it reported health): the page is skipped at once.
+    /// The video failed for good (it reported health), or showed nothing for the page's own time:
+    /// the page is skipped at once.
     private(set) var broken = false
     /// The time the page runs once it runs its own: the authored time, or the short skip of a
     /// broken video.
     var duration: TimeInterval? { broken ? Self.brokenVideoTime : authoredDuration }
     private(set) var pageTimer = StoryPageTimer()
     private var stallTimer = StoryPageTimer()
+    /// How long the video has shown nothing new: before its first frame, or while it buffers.
+    private var waitTimer = StoryPageTimer()
     private(set) var videoProgress: Double = 0
     private var lastVideoProgress: Double = 0
     private(set) var firstFrameShown = false
     private(set) var gaveUp = false
     /// The player is playing (`timeControlStatus == .playing`): only then can it stall.
     var playerPlaying = false
+    /// The player is waiting for data (`AVPlayer.storyWaitingForData`).
+    var playerBuffering = false
 
     init(isVideo: Bool, duration: TimeInterval?, now: TimeInterval) {
         self.isVideo = isVideo
@@ -292,7 +306,9 @@ struct StoryPageClock: Equatable {
         pageTimer.reset(now: now)
     }
 
-    /// One tick. True when the page is over.
+    /// One tick. True when the page is over. A video that shows no first frame, or buffers, for
+    /// the page's own time is given up on like one that failed for good: the engine's own give-up
+    /// on a stall is not relied on, and this is what keeps the story moving.
     mutating func tick(now: TimeInterval, running: Bool) -> Bool {
         if !runsOwnTime {
             if videoProgress > lastVideoProgress + 0.0001 {
@@ -301,6 +317,16 @@ struct StoryPageClock: Equatable {
             }
             stallTimer.tick(now: now, running: running && firstFrameShown && playerPlaying)
             if stallTimer.elapsed >= Self.stallLimit { giveUp(now: now) }
+            // A held or backgrounded stretch does not count; a frame or a resumed playhead starts over.
+            if !firstFrameShown || playerBuffering {
+                waitTimer.tick(now: now, running: running)
+            } else {
+                waitTimer.reset()
+            }
+            // A page with no time of its own (nil) has no limit to give up at.
+            if let authoredDuration, waitTimer.elapsed >= authoredDuration {
+                giveUp(now: now, broken: true)
+            }
             return false
         }
         pageTimer.tick(now: now, running: running)
@@ -598,8 +624,14 @@ struct StoryViewer<Chrome: View>: View {
                 clock.videoMoved(to: player.currentTime().seconds / duration)
             }
             clock.playerPlaying = player.timeControlStatus == .playing
+            clock.playerBuffering = player.storyWaitingForData
         }
-        if clock.tick(now: StoryPageTimer.clock, running: running) { next() }
+        let gaveUp = clock.gaveUp
+        let over = clock.tick(now: StoryPageTimer.clock, running: running)
+        // The clock gave up on a video that never showed or stalled: like a failure, its page no
+        // longer waits on the player.
+        if clock.gaveUp, !gaveUp { pageHoldsItsPlayer() }
+        if over { next() }
     }
 
     /// The current video cannot play (it failed, or lost its player): its still stays and the

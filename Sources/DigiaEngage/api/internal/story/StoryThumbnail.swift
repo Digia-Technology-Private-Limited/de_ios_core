@@ -181,7 +181,8 @@ struct StoryVideoSurface: View {
 }
 
 private let storyRailPollInterval: UInt64 = 100_000_000
-/// A playing card whose playhead does not move for this long (buffering excepted) is given up on.
+/// A playing card whose playhead does not move for this long is given up on. Buffering is limited
+/// by the card's own time instead (`StoryThumbnailVideo.startDriver`).
 private let storyRailStallLimit: TimeInterval = 10
 private let storyRailSeekRevealTolerance: Int64 = 250
 
@@ -231,6 +232,7 @@ private struct StoryThumbnailVideo: View {
             bare: true,
             startMs: authoredStartMs,
             onReady: { ready in
+                failureWait?.cancel()
                 player = ready
                 startDriver(ready)
             },
@@ -254,6 +256,11 @@ private struct StoryThumbnailVideo: View {
         .onAppear {
             gone = false
             startMs = authoredStartMs
+            // A video that shows no first frame within the card's time is handed over like one
+            // that failed and may heal. The first frame (`onReady`) ends this wait.
+            if storyThumbnailFailureWaitMs(item, fallbackDurationMs: fallbackDurationMs) > 0 {
+                waitThenHandOver()
+            }
         }
         .onDisappear {
             gone = true
@@ -266,6 +273,7 @@ private struct StoryThumbnailVideo: View {
     /// card's next turn opens it again.
     private func waitThenHandOver() {
         let waitMs = storyThumbnailFailureWaitMs(item, fallbackDurationMs: fallbackDurationMs)
+        failureWait?.cancel()
         failureWait = Task { @MainActor in
             // The story timers' clock: the YAML driver's fake one in tests.
             let nanoseconds = UInt64(max(waitMs, 0)) * 1_000_000
@@ -303,6 +311,7 @@ private struct StoryThumbnailVideo: View {
         driver = Task { @MainActor in
             var lastPosition = milliseconds(player.currentTime())
             var lastProgressAt = ProcessInfo.processInfo.systemUptime
+            var bufferingSince: TimeInterval?
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: storyRailPollInterval)
                 guard !Task.isCancelled, !gone else { return }
@@ -320,6 +329,20 @@ private struct StoryThumbnailVideo: View {
                     }
                 }
                 let now = ProcessInfo.processInfo.systemUptime
+                // Buffering is not a stall, but it does not hold the turn longer than the card's
+                // time: the engine's own give-up on a stall is not relied on.
+                if player.storyWaitingForData {
+                    let since = bufferingSince ?? now
+                    bufferingSince = since
+                    let waitMs = storyThumbnailFailureWaitMs(item, fallbackDurationMs: fallbackDurationMs)
+                    if waitMs > 0, now - since >= TimeInterval(waitMs) / 1_000 {
+                        stopDriver()
+                        onWindowCompleted()
+                        return
+                    }
+                } else {
+                    bufferingSince = nil
+                }
                 if position != lastPosition {
                     lastPosition = position
                     lastProgressAt = now
