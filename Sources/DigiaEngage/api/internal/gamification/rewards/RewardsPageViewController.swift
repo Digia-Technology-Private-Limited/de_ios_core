@@ -166,6 +166,15 @@ final class RewardsPageViewController: UIViewController, WKNavigationDelegate, W
         startLoad()
     }
 
+    deinit {
+        // Backstop for a page the host removed without a dismissal (a replaced root, say), so
+        // `tearDown` never ran: the floaters must not stay paused for the rest of the session.
+        // `current` is weak, so it is nil here unless a newer page has opened since.
+        Task { @MainActor in
+            if RewardsPageViewController.current == nil { SDKInstance.shared.rewardsPageOpen = false }
+        }
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         isVisible = true
