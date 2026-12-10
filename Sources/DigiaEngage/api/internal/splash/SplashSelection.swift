@@ -89,7 +89,7 @@ extension SplashController {
 
     private func download(_ winner: SplashCandidate, raw: [String: Any], inputs: SplashSelectionInputs) async {
         log.i("Splash selected (id=\(winner.id))", campaign: winner.campaignKey, stage: .fetch,
-              reason: TimelineReason.splashSelected)
+              reason: TimelineReason.splashSelected, extras: ["id": winner.id])
         let entry = SplashEntry(
             id: winner.id, campaignKey: winner.campaignKey, updatedAt: winner.updatedAt,
             ownerUserId: inputs.userId, audienceGated: winner.audienceGated, configFile: "",

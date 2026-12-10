@@ -246,7 +246,10 @@ final class SplashController {
         log.i(
             "Splash shown (id=\(current?.id ?? ""), windowToFirstFrameMs=\(sinceWindowMs))",
             campaign: current?.key, stage: .render, reason: TimelineReason.splashShown, presentationId: current?.impressionId,
-            extras: ["window_to_first_frame_ms": String(sinceWindowMs)])
+            extras: [
+                "window_to_first_frame_ms": String(sinceWindowMs),
+                "duration_ms": String(timeline?.durationMs ?? 0),
+            ])
         if let ctx = current, !ctx.isTest { emit(SplashEvent.Viewed(), ctx, at: Date()) }
         gate.markDrawn()
         evaluateReveal()
