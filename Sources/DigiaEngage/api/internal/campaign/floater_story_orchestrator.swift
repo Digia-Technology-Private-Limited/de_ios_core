@@ -192,7 +192,7 @@ final class FloaterStoryOrchestrator: ObservableObject {
               // A story-less window (a gamification entry) has nothing to open.
               active.config.story != nil
         else { return }
-        if case .story(_, let pages, _, _, _, _, _, _, _, _) = active.config.story {
+        if case .story(_, let pages, _, _, _, _, _, _, _) = active.config.story {
             storyInitialIndex = min(max(0, initialIndex), pages.count - 1)
         }
         storyOpen = true
