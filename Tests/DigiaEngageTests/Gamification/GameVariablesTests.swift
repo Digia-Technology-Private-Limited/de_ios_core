@@ -107,6 +107,17 @@ struct GameVariablesTests {
         #expect(entry.variableSchemas.map(\.name) == ["user"])
         #expect(entry.variableSchemas.first?.fallbackValue == "there")
     }
+
+    // Fails if single braces in prize text are touched: the `{{` guard and pattern in `interpolate`.
+    @Test func bracesInPrizeTextSurviveAndOnlyTokensResolve() {
+        let out = resolveGameValues(
+            ["t": .string("Win {10} coins {x}"), "u": .string("{{first_name}}!")],
+            context: buildVariableContext(
+                schemas: [VariableSchema(name: "first_name", type: "string", fallbackValue: "there")],
+                cepVars: ["first_name": "Alex"]))
+        #expect(out["t"] == .string("Win {10} coins {x}"))
+        #expect(out["u"] == .string("Alex!"))
+    }
 }
 
 /// A game opened from the rewards page resolves `{{tokens}}` like its campaign's own

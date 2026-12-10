@@ -22,7 +22,7 @@ enum RewardsLinkRouter {
         // strip ISO controls (U+0000–U+001F, U+007F), then trim, then parse.
         let stripped = String(raw.unicodeScalars.filter { !($0.value <= 0x1F || $0.value == 0x7F) })
         let trimmed = stripped.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: trimmed),
+        guard let url = URL(string: GameLinkPolicy.encodeUnsafe(trimmed)),
               let scheme = url.scheme?.lowercased(),
               GameLinkPolicy.isOpenableLink(url)
         else { return .refused }

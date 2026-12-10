@@ -183,7 +183,7 @@ struct FloaterStoryConfig: Equatable {
     let window: FloaterStoryWindowConfig
     let controls: FloaterStoryControlsConfig
     let behavior: FloaterStoryBehaviorConfig
-    let variableSchemas: [VariableSchema]
+    var variableSchemas: [VariableSchema]
 
     /// Returns `nil` when the campaign could not render meaningfully — no window canvas,
     /// or no readable story to open. Both are the whole campaign: a window with nothing

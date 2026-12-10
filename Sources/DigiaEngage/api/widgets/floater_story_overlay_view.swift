@@ -20,11 +20,18 @@ import UIKit
 @MainActor
 struct FloaterStoryOverlayView: View {
     @ObservedObject private var orchestrator = SDKInstance.shared.floaterStoryOrchestrator
+    @ObservedObject private var controller = SDKInstance.shared.controller
 
     var body: some View {
-        if let state = orchestrator.state {
+        if let state = orchestrator.state, !orchestrator.awaitingArt {
             FloaterStorySessionView(state: state, orchestrator: orchestrator)
                 .id(state.token)
+                // The game cover has a clear background, so a gamification entry would show
+                // through it, and the loading spinner sits where it would be. Hidden from the moment
+                // the game starts opening, not removed: the window keeps its place, drag and timers
+                // and is back as the game closes. Touches pass through to the game or the host.
+                .opacity(controller.gameOpen ? 0 : 1)
+                .allowsHitTesting(!controller.gameOpen)
                 // Full-bleed, so `geo.size` below is the device's screen and not whatever region
                 // the host app happened to give `DigiaHost`. The window is then placed inside the
                 // real safe area explicitly, from `activeFloaterWindowSafeAreaInsets`. Letting the
@@ -640,7 +647,7 @@ private struct FloaterStorySessionView: View {
 
 /// The window's rect for the given screen size.
 ///
-/// Width is a fraction of the screen (of the design width on a large screen, see
+/// Width is a fraction of the screen's shortest side (of the design width on a large screen, see
 /// `floaterStoryWindowWidth`) and height follows the authored aspect ratio — which
 /// the dashboard derives from the window canvas's own shape, so the box is always the box
 /// the author drew. Margins apply inside the safe area, so a top-corner window clears the
@@ -651,6 +658,7 @@ private func storyWindowRect(
 ) -> CGRect {
     let width = floaterStoryWindowWidth(
         screenWidth: screenSize.width,
+        screenHeight: screenSize.height,
         widthFraction: config.window.widthFraction,
         designWidth: config.designWidth,
         largeScreen: isLargeScreen(shortestSide: min(screenSize.width, screenSize.height))
