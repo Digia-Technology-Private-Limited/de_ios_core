@@ -12,7 +12,8 @@ private let log = DigiaLogger()
 /// only the cache folder and the `LocalStorage` suite, and it is never routed like a campaign.
 @MainActor
 final class SplashController {
-    static let shared = SplashController()
+    /// The process's splash. Only `SDKInstance.newSplashProcessForTesting` replaces it.
+    static var shared = SplashController()
 
     enum Phase: Equatable {
         /// Not armed: the hook was never installed, or the OS is too old.
@@ -25,7 +26,13 @@ final class SplashController {
         case done
     }
 
-    private let clock: () -> Int = MonotonicClock.nowMs
+    private let clock: () -> Int
+    /// The wall clock a cached splash's `endsAt` is read against.
+    private let wallClock: () -> Date
+    /// Runs a callback on the main actor after a delay in milliseconds. Every timer of the splash goes through it.
+    private let startTimer: (Int, @escaping @MainActor () -> Void) -> Void
+    /// Fetches one media file, for the selection and for a live test.
+    let downloader: @Sendable (String) async throws -> Data
     private let currentUserId: () -> String? = {
         UserDefaultsLocalStorage().scoped("identity").string(forKey: IdentityManager.keyUserId)
     }
@@ -33,6 +40,24 @@ final class SplashController {
         storage: UserDefaultsLocalStorage().scoped("splash"),
         root: SplashStore.defaultRoot
             ?? FileManager.default.temporaryDirectory.appendingPathComponent("digia-engage-splash"))
+
+    /// Each argument is one dependency; the defaults are the production ones. A test passes its own through
+    /// `SDKInstance.newSplashProcessForTesting`.
+    init(
+        nowMs: @escaping () -> Int = MonotonicClock.nowMs,
+        now: @escaping () -> Date = Date.init,
+        timer: @escaping (Int, @escaping @MainActor () -> Void) -> Void = SplashController.afterDelayOnMainQueue,
+        download: @escaping @Sendable (String) async throws -> Data = SplashDownloader.download
+    ) {
+        self.clock = nowMs
+        self.wallClock = now
+        self.startTimer = timer
+        self.downloader = download
+    }
+
+    nonisolated static func afterDelayOnMainQueue(_ ms: Int, _ run: @escaping @MainActor () -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(ms)) { MainActor.assumeIsolated(run) }
+    }
 
     // MARK: State
 
@@ -113,11 +138,17 @@ final class SplashController {
             if launchDeferred { return false }
             if cachePresentAtArm == nil {
                 cachePresentAtArm = store.entry(.test) != nil
-                    || store.entry(.chosen).map { !store.isExpired($0) } ?? false
+                    || store.entry(.chosen).map { !store.isExpired($0, now: wallClock()) } ?? false
             }
             return cachePresentAtArm ?? false
         }
     }
+
+    /// The campaign key of the splash on screen, nil when there is none.
+    var shownCampaignKey: String? { current?.key }
+
+    /// The splash's content has faded in: its ready gate opened.
+    var contentRevealed: Bool { timeline?.revealedAt != nil }
 
     /// The first trigger of the process: read the cache and show, or log why not. Never throws.
     func launch(scene: UIWindowScene?) {
@@ -137,7 +168,7 @@ final class SplashController {
         if slot == .test {
             // Consumed when the show starts, so a crash cannot loop it.
             store.dropPointer(.test)
-        } else if store.isExpired(loaded.entry) {
+        } else if store.isExpired(loaded.entry, now: wallClock()) {
             store.dropPointer(.chosen)
             skip("expired")
             return
@@ -215,7 +246,10 @@ final class SplashController {
         log.i(
             "Splash shown (id=\(current?.id ?? ""), windowToFirstFrameMs=\(sinceWindowMs))",
             campaign: current?.key, stage: .render, reason: TimelineReason.splashShown, presentationId: current?.impressionId,
-            extras: ["window_to_first_frame_ms": String(sinceWindowMs)])
+            extras: [
+                "window_to_first_frame_ms": String(sinceWindowMs),
+                "duration_ms": String(timeline?.durationMs ?? 0),
+            ])
         if let ctx = current, !ctx.isTest { emit(SplashEvent.Viewed(), ctx, at: Date()) }
         gate.markDrawn()
         evaluateReveal()
@@ -244,12 +278,10 @@ final class SplashController {
         guard phase == .showing, timeline?.revealedAt == nil, let drawn = firstDrawClockMs else { return }
         let impression = current?.impressionId
         let delay = max(1, drawn + SplashReadyGate.capMs - clock())
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delay)) { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self, self.current?.impressionId == impression else { return }
-                self.evaluateReveal()
-                self.scheduleGateCap()
-            }
+        startTimer(delay) { [weak self] in
+            guard let self, self.current?.impressionId == impression else { return }
+            self.evaluateReveal()
+            self.scheduleGateCap()
         }
     }
 
@@ -318,12 +350,10 @@ final class SplashController {
         timerToken &+= 1
         let token = timerToken
         let delay = max(0, deadline - clock())
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delay)) { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self, self.timerToken == token else { return }
-                self.evaluate()
-                self.schedule()
-            }
+        startTimer(delay) { [weak self] in
+            guard let self, self.timerToken == token else { return }
+            self.evaluate()
+            self.schedule()
         }
     }
 
@@ -338,12 +368,10 @@ final class SplashController {
         guard let duration = timeline?.durationMs else { return }
         let ms = max(duration, SplashTimeline.maxWaitCeilingMs) + 2000
         let impression = current?.impressionId
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(ms)) { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self, self.phase == .showing, self.current?.impressionId == impression,
-                      self.firstDrawClockMs == nil else { return }
-                self.abandon(why: "no_draw")
-            }
+        startTimer(ms) { [weak self] in
+            guard let self, self.phase == .showing, self.current?.impressionId == impression,
+                  self.firstDrawClockMs == nil else { return }
+            self.abandon(why: "no_draw")
         }
     }
 
@@ -406,6 +434,13 @@ final class SplashController {
         sceneObserver = nil
         current = nil
         if !immediate { onReleased?() }
+    }
+
+    /// A test ends the process: the window comes down and every timer stops, with no event, no release and no handler call.
+    func endForTesting() {
+        if #available(iOS 17, *) { (splashWindow as? SplashWindow)?.detach() }
+        cleanUp(immediate: true)
+        phase = .done
     }
 
     private func notifyDismissed() {

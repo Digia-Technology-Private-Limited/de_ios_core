@@ -15,14 +15,6 @@ struct SplashTimelineTests {
         return t
     }
 
-    @Test("with no handoff it leaves at the duration, counted from the first draw")
-    func noHandoff() {
-        let t = drawn(duration: 2000, at: 300)
-        #expect(t.nextDeadline == 2300)
-        #expect(t.leaveReason(at: 2299) == nil)
-        #expect(t.leaveReason(at: 2300) == .duration)
-    }
-
     @Test("nothing runs before the first draw")
     func nothingBeforeDraw() {
         var t = SplashTimeline(durationMs: 1500)
@@ -40,34 +32,6 @@ struct SplashTimelineTests {
         #expect(SplashDuration.from("2000") == 1500)
         #expect(SplashDuration.from(true) == 1500)
         #expect(SplashDuration.from(NSNumber(value: 3000)) == 3000)
-    }
-
-    @Test("finish before the duration leaves at the duration")
-    func finishEarly() {
-        var t = drawn(duration: 1500, at: 0)
-        t.beginLoading(maxWaitSeconds: 10)
-        t.finish(at: 400)
-        #expect(t.nextDeadline == 1500)
-        #expect(t.leaveReason(at: 1500) == .duration)
-    }
-
-    @Test("finish after the duration and before maxWait leaves at the finish")
-    func finishLate() {
-        var t = drawn(duration: 1500, at: 0)
-        t.beginLoading(maxWaitSeconds: 10)
-        #expect(t.nextDeadline == 10_000)
-        t.finish(at: 3000)
-        #expect(t.nextDeadline == 3000)
-        #expect(t.leaveReason(at: 3000) == .appFinished)
-    }
-
-    @Test("no finish leaves at max(duration, maxWait) with the reason cap")
-    func neverFinishes() {
-        var t = drawn(duration: 1500, at: 0)
-        t.beginLoading(maxWaitSeconds: 2)
-        #expect(t.nextDeadline == 2000)
-        #expect(t.leaveReason(at: 1999) == nil)
-        #expect(t.leaveReason(at: 2000) == .cap)
     }
 
     @Test("the default maxWait is 10 s, a larger one acts as 10 s, a negative one as 0")

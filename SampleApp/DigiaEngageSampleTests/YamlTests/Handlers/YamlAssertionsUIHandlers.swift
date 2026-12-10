@@ -117,6 +117,10 @@ extension YamlWorld {
     /// Whether [text] is on screen: in a visible text view or label, or read
     /// out by an accessibility element. Mirrors `SdkHarness.isShowing`.
     func isShowing(_ text: String) -> Bool {
+        // The launch splash is its own window (splash tests only).
+        if splashWindows.contains(where: { root in
+            Self.find(in: root) { Self.shownText(of: $0)?.contains(text) == true } != nil
+        }) { return true }
         guard let window else { return false }
         return Self.find(in: window) { Self.shownText(of: $0)?.contains(text) == true } != nil
     }
@@ -124,7 +128,7 @@ extension YamlWorld {
     /// Every text on screen, for failure output.
     var visibleTexts: [String] {
         guard let window else { return [] }
-        return collectTexts(in: window)
+        return collectTexts(in: window) + splashWindows.flatMap { collectTexts(in: $0) }
     }
 
     private func collectTexts(in root: NSObject, depth: Int = 0) -> [String] {

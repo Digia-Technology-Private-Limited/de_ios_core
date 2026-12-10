@@ -101,6 +101,15 @@ final class DecisionEngine {
         waits.splashHeld = false
     }
 
+    /// A new process for the splash, for tests: what the old splash held back died with it, so it is dropped,
+    /// not replayed.
+    func dropSplashHoldForTesting() {
+        splashClock.resume()
+        splashGate.close()
+        splashGate.open()
+        waits.splashHeld = false
+    }
+
     var isReady: Bool { gate.isOpen }
 
     /// A user-context fetch is in flight (see ``holdForContext()``). Read by
