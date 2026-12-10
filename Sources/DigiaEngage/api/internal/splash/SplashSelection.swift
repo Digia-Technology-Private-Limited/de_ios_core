@@ -99,7 +99,7 @@ extension SplashController {
         let tokensJSON = inputs.bundle.rawDesignTokens.flatMap { try? JSONSerialization.data(withJSONObject: $0) }
         let result = await store.publish(
             slot: .chosen, entry: entry, campaignJSON: campaignJSON, designTokensJSON: tokensJSON,
-            download: SplashDownloader.download)
+            download: downloader)
         switch result {
         case .success:
             log.i("Splash cache ready (id=\(winner.id))", campaign: winner.campaignKey, stage: .fetch,

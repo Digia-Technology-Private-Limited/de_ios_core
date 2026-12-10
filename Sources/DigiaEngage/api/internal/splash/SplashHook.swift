@@ -11,7 +11,16 @@ private let log = DigiaLogger()
 /// Installing is cheap and idempotent: it only adds three observers.
 @MainActor
 final class SplashHook {
-    static let shared = SplashHook()
+    /// The process's hook. Only `SDKInstance.newSplashProcessForTesting` replaces it.
+    static var shared = SplashHook()
+
+    /// Whether the process started with no UI to show. The production check unless a test answers for a launch
+    /// in the background.
+    private let isInBackground: @MainActor (UIWindowScene?) -> Bool
+
+    init(inBackground: (@MainActor (UIWindowScene?) -> Bool)? = nil) {
+        isInBackground = inBackground ?? { SplashHook.inBackground($0) }
+    }
 
     private var installed = false
     private var gate = SplashLaunchGate()
@@ -66,7 +75,7 @@ final class SplashHook {
     }
 
     private func sceneWillConnect(_ scene: UIWindowScene?) {
-        handle(gate.sceneWillConnect(inBackground: Self.inBackground(scene)), scene: scene)
+        handle(gate.sceneWillConnect(inBackground: isInBackground(scene)), scene: scene)
     }
 
     private func windowBecameVisible(_ window: UIWindow?) {
@@ -74,7 +83,7 @@ final class SplashHook {
         let outcome = gate.windowBecameVisible(
             isOwn: window.rootViewController is SplashRootMarker,
             isPlainWindow: type(of: window) == UIWindow.self,
-            inBackground: Self.inBackground(window.windowScene))
+            inBackground: isInBackground(window.windowScene))
         handle(outcome, scene: window.windowScene)
     }
 

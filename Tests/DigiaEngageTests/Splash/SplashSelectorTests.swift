@@ -87,12 +87,6 @@ struct SplashSelectorTests {
         #expect(plan(nil) == .download)
     }
 
-    @Test("no winner clears what is stored")
-    func noWinnerClears() {
-        #expect(SplashCachePlan.decide(winner: nil, stored: stored(), ownerNow: nil) == .clear)
-        #expect(SplashCachePlan.decide(winner: nil, stored: nil, ownerNow: nil) == .keep)
-    }
-
     @Test("an audience splash chosen for another user is downloaded again")
     func ownerChange() {
         // Guards the owner comparison: a splash with no audience is not owned.

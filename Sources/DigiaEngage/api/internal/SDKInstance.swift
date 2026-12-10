@@ -210,6 +210,50 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         if splash.isSplashShowing { engine.holdForSplash() }
         return engine
     }()
+
+    /// The controller and hook the process started with, kept while a test runs on its own (see
+    /// ``newSplashProcessForTesting(download:nowMs:now:timer:inBackground:)``).
+    private var originalSplashProcess: (controller: SplashController, hook: SplashHook)?
+
+    /// A new process for the splash, for tests: a fresh controller and launch hook that read the cache again at
+    /// the next launch decision. Each argument replaces one dependency (the downloader, the monotonic and wall
+    /// clocks, the timers, the check for a start in the background); the default is the production one. The first call keeps the
+    /// original controller and hook untouched for ``restoreSplashProcessForTesting()``; later calls end the
+    /// previous test-made process (its window down, its timers stopped). What the splash held back (campaign
+    /// signals, direct requests) dies with it.
+    func newSplashProcessForTesting(
+        download: @escaping @Sendable (String) async throws -> Data = SplashDownloader.download,
+        nowMs: @escaping () -> Int = MonotonicClock.nowMs,
+        now: @escaping () -> Date = Date.init,
+        timer: @escaping (Int, @escaping @MainActor () -> Void) -> Void = SplashController.afterDelayOnMainQueue,
+        inBackground: (@MainActor (UIWindowScene?) -> Bool)? = nil
+    ) {
+        if originalSplashProcess == nil {
+            originalSplashProcess = (SplashController.shared, SplashHook.shared)
+        } else {
+            SplashController.shared.endForTesting()
+        }
+        engine.dropSplashHoldForTesting()
+        splashQueue = []
+        let splash = SplashController(nowMs: nowMs, now: now, timer: timer, download: download)
+        splash.onReleased = { [weak self] in self?.releaseSplashHold() }
+        splash.onHeld = { [weak self] in self?.engine.holdForSplash() }
+        SplashController.shared = splash
+        SplashHook.shared = SplashHook(inBackground: inBackground)
+    }
+
+    /// Ends the test-made splash process and puts the original controller and hook back, exactly as they were.
+    /// Does nothing when no test swapped them.
+    func restoreSplashProcessForTesting() {
+        guard let original = originalSplashProcess else { return }
+        SplashController.shared.endForTesting()
+        engine.dropSplashHoldForTesting()
+        splashQueue = []
+        SplashController.shared = original.controller
+        SplashHook.shared = original.hook
+        originalSplashProcess = nil
+    }
+
     /// The latest user-context wait; an older one ending must not release the
     /// campaigns a newer one holds.
     var contextWaitId = 0

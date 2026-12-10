@@ -40,7 +40,7 @@ extension SplashController {
             assets: [:])
         let published = await store.publish(
             slot: .test, entry: entry, campaignJSON: campaignJSON, designTokensJSON: tokensJSON,
-            download: SplashDownloader.download)
+            download: downloader)
         if case .failure(let failure) = published {
             log.w("Splash live test download failed (why=\(failure.rawValue))", stage: .fetch,
                   reason: TimelineReason.splashDownloadFailed, extras: ["why": failure.rawValue])
