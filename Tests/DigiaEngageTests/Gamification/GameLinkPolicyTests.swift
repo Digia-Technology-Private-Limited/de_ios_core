@@ -78,4 +78,14 @@ struct GameLinkPolicyTests {
         #expect(GameLinkPolicy.openableURL("  https://example.org/deal  ")?.absoluteString
             == "https://example.org/deal")
     }
+
+    // Fails if `encodeUnsafe` is dropped: before iOS 17 `URL(string:)` returns nil
+    // for braces, so a templated link would be refused instead of opened.
+    @Test("braces and other raw unsafe characters are percent-encoded, not refused")
+    func unsafeCharactersAreEncoded() {
+        #expect(GameLinkPolicy.openableURL("https://p.example/r?c={code}")?.absoluteString
+            == "https://p.example/r?c=%7Bcode%7D")
+        #expect(GameLinkPolicy.openableURL("app://x?a=%7Bok%7D|b")?.absoluteString
+            == "app://x?a=%7Bok%7D%7Cb")
+    }
 }

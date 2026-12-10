@@ -972,7 +972,9 @@ final class GamePresentation: Identifiable, ObservableObject {
 enum GamePresenter {
     /// The game loading out of sight, before its `ready`. Counts as the one
     /// open game so a re-trigger cannot start a second load.
-    static var loading: GamePresentation?
+    static var loading: GamePresentation? {
+        didSet { SDKInstance.shared.controller.setGameLoading(loading != nil) }
+    }
 
     /// False only when a different game is loading or on screen, so a finished
     /// game's cover backstop never closes the game that replaced it.

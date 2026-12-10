@@ -398,7 +398,9 @@ final class GamificationOrchestrator: ObservableObject {
                 // A grant answer that carries a holdout assignment is the holdout working as
                 // designed: say so, so the silent drop reads as intentional (the
                 // `Gamification Assigned` event was already sent above).
-                for case .assigned(let assigned) in decision.chanceEvents {
+                // Only the two holdout groups count; `shown` is a user who was let through.
+                for case .assigned(let assigned) in decision.chanceEvents
+                where assigned.group == "campaignHoldout" || assigned.group == "globalHoldout" {
                     deliveryDetail["holdout_group"] = assigned.group
                     deliveryDetail["holdout_period"] = assigned.period.value
                     holdoutNote = " (holdout group \(assigned.group), period \(assigned.period.value))"

@@ -50,6 +50,15 @@ final class DigiaOverlayController: ObservableObject {
     /// The open gamification game, if any. Separate from `activeNudge`: a game
     /// owns the surface through `GamePresenter`, not the nudge presentation.
     @Published private(set) var activeGame: GamePresentation?
+    /// True while a game is loading out of sight, before it is `ready` and becomes `activeGame`.
+    /// Mirrors `GamePresenter.loading` so views can observe it.
+    @Published private(set) var gameLoading = false
+    /// A game is opening or on screen, so a floating entry stays out of its way.
+    var gameOpen: Bool { gameLoading || activeGame != nil }
+
+    func setGameLoading(_ loading: Bool) {
+        if gameLoading != loading { gameLoading = loading }
+    }
 
     var onAction: ((_ actionType: String, _ url: String, _ payload: CEPTriggerPayload) -> Bool)?
 

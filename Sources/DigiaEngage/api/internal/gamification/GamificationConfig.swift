@@ -272,15 +272,16 @@ struct GamificationConfig: Equatable {
             return .inline(config)
         case .floating:
             var json = teaser
-            // The entry's `variables` / `contextVariables` sit beside the teaser on
-            // `templateConfig`, like the placement keys; without them its text resolves to "".
-            for key in ["designWidth", "collapsed", "controls", "behavior", "variables", "contextVariables"]
-            where json[key] == nil {
+            for key in ["designWidth", "collapsed", "controls", "behavior"] where json[key] == nil {
                 json[key] = templateConfig[key]
             }
-            guard let config = (try? FloaterStoryConfig.fromJson(
+            guard var config = (try? FloaterStoryConfig.fromJson(
                 json, designTokens: designTokens, requiresStory: false)) ?? nil
             else { return nil }
+            // The entry's `variables` / `contextVariables` sit beside the teaser on
+            // `templateConfig`, the campaign's own schemas (as on Android and Flutter), so
+            // its text does not resolve to "".
+            config.variableSchemas = NudgeConfig.parseVariableSchemas(templateConfig)
             return .floating(config)
         case .direct:
             return nil

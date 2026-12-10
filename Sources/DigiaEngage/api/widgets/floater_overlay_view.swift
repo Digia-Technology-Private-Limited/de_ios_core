@@ -76,7 +76,18 @@ struct FloaterOverlayView: View {
 /// with `DigiaHost`.
 @MainActor var activeFloaterWindowGeometry: (bounds: CGRect, safeArea: EdgeInsets) {
     if let override = activeFloaterWindowGeometryOverride { return override }
-    let window = UIApplication.shared.connectedScenes
+    guard let window = activeFloaterWindow else { return (.zero, EdgeInsets()) }
+    let insets = window.safeAreaInsets
+    return (
+        window.bounds,
+        EdgeInsets(
+            top: insets.top, leading: insets.left, bottom: insets.bottom, trailing: insets.right)
+    )
+}
+
+/// The window the floating surfaces are placed against: the foreground-active one with a safe area.
+@MainActor var activeFloaterWindow: UIWindow? {
+    UIApplication.shared.connectedScenes
         .compactMap { $0 as? UIWindowScene }
         .filter { $0.activationState == .foregroundActive }
         .flatMap(\.windows)
@@ -85,13 +96,6 @@ struct FloaterOverlayView: View {
             .compactMap { $0 as? UIWindowScene }
             .flatMap(\.windows)
             .first
-    guard let window else { return (.zero, EdgeInsets()) }
-    let insets = window.safeAreaInsets
-    return (
-        window.bounds,
-        EdgeInsets(
-            top: insets.top, leading: insets.left, bottom: insets.bottom, trailing: insets.right)
-    )
 }
 
 /// `SpringDescription(mass: 1, stiffness: 210, damping: 24)` in the Flutter

@@ -219,13 +219,13 @@ struct InlineCampaignCanvasView: View {
         // initialization no-ops before iOS 17, so no campaign ever reaches a
         // slot on an older OS — the same gate the inline carousel renderer uses.
         if #available(iOS 16, *) {
-            // On a large screen the card stops at its design frame x 1.15 and
+            // In a tablet-wide window (a large screen, or a phone in landscape) the card stops at its design frame x 1.15 and
             // sits centred in the slot instead of scaling to a tablet-wide one.
             // Phones get an unbounded cap, so nothing here changes for them.
             let maxWidth = inlineCanvasMaxWidth(
                 designFrame: designFrame,
                 horizontalMargin: CGFloat(margin.horizontal),
-                largeScreen: isLargeScreen(windowSize: activeWindowSize)
+                largeScreen: isWideWindow(windowSize: activeWindowSize)
             )
             InlineCanvasCardLayout(
                 canvasHeight: canvas.height,

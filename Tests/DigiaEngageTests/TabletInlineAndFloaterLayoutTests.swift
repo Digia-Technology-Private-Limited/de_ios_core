@@ -12,19 +12,18 @@ struct TabletInlineAndFloaterLayoutTests {
         #expect(inlineCanvasMaxWidth(designFrame: 360, horizontalMargin: 16, largeScreen: false) == .infinity)
     }
 
-    // Fails if `largeScreenMinShortestSide` or the `min` in `isLargeScreen(windowSize:)` changes: the
-    // card would be capped one side of 600pt too early or too late, in either orientation.
-    @Test("the cap starts at 600pt on the window's shortest side")
-    func inlineCapStartsAtBreakpoint() {
+    // Fails if `isWideWindow` goes back to the shortest side: a landscape phone (844 x 390) would
+    // stay uncapped and its inline card would scale to the slot's full width.
+    @Test("the cap starts at 600pt on the window's width, in either orientation")
+    func inlineCapStartsAtWidthBreakpoint() {
         func cap(_ size: CGSize) -> CGFloat {
             inlineCanvasMaxWidth(
-                designFrame: 360, horizontalMargin: 0, largeScreen: isLargeScreen(windowSize: size))
+                designFrame: 360, horizontalMargin: 0, largeScreen: isWideWindow(windowSize: size))
         }
         #expect(cap(CGSize(width: 599, height: 1200)) == .infinity)
         #expect(abs(cap(CGSize(width: 600, height: 1200)) - 414) < 0.001)
-        // Landscape: it is the short side that counts, not the wide one.
-        #expect(cap(CGSize(width: 1200, height: 599)) == .infinity)
-        #expect(abs(cap(CGSize(width: 1200, height: 600)) - 414) < 0.001)
+        #expect(abs(cap(CGSize(width: 844, height: 390)) - 414) < 0.001)
+        #expect(cap(CGSize(width: 390, height: 844)) == .infinity)
     }
 
     // Fails if the margin is not added back: the scaled card would shrink by the margin on a tablet.
@@ -46,10 +45,19 @@ struct TabletInlineAndFloaterLayoutTests {
     // MARK: - floaterStoryWindowWidth (pins large_screen.swift floaterStoryWindowWidth)
 
     // Fails if `guard largeScreen` is dropped or the large-screen branch leaks into the phone: phones change.
-    @Test("a phone keeps the authored fraction of the screen width")
+    @Test("a phone keeps the authored fraction of its shortest side")
     func phoneFloaterWidthUnchanged() {
         let width = floaterStoryWindowWidth(
-            screenWidth: 390, widthFraction: 0.5, designWidth: 360, largeScreen: false)
+            screenWidth: 390, screenHeight: 844, widthFraction: 0.5, designWidth: 360, largeScreen: false)
+        #expect(abs(width - 195) < 0.001)
+    }
+
+    // Fails if the phone width goes back to the screen width: a landscape phone (844 x 390) would
+    // get 422 instead of 195, the same width as in portrait.
+    @Test("a landscape phone takes the fraction of its shortest side")
+    func landscapePhoneFloaterWidthUsesShortestSide() {
+        let width = floaterStoryWindowWidth(
+            screenWidth: 844, screenHeight: 390, widthFraction: 0.5, designWidth: 360, largeScreen: false)
         #expect(abs(width - 195) < 0.001)
     }
 
@@ -57,7 +65,7 @@ struct TabletInlineAndFloaterLayoutTests {
     @Test("a large screen takes the fraction of the design width")
     func largeScreenFloaterUsesDesignWidth() {
         let width = floaterStoryWindowWidth(
-            screenWidth: 1024, widthFraction: 0.5, designWidth: 360, largeScreen: true)
+            screenWidth: 1024, screenHeight: 768, widthFraction: 0.5, designWidth: 360, largeScreen: true)
         #expect(abs(width - 360 * 0.5) < 0.001)
     }
 
@@ -65,16 +73,16 @@ struct TabletInlineAndFloaterLayoutTests {
     @Test("the design width never exceeds the screen")
     func largeScreenFloaterStaysInsideScreen() {
         let width = floaterStoryWindowWidth(
-            screenWidth: 300, widthFraction: 1, designWidth: 360, largeScreen: true)
+            screenWidth: 300, screenHeight: 500, widthFraction: 1, designWidth: 360, largeScreen: true)
         #expect(abs(width - 300) < 0.001)
     }
 
     // Fails if `designWidth > 0` is dropped: the window would collapse to zero width.
-    @Test("a missing design width keeps the screen-width fraction")
+    @Test("a missing design width keeps the shortest-side fraction")
     func missingDesignWidthFallsBack() {
         let width = floaterStoryWindowWidth(
-            screenWidth: 1024, widthFraction: 0.5, designWidth: 0, largeScreen: true)
-        #expect(abs(width - 512) < 0.001)
+            screenWidth: 1024, screenHeight: 768, widthFraction: 0.5, designWidth: 0, largeScreen: true)
+        #expect(abs(width - 384) < 0.001)
     }
 }
 
