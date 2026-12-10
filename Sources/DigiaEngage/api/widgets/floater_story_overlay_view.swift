@@ -83,9 +83,6 @@ private struct FloaterStorySessionView: View {
     /// The page overlay and full-screen chrome appear only after the media aperture has landed.
     @State private var storyOverlaysVisible = false
     @State private var storyOverlayRevealToken = 0
-    /// The host's bottom bar inset for the current window size, so a drag, which re-evaluates the
-    /// body on every touch-move, does not search the host's view tree each time.
-    @State private var hostBarInsetCache = HostBarInsetCache()
 
     private var config: FloaterStoryConfig { state.config }
     private var isDark: Bool { canvasTheme.isDark(colorScheme) }
@@ -100,18 +97,10 @@ private struct FloaterStorySessionView: View {
             let deviceGeometry = activeFloaterWindowGeometry
             let screenSize = deviceGeometry.bounds.size
             let safe = deviceGeometry.safeArea
-            // Where the small window may sit. On a large screen it also clears the host's bottom
-            // tab bar, which the window's safe area does not include and which the window would
-            // otherwise cover. The full-screen story keeps the plain `safe`.
-            let windowSafe = floaterStoryWindowSafeInsets(
-                safe: safe, screenSize: screenSize,
-                hostBottomBarInset: isLargeScreen(windowSize: screenSize)
-                    ? hostBarInsetCache.inset(for: screenSize) : 0
-            )
             // In the device's own coordinates, so it means the same thing wherever the host app
             // put `DigiaHost`.
             let resting = storyWindowRect(
-                config: config, screenSize: screenSize, safeInsets: windowSafe,
+                config: config, screenSize: screenSize, safeInsets: safe,
                 dragFraction: orchestrator.dragFraction
             )
             let delta = isDragging ? dragTranslation : settleResidual
@@ -183,7 +172,7 @@ private struct FloaterStorySessionView: View {
                                 predictedEndTranslation: predicted,
                                 resting: resting,
                                 screenSize: screenSize,
-                                safe: windowSafe
+                                safe: safe
                             )
                         },
                         onTap: openStory,
@@ -560,8 +549,6 @@ private struct FloaterStorySessionView: View {
         safe: EdgeInsets
     ) {
         guard !orchestrator.closing else { return }
-        // The host's bar may have come or gone since it was read; look again on the next pass.
-        hostBarInsetCache.invalidate()
         guard isDragging, hypot(translation.width, translation.height) > 6,
               config.controls.draggable
         else {
@@ -696,38 +683,6 @@ private func storyWindowRect(
         y: top.clampedToStoryRange(minY, maxY < minY ? minY : maxY),
         width: width, height: height
     )
-}
-
-/// Remembers `activeFloaterHostBottomBarInset()` for one window size. A class so that filling it
-/// from `body` does not invalidate the view; it re-reads when the window size changes (rotation,
-/// Split View) or after `invalidate()`.
-@MainActor private final class HostBarInsetCache {
-    private var size: CGSize?
-    private var value: CGFloat = 0
-
-    func inset(for windowSize: CGSize) -> CGFloat {
-        if size != windowSize {
-            size = windowSize
-            value = activeFloaterHostBottomBarInset()
-        }
-        return value
-    }
-
-    func invalidate() { size = nil }
-}
-
-/// The safe-area insets the small window is placed inside: the device's, with the bottom raised
-/// to the host's bottom bar when one reaches higher. `hostBottomBarInset` is 0 where the window
-/// should not make room (a phone, no bar), which returns `safe` unchanged. A bar taller than half
-/// the screen, or a non-finite value, is ignored rather than trusted.
-func floaterStoryWindowSafeInsets(
-    safe: EdgeInsets, screenSize: CGSize, hostBottomBarInset: CGFloat
-) -> EdgeInsets {
-    guard hostBottomBarInset.isFinite, hostBottomBarInset > safe.bottom,
-          hostBottomBarInset <= screenSize.height / 2
-    else { return safe }
-    return EdgeInsets(
-        top: safe.top, leading: safe.leading, bottom: hostBottomBarInset, trailing: safe.trailing)
 }
 
 extension Comparable {
