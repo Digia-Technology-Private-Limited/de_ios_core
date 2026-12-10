@@ -146,18 +146,20 @@ private struct CanvasSurveyChoiceInputView: View {
             scaleFactor: scaleFactor,
             onTap: {
                 if input.type == .multiSelect {
-                    var values = selected
-                    if values.contains(option.id) {
-                        values.remove(option.id)
+                    // Ordered (tap order), not the Set: a Set's order changes per
+                    // launch, which made answer values/labels nondeterministic.
+                    var values = cappedValues(answer?.values ?? [], maximum: maximumSelections)
+                    if let index = values.firstIndex(of: option.id) {
+                        values.remove(at: index)
                     } else {
-                        values.insert(option.id)
+                        values.append(option.id)
                     }
                     if let maximum = maximumSelections, values.count > maximum {
                         onValidationError(maxSelectionsMessage(maximum))
                         return
                     }
                     onValidationError(nil)
-                    onAnswer(SurveyAnswer(values: Array(values)))
+                    onAnswer(SurveyAnswer(values: values))
                 } else {
                     onValidationError(nil)
                     onAnswer(SurveyAnswer(values: [option.id]))

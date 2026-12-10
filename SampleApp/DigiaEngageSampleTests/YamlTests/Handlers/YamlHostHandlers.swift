@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 @testable import DigiaEngage
 
 /// The host screen's own views (slots and anchors the test mounts), plus
@@ -9,6 +10,8 @@ let yamlHostHandlers: [String: YamlHandler] = [
     "unmountSlot": { try await unmount($0, "slot", $1["key"] as? String ?? "") },
     "mountAnchor": { try await mount($0, "anchor", $1["key"] as? String ?? "") },
     "unmountAnchor": { try await unmount($0, "anchor", $1["key"] as? String ?? "") },
+    "tapAnchor": { try await tapAnchor($0, $1["key"] as? String ?? "") },
+    "assertAnchorTapped": { try await assertAnchorTapped($0, $1["key"] as? String ?? "", count: $1["count"] as? Int ?? -1) },
     "tapSlot": { try await tapSlot($0, $1["key"] as? String ?? "", index: $1["index"] as? Int ?? 0) },
     "tapSlotCenter": { try await tapSlotCenter($0, $1["key"] as? String ?? "") },
     "swipeSlot": { try await swipeSlot($0, $1) },
@@ -36,8 +39,47 @@ let yamlHostHandlers: [String: YamlHandler] = [
             expected: "unmount it first",
             line: world.step.line)
     }
+    if kind == "anchor" { world.mounts.anchorTaps[key] = nil }
     world.mounts.items.append(item)
     await settleExposure(world)
+}
+
+/// A real tap at the centre of the mounted anchor's host box, delivered to
+/// whatever is on top there (a guide scrim included): UIKit hit-tests it.
+@MainActor private func tapAnchor(_ world: YamlWorld, _ key: String) async throws {
+    _ = try world.sdk
+    guard world.mounts.items.contains(YamlHostMounts.Item(kind: "anchor", key: key)),
+          let window = world.window,
+          let box = YamlWorld.find(in: window, where: { YamlWorld.shownText(of: $0) == "anchor \(key)" }),
+          !box.accessibilityFrame.isEmpty
+    else {
+        throw YamlTestFailure(
+            "no anchor \"\(key)\" is mounted",
+            expected: "a mountAnchor before this step",
+            line: world.step.line)
+    }
+    let f = box.accessibilityFrame
+    try TouchSynthesizer.tap(at: CGPoint(x: f.midX, y: f.midY), in: window)
+    await world.settle()
+}
+
+/// The real taps the mounted anchor's own box counted (see YamlHostHome).
+@MainActor private func assertAnchorTapped(_ world: YamlWorld, _ key: String, count: Int) async throws {
+    guard world.mounts.items.contains(YamlHostMounts.Item(kind: "anchor", key: key)) else {
+        throw YamlTestFailure(
+            "no anchor \"\(key)\" is mounted",
+            expected: "a mountAnchor before this step",
+            line: world.step.line)
+    }
+    await world.settle()
+    let taps = world.mounts.anchorTaps[key] ?? 0
+    guard taps == count else {
+        throw YamlTestFailure(
+            "anchor \"\(key)\" tap count",
+            expected: "\(count)",
+            actual: "\(taps)",
+            line: world.step.line)
+    }
 }
 
 /// Exposure is polled (`ExposureMonitor.interval`, 250 ms), not pushed: lets
@@ -118,6 +160,11 @@ let yamlHostHandlers: [String: YamlHandler] = [
     } else {
         // The index-th card, laid out from the parsed card config the way the
         // hand-written card taps compute it.
+        if let point = canvasRailCardPoint(key: key, index: index, slotFrame: frameInWindow) {
+            try TouchSynthesizer.tap(at: point, in: window)
+            await waitForStoryViewer(world)
+            return
+        }
         guard let config = SDKInstance.shared.inlineController.getStoryConfig(key) else {
             throw YamlTestFailure(
                 "no story in slot \"\(key)\"",
@@ -134,19 +181,45 @@ let yamlHostHandlers: [String: YamlHandler] = [
             in: window)
     }
     if SDKInstance.shared.inlineController.getStoryConfig(key) != nil {
-        // A story card opens the full-screen viewer: give it a beat to be
-        // presented (and its cross-dissolve to finish, so the next touch
-        // reaches the viewer rather than the page under it). Other slots
-        // carry on without waiting; the following assertStoryViewer is the
-        // gatekeeper.
-        let deadline = Date().addingTimeInterval(3)
-        while presentedStoryViewer(world) == nil, Date() <= deadline {
-            try? await Task.sleep(nanoseconds: 10_000_000)
-        }
-        if presentedStoryViewer(world) != nil {
-            TouchSynthesizer.drainRunLoop(for: 0.05)
-        }
+        await waitForStoryViewer(world)
     }
+}
+
+/// A story card opens the full-screen viewer: give it a beat to be presented
+/// (and its cross-dissolve to finish, so the next touch reaches the viewer
+/// rather than the page under it). The following assertStoryViewer is the
+/// gatekeeper.
+@MainActor private func waitForStoryViewer(_ world: YamlWorld) async {
+    let deadline = Date().addingTimeInterval(3)
+    while presentedStoryViewer(world) == nil, Date() <= deadline {
+        try? await Task.sleep(nanoseconds: 10_000_000)
+    }
+    if presentedStoryViewer(world) != nil {
+        TouchSynthesizer.drainRunLoop(for: 0.05)
+    }
+}
+
+/// The centre of the index-th card of a canvas story rail in the slot, laid
+/// out from the parsed canvas the way the rail lays it out: cards as tall as
+/// the widget, `cardAspectRatio` wide, `cardSpacing` apart and at the start,
+/// scaled by slot width / canvas width. Nil when the slot holds no rail with
+/// that many cards.
+@MainActor private func canvasRailCardPoint(key: String, index: Int, slotFrame: CGRect) -> CGPoint? {
+    guard let config = SDKInstance.shared.inlineController.getCanvasConfig(key),
+          config.canvas.width > 0
+    else { return nil }
+    for child in config.canvas.children {
+        guard case .widget(_, let rect, let widget) = child,
+              case .story(_, let pages, let ratio, _, let spacing, let showRail, _, _, _) = widget,
+              showRail, pages.indices.contains(index)
+        else { continue }
+        let scale = slotFrame.width / config.canvas.width
+        let width = rect.height * ratio
+        return CGPoint(
+            x: slotFrame.minX + (rect.x + spacing + CGFloat(index) * (width + spacing) + width / 2) * scale,
+            y: slotFrame.minY + (rect.y + rect.height / 2) * scale)
+    }
+    return nil
 }
 
 /// A real tap at the centre of the mounted slot's frame, as a user tapping
@@ -279,6 +352,19 @@ let yamlHostHandlers: [String: YamlHandler] = [
         from: start,
         by: translation, in: window, duration: 0.2)
     ComponentTestHost.drainRunLoop(for: 0.35)
+    // A fling can still be decelerating here, and the story rail reads card
+    // visibility only once its scroll has rested 100 ms: wait for both, as a
+    // finger lifted on a device would.
+    func scrolling(_ view: UIView) -> Bool {
+        if let scroll = view as? UIScrollView, scroll.isDragging || scroll.isDecelerating { return true }
+        return view.subviews.contains(where: scrolling)
+    }
+    try? await world.waitUntil("the swipe to come to rest", timeout: 3) { !scrolling(window) }
+    // Awaited, not a run-loop drain: the rail's 100 ms rest timer is a
+    // main-actor task, and a drain running inside this main-actor step
+    // cannot let it run, so the step could end before the rail re-reads
+    // which cards are in view.
+    try? await Task.sleep(nanoseconds: 200_000_000)
     await world.settle()
 }
 

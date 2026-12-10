@@ -28,8 +28,8 @@ let yamlNetworkHandlers: [String: YamlHandler] = [
 
 /// Missing Test Kit media fails as the server would instead of a stand-in
 /// (failMissing), so a campaign whose media cannot be had is never shown.
-/// Callable before launchApp. On iOS asset URLs resolve to files on disk, so
-/// a missing asset already fails with no interception to configure.
+/// Callable before launchApp. Turns off the image stub's strawberry stand-in
+/// for missing Test Kit files, so they 404; cleared in tearDown.
 @MainActor private func mockMedia(_ world: YamlWorld, _ args: [String: Any]) async throws {
     guard args["failMissing"] as? Bool == true else {
         throw YamlTestFailure(
@@ -37,6 +37,7 @@ let yamlNetworkHandlers: [String: YamlHandler] = [
             expected: "mockMedia: { failMissing: true }",
             line: world.step.line)
     }
+    YamlImageStubLoader.failMissing = true
 }
 
 @MainActor private func mock(_ world: YamlWorld, _ args: [String: Any], once: Bool) async throws {
@@ -114,6 +115,14 @@ let yamlNetworkHandlers: [String: YamlHandler] = [
             "assertApi checks nothing",
             expected: "count, lastBody, lastHeaders and/or contains",
             line: world.step.line)
+    }
+    if world.loopback != nil {
+        // Over a real socket a request may still be on its way to the
+        // server: give it a moment to arrive (counts only ever grow).
+        let want = count ?? 1
+        try? await world.waitUntil("\(endpoint) to reach the server", timeout: 2) {
+            world.network.logSnapshot(from: world.apiBaseline).filter { $0.endpoint == endpoint }.count >= want
+        }
     }
     let sent = world.network.logSnapshot(from: world.apiBaseline)
         .filter { $0.endpoint == endpoint }
@@ -249,6 +258,9 @@ private func bodyContains(_ have: Any?, _ want: Any?) -> Bool {
             }
             campaign = loaded
             if let key = item["key"] as? String { campaign["campaignKey"] = key }
+            // A pip fixture: the campaign's video is the frozen PiP parity
+            // fake (see `YamlPipFake`), which the boot serves as the pool.
+            if fixture.contains("/pip/") { world.pipFixtureServed = true }
         } else {
         let key = item["key"] as! String
         let template = item["template"] as? String ?? "overlay"
@@ -396,12 +408,18 @@ private func bodyContains(_ have: Any?, _ want: Any?) -> Bool {
 }
 
 @MainActor private func campaigns(_ world: YamlWorld, _ raw: Any?) throws -> [[String: Any]] {
+    // A pip campaign file as the whole body: its video is the frozen PiP
+    // parity fake, as for a listed path or a `fixture:` item (see `YamlPipFake`).
+    if let path = raw as? String, path.contains("/pip/") { world.pipFixtureServed = true }
     let body = try world.json(raw)
     let items: [Any]
     if let list = body as? [Any] {
         // A list of campaign files, served in order (each one campaign or a list).
         items = try list.flatMap { item -> [Any] in
             guard let path = item as? String, path.hasSuffix(".json") else { return [item] }
+            // A pip campaign file: its video is the frozen PiP parity fake,
+            // as for a `fixture:` item (see `YamlPipFake`).
+            if path.contains("/pip/") { world.pipFixtureServed = true }
             let loaded = try world.json(path)
             return (loaded as? [Any]) ?? [loaded as Any]
         }

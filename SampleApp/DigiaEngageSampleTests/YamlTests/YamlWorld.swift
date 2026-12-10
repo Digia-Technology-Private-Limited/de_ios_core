@@ -41,6 +41,9 @@ final class YamlWorld {
     private let campaignBox: YamlCampaignBox
 
     let network: YamlNetworkFake
+    /// The mock API on a real loopback socket while a `network: real`
+    /// launch runs; nil under the in-process fake.
+    var loopback: YamlLoopbackServer?
     let cep: YamlRecordingCep
     let logSink: YamlLogSink
     let platform: RecordingPlatform
@@ -68,6 +71,12 @@ final class YamlWorld {
     /// `tests/golden/g01_overlay_golden.yaml`): per-stack goldens are stored
     /// under it. Set by the runner from the test path.
     var testStem = "adhoc"
+
+    /// Whether a campaign was served from a `pip` fixture in this test: the
+    /// engine's pool makes the players, so the boot installs the frozen PiP
+    /// parity fake as the campaign pool for such a test (see `YamlPipFake`).
+    /// Set by `mockApi`; cleared in `tearDown`.
+    var pipFixtureServed = false
 
     /// The status message the last `capturePage` recorded (what the debug UI
     /// shows), or null when no capture has run yet in this test.
@@ -151,7 +160,8 @@ final class YamlWorld {
     /// without `clearState` is a relaunch over the same storage.
     func bootForTest(
         clearState: Bool, mountPhone: Bool, mountTablet: Bool = false, mountHost: Bool = true, background: Bool = false,
-        waitForReady: Bool = true, device: [String: Any]? = nil, withCep: Bool = true, wrapper: String? = nil
+        waitForReady: Bool = true, device: [String: Any]? = nil, withCep: Bool = true, wrapper: String? = nil,
+        realNetwork: Bool = false
     ) async throws {
         let sdk = SDKInstance.shared
         // A relaunch keeps the first launch's host: the contract ignores `host`
@@ -164,11 +174,23 @@ final class YamlWorld {
             window = nil
         }
         sdk.resetForTesting()
+        // The engine's video range cache downloads through its own ephemeral
+        // session, which never sees the globally registered testkit protocol:
+        // serve videos through a session that does, so a URL with no file
+        // behind it 404s like the mock server would (the open-fail seam), and
+        // a fixture asset is served from disk. A fresh cache folder per
+        // override, so no launch reads another's bytes.
+        MediaServices.override(videoSession: YamlTestkitURLProtocol.mediaSession())
         // PiP parity with the Flutter/Android fakes: a black 12 s video frozen
-        // 4 s in (playing), so the chrome progress matches every stack.
-        // Survives resetForTesting (which only disposes); cleared in tearDown
-        // so other suites keep the real player.
-        sdk.floaterOrchestrator.playerFactory = { YamlFakePipPlayer(url: $0) }
+        // 4 s in (playing), so the chrome progress matches every stack. The
+        // engine's pool makes the players, so the fake is served as the
+        // campaign's pool when the campaigns come from a pip fixture (set by
+        // the `mockApi` step above); every other suite gets the general fake,
+        // because a real player never loads the fixture media reliably in a
+        // test process (the story and canvas videos it leaves flaky).
+        MediaServices.override(videoPool: pipFixtureServed
+            ? pipPlayerPool(MediaServices.current.videoLoader)
+            : yamlVideoPlayerPool(MediaServices.current.videoLoader))
         // The reset clears the screen but not the logger's copy of it.
         DigiaLogger.currentScreenName = nil
         if !sinkAttached {
@@ -178,12 +200,31 @@ final class YamlWorld {
         }
         let clock = self.clock
         let time = self.time
+        // A timer's survey submission send settles before the clock moves on,
+        // so a retry it schedules counts from its own time (bounded; a `hang`
+        // is skipped).
+        clock.afterWake = { [weak self] in
+            guard let self else { return }
+            let deadline = Date().addingTimeInterval(5)
+            while Date() < deadline,
+                  SDKInstance.shared.services?.submissionReporter.queue.isSendingForTest == true,
+                  !self.network.isHolding("surveySubmission") {
+                try? await Task.sleep(nanoseconds: 1_000_000)
+            }
+            // A just-armed backoff timer reaches the fake clock one actor hop
+            // later: give it that hop, so the clock sees its sleeper.
+            if SDKInstance.shared.services?.submissionReporter.queue.retryArmedForTest == true {
+                for _ in 0..<3 { try? await Task.sleep(nanoseconds: 1_000_000) }
+            }
+        }
         DigiaOverlayController.autoDismissSleepForTesting = { try await clock.sleep(nanoseconds: $0) }
         FloaterOrchestrator.autoDismissSleepForTesting = { try await clock.sleep(nanoseconds: $0) }
         FloaterStoryOrchestrator.autoDismissSleepForTesting = { try await clock.sleep(nanoseconds: $0) }
-        CanvasStoryViewer.tickSleepForTesting = { try await clock.sleep(nanoseconds: $0) }
-        CanvasStoryViewer.uptimeForTesting = { clock.nowSeconds }
-        CanvasStoryViewer.disableCoverAnimationForTesting = true
+        // The story viewer's 50 ms tick waits on the fake clock and reads the
+        // fake uptime; the layer presents instantly, so there is no cover
+        // animation to disable.
+        StoryPageTimer.tickSleepForTesting = { try await clock.sleep(nanoseconds: $0) }
+        StoryPageTimer.uptimeForTesting = { clock.nowSeconds }
         RecordingBadgeView.disablePulseForTesting = true
         // The acceptance and anchor watchdogs wait on the same fake clock, so
         // advanceTime fires them like any other timer.
@@ -193,7 +234,6 @@ final class YamlWorld {
         FloaterOrchestrator.disableExitAnimationForTesting = true
         FloaterStoryOrchestrator.disableExitAnimationForTesting = true
         InlineCarouselRenderer.autoPlaySleepForTesting = { try await clock.sleep(nanoseconds: $0) }
-        DigiaInlineStoryTiming.tickSleepForTesting = { try await clock.sleep(nanoseconds: $0) }
         DigiaInlineCanvasView.tickSleepForTesting = { try await clock.sleep(nanoseconds: $0) }
         TrustedTimeAnchor.monotonicNsecForTesting = { UInt64(max(0, time.monotonicMs)) * 1_000_000 }
         // Waits, cap windows, the session and the user context all count on
@@ -210,6 +250,11 @@ final class YamlWorld {
             mounts.belowFold = []
             mounts.transparent = false
             navStack = []
+            // A fresh install has played no video: `assertVideo` reads this install's starts.
+            storyVideos.seen = []
+            canvasVideos.seen = []
+            // A fresh install has downloaded no video: `assertMedia` reads this install's requests.
+            YamlTestkitVideoURLProtocol.reset()
             // Fleet-health dedup is per app session, and the sink is a process
             // singleton: a fresh install starts with none seen.
             HealthSink.shared.resetForTest()
@@ -268,7 +313,7 @@ final class YamlWorld {
         // Thumbnail videos would otherwise play real frames during golden
         // captures; freeze them on their static placeholder instead, like
         // Android blanks story video TextureViews.
-        InlineStoryRailPlaybackCoordinator.thumbnailPlaybackDisabledForTesting = true
+        StoryRailState.thumbnailPlaybackDisabledForTesting = true
         // Fixture CDN pictures load from the real internet without this;
         // serve the Test Kit strawberry instead, like the Android and Flutter
         // drivers do, so goldens (and image timing) never depend on it.
@@ -298,8 +343,22 @@ final class YamlWorld {
                                   expected: "URLSessionNetworkClient",
                                   line: step.line)
         }
-        client.overrideForTesting = network
-        network.assembleHeaders = { [weak client] in client?.assembleHeaders(for: $0) ?? $0 }
+        if realNetwork {
+            // The real client sends real HTTP to the loopback server, which
+            // answers from the same rules and log (`network: real`).
+            if loopback == nil {
+                let server = YamlLoopbackServer(network: network)
+                try await server.start()
+                loopback = server
+            }
+            try DigiaEndpoints.setTestRoot(loopback!.root)
+            network.assembleHeaders = nil
+        } else {
+            loopback?.stop()
+            loopback = nil
+            client.overrideForTesting = network
+            network.assembleHeaders = { [weak client] in client?.assembleHeaders(for: $0) ?? $0 }
+        }
         // The survey's waits and now-reads count on the test's clocks too.
         SurveyClock.sleepForTesting = { try await clock.sleep(nanoseconds: $0) }
         SurveyClock.nowForTesting = { Date(timeIntervalSince1970: Double(time.wallMs) / 1000) }
@@ -406,7 +465,6 @@ final class YamlWorld {
             // slots otherwise, so slot content can be golden-tested.
             let phoneMounts = self.mounts
             let host = UIHostingController(rootView: DigiaHost { YamlPhoneHome(mounts: phoneMounts, topInset: device.safeArea.top) }
-                .environment(\.canvasVideoRuntime, canvasVideos.runtime)
                 .environment(\.canvasLottieRuntime, CanvasLottieRuntime(playbackMode: .frozen(progress: 0.5)))
                 .transaction { $0.animation = nil; $0.disablesAnimations = true })
             rootVC.addChild(host)
@@ -450,7 +508,6 @@ final class YamlWorld {
             let rootVC = ComponentTestHost.makeDeviceHost(
                 device: device, style: .striped, scrimColor: nil, showHomeIndicator: false)
             let host = UIHostingController(rootView: DigiaHost { YamlPhoneHome(mounts: self.mounts, topInset: 24) }
-                .environment(\.canvasVideoRuntime, canvasVideos.runtime)
                 .environment(\.canvasLottieRuntime, CanvasLottieRuntime(playbackMode: .frozen(progress: 0.5)))
                 .transaction { $0.animation = nil; $0.disablesAnimations = true })
             rootVC.addChild(host)
@@ -476,12 +533,10 @@ final class YamlWorld {
             let host: UIViewController
             if mountHost {
                 host = UIHostingController(rootView: DigiaHost { YamlHostHome(mounts: mounts) }
-                    .environment(\.canvasVideoRuntime, canvasVideos.runtime)
                 .environment(\.canvasLottieRuntime, CanvasLottieRuntime(playbackMode: .frozen(progress: 0.5)))
                     .transaction { $0.animation = nil; $0.disablesAnimations = true })
             } else {
                 host = UIHostingController(rootView: YamlHostHome(mounts: mounts)
-                    .environment(\.canvasVideoRuntime, canvasVideos.runtime)
                 .environment(\.canvasLottieRuntime, CanvasLottieRuntime(playbackMode: .frozen(progress: 0.5)))
                     .transaction { $0.animation = nil; $0.disablesAnimations = true })
             }
@@ -554,7 +609,8 @@ final class YamlWorld {
     func tearDown() {
         UIView.setAnimationsEnabled(true)
         stop()
-        InlineStoryRailPlaybackCoordinator.thumbnailPlaybackDisabledForTesting = false
+        StoryRailState.thumbnailPlaybackDisabledForTesting = false
+        YamlImageStubLoader.failMissing = false
         Digia.setCustomKVHandler(nil)
         if inBackground {
             // The next test starts in the foreground.
@@ -568,15 +624,15 @@ final class YamlWorld {
         sdk.launchedInBackground = { UIApplication.shared.applicationState == .background }
         sdk.deviceFactsForTesting = nil
         sdk.captureDelaySleepForTesting = nil
-        // The YAML PiP fake must not leak into the harness suites sharing
-        // this process (their tests set their own factory per test).
-        sdk.floaterOrchestrator.playerFactory = nil
+        // The pip fake pool (and every other MediaServices override) must not
+        // leak into the harness suites sharing this process.
+        MediaServices.reset()
+        pipFixtureServed = false
         DigiaOverlayController.autoDismissSleepForTesting = nil
         FloaterOrchestrator.autoDismissSleepForTesting = nil
         FloaterStoryOrchestrator.autoDismissSleepForTesting = nil
-        CanvasStoryViewer.tickSleepForTesting = nil
-        CanvasStoryViewer.uptimeForTesting = nil
-        CanvasStoryViewer.disableCoverAnimationForTesting = false
+        StoryPageTimer.tickSleepForTesting = nil
+        StoryPageTimer.uptimeForTesting = nil
         RecordingBadgeView.disablePulseForTesting = false
         PresentationCoordinator.acceptanceSleepForTesting = nil
         AnchorRegistry.readinessSleepForTesting = nil
@@ -584,7 +640,6 @@ final class YamlWorld {
         FloaterOrchestrator.disableExitAnimationForTesting = false
         FloaterStoryOrchestrator.disableExitAnimationForTesting = false
         InlineCarouselRenderer.autoPlaySleepForTesting = nil
-        DigiaInlineStoryTiming.tickSleepForTesting = nil
         DigiaInlineCanvasView.tickSleepForTesting = nil
         TrustedTimeAnchor.monotonicNsecForTesting = nil
         SurveyClock.sleepForTesting = nil
@@ -592,6 +647,8 @@ final class YamlWorld {
         SurveyClock.backdropArmDelayNsForTesting = nil
         clock.cancelAll()
         network.releaseAll()
+        loopback?.stop()
+        loopback = nil
         if sinkAttached {
             sinkAttached = false
             DigiaLogger.unregisterSink(logSink)
@@ -616,6 +673,7 @@ final class YamlWorld {
                 line: step.line)
         }
         if let workspace = FixtureLoader.workspaceURL() {
+            text = YamlNetworkFake.missingAssetsOverTheWire(in: text, workspace: workspace)
             text = FixtureLoader.resolveAssetOrigin(in: text, workspaceUrl: workspace)
         }
         guard let parsed = try? JSONSerialization.jsonObject(
@@ -634,6 +692,9 @@ final class YamlWorld {
         if SDWebImageManager.shared.isRunning { return true }
         if DigiaImagePipeline.imageManager.isRunning { return true }
         if CarouselStripMotion.pendingRestChecks > 0 { return true }
+        // A survey's scene crossfade runs on a display link, not a CA
+        // animation; a tap before it ends can miss the incoming page.
+        if CanvasSurveyTransitionClock.running > 0 { return true }
         if let services = SDKInstance.shared.services {
             if services.analyticsService?.isDispatching == true { return true }
             if services.appEventsService?.isDispatching == true { return true }
@@ -667,7 +728,8 @@ final class YamlWorld {
         // The fake PiP player renders no frames (its layer stays transparent
         // over the window's navy backdrop): paint it opaque black, the colour
         // the Flutter/Android fakes draw, so goldens match every stack.
-        if let player = SDKInstance.shared.floaterOrchestrator.player as? YamlFakePipPlayer,
+        if let player = SDKInstance.shared.floaterOrchestrator.player?.avPlayer
+                as? YamlFakePipPlayer,
            let window
         {
             blackenYamlPipSurface(in: window, player: player)
@@ -841,18 +903,41 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
         return absolute
     }
 
-    /// Rewrites `https://testkit.local/assets/...` (and `http://`) video and
-    /// Lottie URLs in campaign JSON to local `file://` URLs under
-    /// `testkit/mock-server`, so `AVPlayer` and Lottie (which bypass
-    /// `URLProtocol`) load Test Kit media locally. Image URLs stay `https://`
-    /// so `YamlTestkitURLProtocol` / `YamlImageStubLoader` serve them and
-    /// parsers requiring http(s) URLs (like anchorless guide crops) accept them.
+    /// A fixture asset the mock server does not ship (`does-not-exist.mp4`) is
+    /// asked for over the wire, `https://testkit.local/assets/...`, as is
+    /// every fixture video: the SDK's range cache then downloads it through
+    /// `YamlTestkitVideoURLProtocol`, which serves it from disk and logs the
+    /// request, as Android's video fake does. As a `file://` URL a video
+    /// bypassed the cache and a missing asset failed as a transport fault
+    /// instead, which no server would report.
+    static func missingAssetsOverTheWire(in text: String, workspace: URL) -> String {
+        let placeholder = "{{TESTKIT_ASSET_ORIGIN}}/assets/"
+        guard text.contains(placeholder),
+              let pattern = try? NSRegularExpression(pattern: #"\{\{TESTKIT_ASSET_ORIGIN\}\}/assets/([^"?#\s]+)"#)
+        else { return text }
+        let assets = workspace.appendingPathComponent("testkit/mock-server/assets")
+        let result = NSMutableString(string: text)
+        for match in pattern.matches(in: text, range: NSRange(location: 0, length: result.length)).reversed() {
+            let file = result.substring(with: match.range(at: 1))
+            let isVideo = ["mp4", "mov", "m4v"].contains((file as NSString).pathExtension.lowercased())
+            if !isVideo, FileManager.default.fileExists(atPath: assets.appendingPathComponent(file).path) { continue }
+            result.replaceCharacters(in: match.range, with: "https://testkit.local/assets/" + file)
+        }
+        return result as String
+    }
+
+    /// Keeps `https://testkit.local/assets/...` video URLs as they are. On the
+    /// engine the video's range cache downloads through `URLSession`, and the
+    /// driver's session carries `YamlTestkitURLProtocol`, so the mock server's
+    /// rules hold over the wire: a URL with no file behind it is a 404 (the
+    /// open-fail seam) and a real asset is served from disk. Only Lottie still
+    /// resolves to a local `file://` URL, because the Lottie session never sees
+    /// the registered protocol.
     static func resolveTestkitUrls(_ value: Any, origin: String) -> Any {
         if let str = value as? String {
             let lower = str.lowercased()
-            let isLocalMedia = lower.hasSuffix(".mp4") || lower.hasSuffix(".mov")
-                || lower.hasSuffix(".m4v") || lower.hasSuffix(".lottie")
-            if isLocalMedia {
+            let isLocalLottie = lower.hasSuffix(".lottie")
+            if isLocalLottie {
                 if str.hasPrefix("https://testkit.local/assets/") {
                     return origin + String(str.dropFirst("https://testkit.local".count))
                 }
@@ -950,6 +1035,44 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
             }
         }
         return `default`(for: endpoint)
+    }
+
+    /// What the loopback server sends back for a request that crossed the
+    /// socket (`network: real`).
+    enum WireAnswer {
+        /// `fail: network`: the connection is reset.
+        case drop
+        case reply(NetworkResponse)
+        /// The live-test connect stream opens.
+        case stream
+    }
+
+    /// The same rules, log and holds as `execute`, for a request the SDK's
+    /// real client sent over the loopback socket. [headers] are as received.
+    func answerOverWire(url: URL, body: Data?, headers: [String: String]) async -> WireAnswer {
+        beginInFlight()
+        var tracked = true
+        defer { if tracked { endInFlight() } }
+        let (endpoint, _, rule) = decide(url: url, body: body, headers: headers)
+        if let rule {
+            if rule.hang {
+                tracked = false
+                endInFlight()
+                let heldAnswer = await withCheckedContinuation { continuation in
+                    lock.lock()
+                    held[endpoint, default: []].append(continuation)
+                    lock.unlock()
+                }
+                if let heldAnswer { return .reply(heldAnswer) }
+            } else if rule.networkError {
+                return .drop
+            } else if let response = answer(rule) {
+                if endpoint == "liveTestConnect", response.isSuccessful { return .stream }
+                return .reply(response)
+            }
+        }
+        if endpoint == "liveTestConnect" { return .stream }
+        return .reply(`default`(for: endpoint))
     }
 
     /// What an unmocked endpoint answers: the bundle serves the world's
@@ -1342,6 +1465,8 @@ final class YamlFakeClock {
     private var now: UInt64 = 0
     var nowSeconds: TimeInterval { Double(now) / 1_000_000_000 }
     private var nextId = 0
+    /// Runs after each due time's tasks woke, before the clock moves on.
+    var afterWake: (@MainActor () async -> Void)?
     private var sleepers: [(id: Int, due: UInt64, wake: CheckedContinuation<Void, Error>)] = []
 
     func sleep(nanoseconds: UInt64) async throws {
@@ -1377,6 +1502,7 @@ final class YamlFakeClock {
             // Let the woken tasks run on the main actor before moving on.
             for _ in 0..<5 { await Task.yield() }
             try? await Task.sleep(nanoseconds: 500_000)
+            await afterWake?()
         }
         now = max(now, target)
     }
@@ -1431,6 +1557,10 @@ final class YamlHostMounts: ObservableObject {
 
     /// Whether the whole host is transparent (alpha 0 that keeps layout).
     @Published var transparent = false
+
+    /// Real taps each mounted anchor's own box received (`assertAnchorTapped`),
+    /// counted by the box's tap handler. Reset when the anchor is mounted.
+    var anchorTaps: [String: Int] = [:]
 
     func slotMounted(_ key: String) -> Bool {
         items.contains(Item(kind: "slot", key: key)) || belowFold.contains(Item(kind: "slot", key: key))
@@ -1511,7 +1641,10 @@ struct YamlHostHome: View {
                 .accessibilityIdentifier("slot:\(item.key)")
         } else {
             DigiaAnchor(anchorKey: item.key) {
+                // The app's own tap handler counts the taps that reach it (assertAnchorTapped).
                 Text("anchor \(item.key)").font(.custom("Roboto", size: 14)).frame(maxWidth: .infinity, minHeight: 40, maxHeight: 40, alignment: .topLeading)
+                    .contentShape(Rectangle())
+                    .onTapGesture { mounts.anchorTaps[item.key, default: 0] += 1 }
             }
         }
     }

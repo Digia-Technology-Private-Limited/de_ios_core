@@ -20,6 +20,13 @@ let yamlSdkHandlers: [String: YamlHandler] = [
                 Digia.setUserId(userId)
             }
         }
+        guard world.launched else { return }
+        // Fire and forget on iOS, awaited on Flutter: wait for the context
+        // sync it started, as the awaited call would; a held /userContext
+        // leaves it running and the test goes on.
+        try await world.waitUntil("setUserId to finish", timeout: 10) {
+            !SDKInstance.shared.engine.isAwaitingContext || world.network.isHolding("userContext")
+        }
     },
     "clearUserId": { world, _ in whenRunning(world) { Digia.clearUserId() } },
     "setUserAttributes": { world, args in
@@ -90,6 +97,13 @@ let yamlSdkHandlers: [String: YamlHandler] = [
         // Fires every wait that came due on the moved clock (in the
         // foreground; a backgrounded app fires them on `foreground`).
         if world.launched { SDKInstance.shared.engine.waits.schedule() }
+        await world.settle()
+    },
+    "waitRealTime": { world, args in
+        // Real seconds with the main actor free: SDK tasks sleeping on the
+        // real clock (the live-test reconnect backoff) wake and run.
+        let by = (args["by"] as! YamlDuration).milliseconds
+        try? await Task.sleep(nanoseconds: UInt64(max(by, 0)) * 1_000_000)
         await world.settle()
     },
     "setTime": { world, args in

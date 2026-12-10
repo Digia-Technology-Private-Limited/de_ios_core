@@ -162,12 +162,12 @@ struct CanvasVideoPlayerBehaviourTests {
         #expect(Self.player(sdk)?.rate == 0)
     }
 
-    /// Flutter replaces a video it cannot open with a "Couldn't load video" surface. iOS keeps the
-    /// card, shows `MediaVideo`'s "Video failed" box and reports the failure to the health timeline
-    /// (`media_load_failed`); Flutter's own label is the known gap.
+    /// Every stack replaces a video it cannot open with the "Video couldn't be loaded." surface
+    /// (the white warning triangle above the text, on the dark ground) and reports the failure to
+    /// the health timeline (`media_load_failed`).
     // Fails if: MediaVideo.swift `watch` stops observing the item's `status` and failing on
     // `.failed`.
-    @Test("a video that cannot be opened keeps the card and reports the failure")
+    @Test("a video that cannot be opened keeps the card, shows the error surface and reports the failure")
     func brokenVideoDegrades() async throws {
         // A file that is there but is not a video: AVFoundation fails to parse it.
         let (sdk, _) = try await show(waitForPlayer: false) { props in
@@ -183,9 +183,7 @@ struct CanvasVideoPlayerBehaviourTests {
             !sdk.records(key, reason: TimelineReason.mediaLoadFailed).isEmpty
         }
         #expect(sdk.isShowing("Embedded Video Player"), "the rest of the card stays")
-        withKnownIssue("iOS shows no error surface for a video it cannot open") {
-            #expect(sdk.isShowing("Couldn't load video"))
-        }
+        #expect(sdk.isShowing("Video couldn't be loaded."))
     }
 
     private static func playerController(in controller: UIViewController?) -> AVPlayerViewController? {

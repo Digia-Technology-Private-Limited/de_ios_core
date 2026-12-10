@@ -25,6 +25,10 @@ final class YamlImageStubLoader: NSObject, SDImageLoader {
     private static var strawberryImage: UIImage?
     private static var strawberryData: Data?
 
+    /// Set by `mockMedia { failMissing: true }`: a missing Test Kit asset
+    /// fails (404) instead of being stood in for by the strawberry.
+    static var failMissing = false
+
     static func installIfNeeded() {
         guard !installed else { return }
         installed = true
@@ -85,7 +89,7 @@ final class YamlImageStubLoader: NSObject, SDImageLoader {
         completed completedBlock: SDImageLoaderCompletedBlock?
     ) -> SDWebImageOperation? {
         if let url, url.isFileURL {
-            if Self.isMissingTestkitRasterFile(url),
+            if !Self.failMissing, Self.isMissingTestkitRasterFile(url),
                let image = Self.strawberryImage, let data = Self.strawberryData {
                 // A Test Kit asset the mock server does not ship falls back
                 // to the strawberry for raster images (as Flutter and Android
@@ -123,7 +127,7 @@ final class YamlImageStubLoader: NSObject, SDImageLoader {
                let image = SDImageCodersManager.shared.decodedImage(with: data, options: nil) ?? UIImage(data: data)
             {
                 completedBlock?(image, data, nil, true)
-            } else if Self.isRasterImage(url), let image = Self.strawberryImage, let data = Self.strawberryData {
+            } else if !Self.failMissing, Self.isRasterImage(url), let image = Self.strawberryImage, let data = Self.strawberryData {
                 // A Test Kit asset the mock server does not ship falls back
                 // to the strawberry for raster images (as Flutter and Android
                 // do); anything else fails, as the server would.

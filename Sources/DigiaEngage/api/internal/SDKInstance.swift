@@ -510,7 +510,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             analyticsQueue: analyticsQueue,
             appEventQueue: appEventQueue,
             networkMonitor: makeNetworkMonitor(),
-            appEventNetworkMonitor: makeNetworkMonitor()
+            appEventNetworkMonitor: makeNetworkMonitor(),
+            submissionNetworkMonitor: makeNetworkMonitor()
         )
         self.services = services
         // Skin storage and rewards are namespaced by user: a change must not
@@ -545,6 +546,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         pendingUserChange = nil
 
         services.submissionReporter.configure(config: config)
+        // Survey submissions a previous run could not deliver (decision D7).
+        services.submissionReporter.queue.initialize()
         isDebugBuild = DigiaDebugDetection.isDebugBuild()
         font = DigiaFont(fontFamily: config.fontFamily)
         CampaignCanvasTheme.shared.update(config.themeMode)
@@ -1740,6 +1743,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         let digiaPresents = controller.activeNudge != nil || surveyOrchestrator.state != nil
         let window = attached ? DigiaHostAttachment.window : ViewControllerUtil.keyWindow()
         guard !digiaPresents, let modal = DigiaHostAttachment.appPresentation(in: window) else { return nil }
+        // Digia's own story layer (an expanded story floater) is left to the surface rule.
+        if modal is DigiaStoryLayerPresentation { return nil }
         return (.hostModalOpen, "the app is presenting \(type(of: modal))")
     }
 
@@ -1874,9 +1879,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         let supportsLiveTest: Bool
         switch campaign.config {
         case .guide, .floater, .floaterStory,
-             .nudge, .survey, .inline, .inlineCanvas, .gamification:
+             .nudge, .survey, .inline, .banner, .inlineCanvas, .story, .gamification:
             supportsLiveTest = true
-        case .banner, .story: supportsLiveTest = false
         case .unsupported: supportsLiveTest = false
         }
         guard supportsLiveTest else {
@@ -2264,6 +2268,14 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             }
             guideOrchestrator.dismissGuide()
         }
+    }
+
+    /// A step's `advanceOnTap` tap inside the cutout: off the last (or only) step it completes
+    /// the guide, as Next there does, never a scrim tap.
+    func advanceGuideFromCutoutTap() {
+        guard let state = guideOrchestrator.state else { return }
+        if !state.hasNext { guideOrchestrator.reportGuideCompletedIfNeeded(state) }
+        advanceGuide()
     }
 
     func previousGuide() {

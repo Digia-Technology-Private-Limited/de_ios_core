@@ -201,6 +201,8 @@ extension SDKInstance {
         // running first. Rotate here, so a session that timed out ends the waits before
         // this return's app_foregrounded starts its own.
         services?.sessionManager.touch()
+        // A return to the foreground also sends pending survey submissions (D7).
+        if let queue = services?.submissionReporter.queue { Task { await queue.drain() } }
         // Waits keep counting in the background but end only on screen. The
         // clock keeps counting through sleep, so the return reads it directly.
         let wasBackground = inBackground

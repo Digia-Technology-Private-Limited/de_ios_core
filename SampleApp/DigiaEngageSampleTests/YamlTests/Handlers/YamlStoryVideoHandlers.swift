@@ -2,6 +2,7 @@ import AVFoundation
 import AVKit
 import Foundation
 import UIKit
+import DigiaVideoEngine
 @testable import DigiaEngage
 
 /// Story-video commands: holds, rotation control and the player log. Mirrors
@@ -17,49 +18,11 @@ let yamlStoryVideoHandlers: [String: YamlHandler] = [
     "playThumbnails": playThumbnails,
     "endVideo": endVideo,
     "assertStoryViewer": assertStoryViewer,
-    "failVideo": { _, _ in
-        throw YamlTestFailure(
-            "failVideo is not supported on iOS",
-            expected: "a stack with a fault seam for its video player",
-            actual: "a real AVPlayer, which cannot be broken mid-play; the open-fail variant covers the skip")
-    },
-    "stallVideos": { _, _ in
-        throw YamlTestFailure(
-            "stallVideos is not supported on iOS",
-            expected: "a stack with a download gate for its story videos",
-            actual: "file-loaded videos, which open with no download to hold")
-    },
+    "failVideo": failVideo,
+    "stallVideos": stallVideos,
     "assertVideo": assertVideo,
-    "assertMedia": { _, _ in
-        throw YamlTestFailure(
-            "assertMedia is not supported on iOS",
-            expected: "a stack whose story videos download over the network",
-            actual: "file-loaded videos, with no download to observe")
-    },
-    "assertStoryCache": { _, _ in
-        throw YamlTestFailure(
-            "assertStoryCache is not supported on iOS",
-            expected: "a stack whose story videos download over the network",
-            actual: "file-loaded videos, with nothing to wait for")
-    },
-    "mockStoryCache": { _, _ in
-        throw YamlTestFailure(
-            "mockStoryCache is not supported on iOS",
-            expected: "a stack with a download cache to shrink",
-            actual: "file-loaded videos, with no download cache to shrink")
-    },
-    "demandStoryVideos": { _, _ in
-        throw YamlTestFailure(
-            "demandStoryVideos is not supported on iOS",
-            expected: "a stack whose story videos download through a queue",
-            actual: "file-loaded videos, with no queue to drive")
-    },
-    "releaseMedia": { _, _ in
-        throw YamlTestFailure(
-            "releaseMedia is not supported on iOS",
-            expected: "a stack whose story videos download over the network",
-            actual: "file-loaded videos, with no download to hold")
-    },
+    "assertMedia": assertMedia,
+    "assertStoryCache": assertStoryCache,
     "mockPoster": { _, _ in
         throw YamlTestFailure(
             "mockPoster is not supported on iOS",
@@ -74,13 +37,21 @@ let yamlStoryVideoHandlers: [String: YamlHandler] = [
     },
 ]
 
-/// Every story-video player the running test has seen, sampled from the live
+/// Every story-video turn the running test has seen, sampled from the live
 /// view hierarchy. Held strongly: an `ObjectIdentifier` of a released player
 /// could be reused by the next one.
 final class YamlStoryVideos {
     final class Entry {
-        init(_ player: AVPlayer) { self.player = player }
+        init(_ player: AVPlayer, epoch: Int, viewer: Bool) {
+            self.player = player
+            self.epoch = epoch
+            self.viewer = viewer
+        }
         let player: AVPlayer
+        /// Which turn of the player this is (`YamlFakePlayer.turnEpoch`): the
+        /// engine's pool hands one player to several videos in a row, and each
+        /// new turn is the next video's entry.
+        let epoch: Int
         var startMs: Int?
         var everPlayed = false
         var gone = false
@@ -89,95 +60,112 @@ final class YamlStoryVideos {
     var seen: [Entry] = []
 }
 
-/// Every canvas-video player the running test has seen. The test runtime
-/// (below) makes real players that never load, so play/pause/restart are
-/// recorded here for assertVideo/endVideo instead of read off the player.
+/// Every canvas-video turn the running test has seen, sampled from the
+/// live view hierarchy like the story log. A canvas card renders through the
+/// engine's `MediaVideo`; a card with controls puts its player in an
+/// `AVPlayerViewController`, which the walk below finds. Play, pause and
+/// restart are read off the player's own state.
 final class YamlCanvasVideos {
     final class Entry {
+        init(_ player: AVPlayer, epoch: Int) {
+            self.player = player
+            self.epoch = epoch
+        }
         let player: AVPlayer
+        let epoch: Int
         var startMs: Int?
         var everPlayed = false
         var playing = false
         var gone = false
-        init(_ player: AVPlayer) { self.player = player }
     }
     var seen: [Entry] = []
-
-    /// The test runtime handed to canvas video: real players with the loop,
-    /// pause and restart the authored fixture asks of them recorded here.
-    /// (The pixels never load in a test, exactly like the harness probe.)
-    lazy var runtime: CanvasVideoRuntime = CanvasVideoRuntime(
-        makePlayer: { [weak self] item in
-            let player = AVPlayer(playerItem: item)
-            self?.seen.append(Entry(player))
-            return player
-        },
-        play: { [weak self] player in
-            guard let entry = self?.seen.first(where: { $0.player === player }) else { return }
-            if entry.startMs == nil { entry.startMs = 0 }
-            entry.everPlayed = true
-            entry.playing = true
-        },
-        pause: { [weak self] player in
-            self?.seen.first(where: { $0.player === player })?.playing = false
-        },
-        restart: { [weak self] player in
-            guard let entry = self?.seen.first(where: { $0.player === player }) else { return }
-            player.seek(to: .zero)
-            if entry.startMs == nil { entry.startMs = 0 }
-            entry.everPlayed = true
-            entry.playing = true
-        })
 }
 
-/// Merges the canvas video players on screen into the World's canvas log.
-/// Canvas video renders in an AVPlayerViewController, not in an inline
-/// story container, so the story walk never sees it.
+/// Merges the canvas video turns on screen into the World's canvas log.
+/// Canvas video renders in an AVPlayerViewController, not in a layer-hosting
+/// view, so the story walk never sees it.
 @MainActor func scanCanvasPlayers(_ world: YamlWorld) {
     guard let window = world.window else { return }
-    var found: [AVPlayer] = []
+    var found: [(player: AVPlayer, epoch: Int)] = []
     func walk(_ vc: UIViewController?) {
         guard let vc else { return }
         if let playerVC = vc as? AVPlayerViewController, let player = playerVC.player {
-            found.append(player)
+            found.append((player, (player as? YamlFakePlayer)?.turnEpoch ?? 0))
         }
         for child in vc.children { walk(child) }
         walk(vc.presentedViewController)
     }
     walk(window.rootViewController)
-    for entry in world.canvasVideos.seen {
-        if !found.contains(where: { $0 === entry.player }) {
+    // A card that left the screen and came back on the same player and turn
+    // (the view remounted) is a new entry: the gone one stays released.
+    for live in found
+    where !world.canvasVideos.seen.contains(where: {
+        $0.player === live.player && $0.epoch == live.epoch && !$0.gone
+    }) {
+        world.canvasVideos.seen.append(YamlCanvasVideos.Entry(live.player, epoch: live.epoch))
+    }
+    for entry in world.canvasVideos.seen where !entry.gone {
+        let live = found.first { $0.player === entry.player }
+        if let live, live.epoch == entry.epoch {
+            if entry.player.rate > 0 {
+                entry.everPlayed = true
+                entry.playing = true
+                if entry.startMs == nil {
+                    let seconds = entry.player.currentTime().seconds
+                    entry.startMs = seconds.isFinite
+                        ? Int((seconds * 1000).rounded()) : 0
+                }
+            } else {
+                entry.playing = false
+            }
+        } else {
+            // Left the screen, or the player went on to a newer turn.
             entry.gone = true
         }
     }
 }
 
-/// Merges the players on screen into the World's story log.
+/// Merges the players on screen into the World's story log. An entry is one
+/// turn of one player: the engine's pool hands one player to several videos
+/// in a row, and each new turn — a play that follows a seek
+/// (`YamlFakePlayer.turnEpoch`) — is the next video's entry. An entry whose
+/// player is no longer on screen, or whose player has moved to a newer turn,
+/// has left.
 @MainActor func scanStoryPlayers(_ world: YamlWorld) {
     guard let window = world.window else { return }
-    var found: [AVPlayer] = []
-    var viewerOf: [ObjectIdentifier: Bool] = [:]
+    var found: [(player: AVPlayer, epoch: Int, viewer: Bool)] = []
     func walk(_ view: UIView) {
-        if let container = view as? InlineStoryPlayerContainer,
-           let player = container.playerLayer.player
+        // The engine's bare video layer host (`MediaVideo`'s PlayerLayerView):
+        // story pages, rail tiles and other surfaces without controls. A
+        // canvas card with controls is an AVPlayerViewController and belongs
+        // to the canvas log instead.
+        if view is PlayerLayerView,
+           let player = (view.layer as? AVPlayerLayer)?.player
         {
-            found.append(player)
-            let frame = container.convert(container.bounds, to: window)
-            viewerOf[ObjectIdentifier(player)] =
-                frame.width >= window.bounds.width * 0.9
+            let epoch = (player as? YamlFakePlayer)?.turnEpoch ?? 0
+            let frame = view.convert(view.bounds, to: window)
+            let viewer = frame.width >= window.bounds.width * 0.9
+            if let index = found.firstIndex(where: { $0.player === player }) {
+                // One player under two layers (a tile and the viewer page it
+                // was handed to): the widest reads as the viewer.
+                if viewer { found[index].viewer = true }
+            } else {
+                found.append((player, epoch, viewer))
+            }
         }
         for subview in view.subviews { walk(subview) }
     }
     walk(window)
-    for player in found
-        where !world.storyVideos.seen.contains(where: { $0.player === player })
-    {
-        let entry = YamlStoryVideos.Entry(player)
-        entry.viewer = viewerOf[ObjectIdentifier(player)] ?? false
-        world.storyVideos.seen.append(entry)
+    for live in found
+    where !world.storyVideos.seen.contains(where: {
+        $0.player === live.player && $0.epoch == live.epoch
+    }) {
+        world.storyVideos.seen.append(
+            YamlStoryVideos.Entry(live.player, epoch: live.epoch, viewer: live.viewer))
     }
     for entry in world.storyVideos.seen {
-        if found.contains(where: { $0 === entry.player }) {
+        let live = found.first { $0.player === entry.player }
+        if let live, live.epoch == entry.epoch {
             if entry.player.rate > 0 {
                 entry.everPlayed = true
                 if entry.startMs == nil {
@@ -221,7 +209,9 @@ final class YamlCanvasVideos {
 @MainActor private func playThumbnails(_ world: YamlWorld, _ args: [String: Any]) async throws {
     _ = try world.sdk
     scanStoryPlayers(world)
-    InlineStoryRailPlaybackCoordinator.thumbnailPlaybackDisabledForTesting = false
+    StoryRailState.thumbnailPlaybackDisabledForTesting = false
+    // A rail already on screen re-reads the flag and starts its rotation now.
+    await world.settle()
 }
 
 /// Every currently-playing story video ends now, as if it ran to its
@@ -273,6 +263,36 @@ final class YamlCanvasVideos {
         endCanvasVideo(entry)
     }
     ComponentTestHost.drainRunLoop(for: 0.45)
+    await world.settle()
+}
+
+/// Every currently-playing story video breaks now, as the engine reports a
+/// failure of `kind` (decode, network, decoderBusy), through the SDK's
+/// test-only `MediaVideoTestFaults` seam. A step error when none is playing.
+@MainActor private func failVideo(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    let kind: MediaVideoTestFaults.Kind
+    switch args["kind"] as? String ?? "decode" {
+    case "decode": kind = .decode
+    case "network": kind = .network
+    case "decoderBusy": kind = .decoderBusy
+    case let other:
+        throw YamlTestFailure(
+            "unknown failVideo kind",
+            expected: "decode | network | decoderBusy",
+            actual: other,
+            line: world.step.line)
+    }
+    scanStoryPlayers(world)
+    if world.storyVideos.seen.filter({ !$0.gone && $0.player.rate > 0 }).isEmpty {
+        throw YamlTestFailure(
+            "no story video playing",
+            expected: "a playing story video to fail",
+            actual: "none",
+            line: world.step.line)
+    }
+    MediaVideoTestFaults.fail.send(kind)
+    ComponentTestHost.drainRunLoop(for: 0.1)
     await world.settle()
 }
 
@@ -454,4 +474,98 @@ private func pointOnScreen(_ point: String, in window: UIWindow) throws -> CGPoi
     }
     let size = window.bounds.size
     return CGPoint(x: size.width * x / 100, y: size.height * y / 100)
+}
+
+/// While stalled, the fake origin answers no video request (they wait, as
+/// against a stalled origin); false answers every waiting one in order. Lets
+/// a test move past a page whose video is still on the way.
+@MainActor private func stallVideos(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    guard let stall = args["stall"] as? Bool else {
+        throw YamlTestFailure(
+            "stallVideos needs stall",
+            expected: "stallVideos: { stall: true }",
+            actual: "\(args)",
+            line: world.step.line)
+    }
+    YamlTestkitVideoURLProtocol.hold(stall)
+    if !stall { await world.settle() }
+}
+
+/// What the SDK asked the fake origin for since launch, in arrival order:
+/// every video download `YamlTestkitVideoURLProtocol` saw start. Read at the
+/// server boundary, never from the SDK's cache. Polls, as downloads start off
+/// the main thread a beat after the demand.
+@MainActor private func assertMedia(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    if args.isEmpty {
+        throw YamlTestFailure(
+            "assertMedia: nothing to check",
+            expected: "one of requests, count",
+            line: world.step.line)
+    }
+    func matches(_ want: Any, _ got: Any) -> Bool {
+        if let matcher = YamlMatch.valueMatcher(want) {
+            return YamlMatch.matchValue(matcher, got, present: true)
+        }
+        if let number = want as? NSNumber, let count = got as? Int { return number.intValue == count }
+        return (want as? String) == (got as? String)
+    }
+    func failure(_ got: [String]) -> YamlTestFailure? {
+        if let want = args["count"], !matches(want, got.count) {
+            return YamlTestFailure(
+                "video downloads: \(got)", expected: "count: \(want)", actual: "\(got.count)",
+                line: world.step.line)
+        }
+        if let want = args["requests"] {
+            let list = want as? [Any] ?? []
+            if list.count != got.count || !zip(list, got).allSatisfy({ matches($0, $1) }) {
+                return YamlTestFailure(
+                    "video downloads: \(got)", expected: "\(list)", actual: "\(got)",
+                    line: world.step.line)
+            }
+        }
+        return nil
+    }
+    let deadline = Date().addingTimeInterval(5)
+    var error = failure(YamlTestkitVideoURLProtocol.requests)
+    while error != nil, Date() <= deadline {
+        try? await Task.sleep(nanoseconds: 15_000_000)
+        error = failure(YamlTestkitVideoURLProtocol.requests)
+    }
+    if let error { throw error }
+}
+
+/// Every listed video has its head kept in the SDK's range cache (its
+/// content info is stored), so a test can wait out the rail's warm before
+/// moving on. Polls in real time, as the warm runs off the main thread.
+@MainActor private func assertStoryCache(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    guard let want = (args["cached"] as? [Any])?.compactMap({ $0 as? String }) else {
+        throw YamlTestFailure(
+            "assertStoryCache needs cached",
+            expected: "assertStoryCache: { cached: [url] }",
+            actual: "\(args)",
+            line: world.step.line)
+    }
+    let store = MediaServices.current.videoStore
+    var missing = want
+    let deadline = Date().addingTimeInterval(5)
+    repeat {
+        var still: [String] = []
+        for raw in want {
+            guard let url = URL(string: raw), await store.contentInfo(for: url) != nil else {
+                still.append(raw)
+                continue
+            }
+        }
+        missing = still
+        if missing.isEmpty { return }
+        try? await Task.sleep(nanoseconds: 15_000_000)
+    } while Date() <= deadline
+    throw YamlTestFailure(
+        "story videos not kept: \(missing)",
+        expected: "cached: \(want)",
+        actual: "missing: \(missing)",
+        line: world.step.line)
 }

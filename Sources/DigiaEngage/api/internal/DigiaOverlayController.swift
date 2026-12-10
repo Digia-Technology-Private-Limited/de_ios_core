@@ -78,6 +78,18 @@ final class DigiaOverlayController: ObservableObject {
         withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) {
             activeNudge = presentation
         }
+        // `@Published` notifies *before* the value lands. When the same turn
+        // already changed other observed state (a live test superseding a
+        // guide, PiP or survey), SwiftUI can flush that pending transaction on
+        // this notification and render the overlay with the old nil nudge,
+        // then never render again: the sheet silently never appears. A second
+        // notice on the next turn makes it re-read. Not sent synchronously:
+        // that would flush this change's own transaction mid-call, before the
+        // caller has finished setting the presentation up.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.activeNudge?.id == presentation.id else { return }
+            self.objectWillChange.send()
+        }
     }
 
     func dismissNudge() {

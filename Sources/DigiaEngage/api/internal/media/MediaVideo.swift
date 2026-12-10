@@ -1,5 +1,6 @@
 import AVFoundation
 import AVKit
+import Combine
 import SwiftUI
 import UIKit
 
@@ -51,8 +52,9 @@ let mediaVideoBackdrop = Color(red: 0x1A / 255, green: 0x1A / 255, blue: 0x1A / 
 ///
 /// Until the first frame it shows the still (`MediaVideoStill`) on the dark backdrop. A spinner
 /// appears only when no still can show, after `spinnerDelay` (~400 ms) with no first frame. When
-/// the video can't load (or the URL is unusable) it shows the "Video failed" box, the same box
-/// `main`'s nudge video showed, and reports health once: `invalid_url`, `http_4xx` or `decode`.
+/// the video can't load (or the URL is unusable) it shows the "Video couldn't be loaded." box (the
+/// white warning triangle above the text on the dark ground), and reports health once:
+/// `invalid_url`, `http_4xx` or `decode`.
 /// A network failure, a timeout or a 5xx reports nothing. Never throws from the render path.
 ///
 /// The player always comes from the pool (`MediaServices.videoPool`, OD-15), at `poolPriority`.
@@ -133,6 +135,9 @@ struct MediaVideo: View {
     var replaceOnDecoderBusy: Bool = true
     var onEnded: (() -> Void)? = nil
     var onFailure: (() -> Void)? = nil
+    /// Called just before `onFailure` with whether the failure cannot heal by trying again (a 4xx,
+    /// a bad URL, an unreadable file): the ones reported to health.
+    var onFailureUnrecoverable: ((Bool) -> Void)? = nil
     var onMutedByOther: (() -> Void)? = nil
     /// How long a bare backdrop waits for the first frame before showing a spinner. Tests
     /// lengthen it to capture the backdrop alone.
@@ -173,13 +178,14 @@ struct MediaVideo: View {
     }
 }
 
-/// The failure look of every video: `main`'s nudge "Video failed" box.
+/// The failure look of every video: the white warning triangle above
+/// "Video couldn't be loaded.", on the dark ground.
 struct MediaVideoFailedBox: View {
     var body: some View {
         VStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle")
                 .font(.system(size: 28))
-            Text("Video failed")
+            Text("Video couldn't be loaded.")
                 .font(Font(SDKInstance.shared.font.resolve(size: 13, weight: 400, italic: false)))
         }
         .foregroundStyle(.white)
@@ -288,6 +294,16 @@ private struct MediaVideoContent: View {
         // The new spec comes in the argument: the closure may still see the old properties.
         .onChange(of: video.spec(url: video.url, key: video.playerKey)) { showing.show($0) }
         .onChange(of: video.showAgain) { _ in showing.userPlay() }
+        .onReceive(MediaVideoTestFaults.fail) { kind in
+            // Test-only: a playing video breaks the way the engine reports `kind`.
+            guard case let .playing(player) = showing.state else { return }
+            let failure: VideoFailure = switch kind {
+            case .network: .network
+            case .decoderBusy: .decoderBusy
+            case .decode: .decode
+            }
+            showing.videoPlayer(player, didFail: failure, error: nil)
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
             guard video.pausesInBackground else { return }
             inactive = true
@@ -315,12 +331,14 @@ private struct MediaVideoContent: View {
         showing.onGiveUp = video.onLost
         showing.onMutedByOther = video.onMutedByOther
         let onFailure = video.onFailure
+        let onFailureUnrecoverable = video.onFailureUnrecoverable
         showing.onFailure = { [report] failure in
             let cause: String? = switch failure {
             case .invalidURL: "invalid_url"
             case let .player(cause): mediaFailureCause(videoFailure: cause)
             }
             if let cause { report(cause) }
+            onFailureUnrecoverable?(cause != nil)
             onFailure?()
         }
     }
@@ -495,4 +513,11 @@ final class PlayerLayerView: UIView {
         playerLayer?.player = nil
         video = nil
     }
+}
+
+/// Test-only fault seam (the YAML driver's `failVideo`): every playing `MediaVideo` hears a kind on
+/// `fail` and breaks as its player would report it. Nothing in the SDK sends on it.
+enum MediaVideoTestFaults {
+    enum Kind { case decode, network, decoderBusy }
+    @MainActor static let fail = PassthroughSubject<Kind, Never>()
 }

@@ -52,6 +52,7 @@ struct TimelineWireStringsTests {
         #expect(TimelineReason.storyPresentFailed.wire == "story_present_failed")
         #expect(TimelineReason.actionHandlerMissing.wire == "action_handler_missing")
         #expect(TimelineReason.surveySubmissionFailed.wire == "survey_submission_failed")
+        #expect(TimelineReason.surveySubmissionDropped.wire == "survey_submission_dropped")
         #expect(TimelineReason.appEventInvalid.wire == "app_event_invalid")
         #expect(TimelineReason.appEventRateLimited.wire == "app_event_rate_limited")
         #expect(TimelineReason.appEventBlocked.wire == "app_event_blocked")
@@ -73,7 +74,7 @@ struct TimelineWireStringsTests {
         #expect(TimelineReason.waitCancelled.wire == "wait_cancelled")
         #expect(TimelineReason.waitEnded.wire == "wait_ended")
         #expect(CEPPluginReason.bridgeUnavailable.wire == "cep_bridge_unavailable")
-        #expect(TimelineReason.allCases.count == 47)
+        #expect(TimelineReason.allCases.count == 48)
     }
 
     /// The delivery enums *are* the timeline's reasons for a delivery — no
@@ -119,6 +120,7 @@ struct TimelineWireStringsTests {
                 "fetch_failed_response",
                 "plugin_not_registered",
                 "survey_submission_failed",
+                "survey_submission_dropped",
                 "media_load_failed",
                 "video_decoder_busy",
                 "cep_bridge_unavailable",
@@ -160,6 +162,7 @@ struct TimelineWireStringsTests {
         #expect(HealthReasons.detailKeys["fetch_failed_response"] == ["http_status"])
         #expect(HealthReasons.detailKeys["plugin_not_registered"] == [])
         #expect(HealthReasons.detailKeys["survey_submission_failed"] == ["http_status"])
+        #expect(HealthReasons.detailKeys["survey_submission_dropped"] == ["reason", "http_status"])
         #expect(HealthReasons.detailKeys["media_load_failed"] == ["media_kind", "cause"])
         #expect(HealthReasons.detailKeys["video_decoder_busy"] == ["device_class", "media_performance_class", "live_players", "replaced"])
         #expect(HealthReasons.detailKeys["cep_bridge_unavailable"] == ["selector"])
