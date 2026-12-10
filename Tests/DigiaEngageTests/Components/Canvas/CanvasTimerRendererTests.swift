@@ -81,14 +81,24 @@ struct CanvasTimerRendererTests {
         #expect(layout.isCustomized == true)
     }
 
-    @Test("timer parser rejects invalid presets and all-hidden configurations")
+    @Test("timer parser drops the campaign on an unknown preset, and an all-hidden timer")
     func timerParserRejections() throws {
-        // Unknown preset returns nil
-        let invalidPreset = try parsedTimer([
-            "preset": "circularGauge",
-            "units": ["seconds": true]
-        ])
-        #expect(invalidPreset == nil)
+        // An unknown preset is bad input, not absent input: the whole campaign
+        // is dropped at parse time (malformed_campaign_skipped), as Flutter does.
+        #expect(throws: ReportedParseFailure.self) {
+            try parsedTimer([
+                "preset": "circularGauge",
+                "units": ["seconds": true]
+            ])
+        }
+
+        // An unknown unit visibility is bad input too: the campaign is dropped.
+        #expect(throws: ReportedParseFailure.self) {
+            try parsedTimer([
+                "preset": "text",
+                "units": ["seconds": "sometimes"]
+            ])
+        }
 
         // All units set to false returns nil (fail-safe drops empty timer)
         let allHidden = try parsedTimer([

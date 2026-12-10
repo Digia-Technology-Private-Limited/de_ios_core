@@ -274,13 +274,7 @@ internal struct UIKitCaptureNode: CaptureNodeSource {
     }
 
     internal var rootBounds: CaptureEdgeRect {
-        let rect = view.convert(view.bounds, to: rootView)
-        return CaptureEdgeRect(
-            left: Int(rect.minX.rounded()),
-            top: Int(rect.minY.rounded()),
-            right: Int(rect.maxX.rounded()),
-            bottom: Int(rect.maxY.rounded())
-        )
+        CaptureEdgeRect(view.convert(view.bounds, to: rootView))
     }
 
     internal var shown: Bool {
@@ -457,12 +451,20 @@ internal struct AccessibilityCaptureNode: CaptureNodeSource {
 }
 
 extension CaptureEdgeRect {
+    // A view can sit at an infinite or absurdly large frame (iOS 27's split-view column separator is at
+    // {inf, inf}), and `Int(_:)` traps on a value it cannot hold. Such a node becomes an empty rect:
+    // never visible, never a crash.
     fileprivate init(_ rect: CGRect) {
+        let edges = [rect.minX, rect.minY, rect.maxX, rect.maxY]
+        guard edges.allSatisfy({ $0.isFinite && abs($0) < 1_000_000_000 }) else {
+            self.init(left: 0, top: 0, right: 0, bottom: 0)
+            return
+        }
         self.init(
-            left: Int(rect.minX.rounded()),
-            top: Int(rect.minY.rounded()),
-            right: Int(rect.maxX.rounded()),
-            bottom: Int(rect.maxY.rounded())
+            left: Int(edges[0].rounded()),
+            top: Int(edges[1].rounded()),
+            right: Int(edges[2].rounded()),
+            bottom: Int(edges[3].rounded())
         )
     }
 }

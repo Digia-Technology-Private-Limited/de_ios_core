@@ -187,7 +187,7 @@ final class HttpGameOutcomeSource: GameOutcomeSource, Sendable {
         campaignKey: String, testInvocationId: String? = nil, chanceId: String? = nil
     ) async -> ChanceStateResult {
         var body: [String: Any] = ["campaignKey": campaignKey]
-        if let testInvocationId, !testInvocationId.isEmpty {
+        if let testInvocationId, !testInvocationId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             body["testInvocationId"] = testInvocationId
         }
         if let chanceId, !chanceId.isEmpty {

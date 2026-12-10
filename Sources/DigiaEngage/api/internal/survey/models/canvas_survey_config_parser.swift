@@ -136,6 +136,8 @@ enum CanvasSurveyConfigParser {
             backgroundColor: "",
             numberMin: nil,
             numberMax: nil,
+            scaleMin: nil,
+            scaleMax: nil,
             showWhen: nil
         )
     }
@@ -181,8 +183,18 @@ enum CanvasSurveyConfigParser {
             backgroundColor: "",
             numberMin: input.flatMap { SurveyParse.double($0["minimum"]) },
             numberMax: input.flatMap { SurveyParse.double($0["maximum"]) },
+            scaleMin: isScaleType(type) ? input.flatMap { SurveyParse.double($0["minimum"]) } : nil,
+            scaleMax: isScaleType(type) ? input.flatMap { SurveyParse.double($0["maximum"]) } : nil,
             showWhen: nil
         )
+    }
+
+    /// Rating and NPS blocks are the ones with a numeric scale input.
+    private static func isScaleType(_ type: SurveyBlockType) -> Bool {
+        switch type {
+        case .rating, .nps, .npsEmoji, .npsSmiley: return true
+        default: return false
+        }
     }
 
     private static func inputStyle(
@@ -309,12 +321,20 @@ enum CanvasSurveyConfigParser {
         guard !conditions.isEmpty else { return nil }
         return BranchRule(
             id: id,
+            // The rule's `conditionOperator` joins its conditions, which are the one group; the expression
+            // itself has just that group, so its own operator is moot (as Android).
             whenExpr: ConditionExpr(
-                operator: SurveyParse.boolOp(SurveyParse.string(json["conditionOperator"]), default: .and),
-                groups: [ConditionGroup(operator: .and, conditions: conditions)]
+                operator: .and,
+                groups: [ConditionGroup(operator: SurveyParse.boolOp(ruleConditionOperator(json), default: .and), conditions: conditions)]
             ),
             target: target(SurveyParse.object(json["target"]))
         )
+    }
+
+    private static func ruleConditionOperator(_ json: [String: JSONValue]) -> String? {
+        SurveyParse.nonBlank(json["conditionOperator"])
+            ?? SurveyParse.nonBlank(json["operator"])
+            ?? SurveyParse.nonBlank(SurveyParse.object(json["when"])?["operator"])
     }
 
     private static func ruleConditions(_ json: [String: JSONValue]) -> [Condition] {

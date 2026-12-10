@@ -152,13 +152,13 @@ struct GameHttpWatchdogTests {
         #expect(Self.props(openFailed)["chance_id"] as? String == "ch-1")
         #expect(presentation.isClosing)
         // The normal close path: a Dismissed with the timeout reason, and the
-        // direct CEP presentation ends as cancelled like any shown failure.
+        // direct CEP presentation ends as auto-timeout.
         try? await Task.sleep(nanoseconds: 300_000_000)
         let closed = try await digiaEvents(sdk)
         #expect(named("Digia Experience Dismissed", in: closed).map {
             Self.props($0)["dismiss_reason"] as? String
         } == ["http_timeout"])
-        #expect(recorder.dismissReason == .cancelled)
+        #expect(recorder.dismissReason == .autoTimeout)
 
         // A late answer is dropped: no reply to the skin, no play analytics, no second close.
         let digiaCount = closed.count
