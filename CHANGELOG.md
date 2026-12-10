@@ -2,6 +2,12 @@
 
 All notable changes to Digia Engage (iOS) are documented in this file.
 
+## [Unreleased]
+
+### Improvements
+
+- A video that has shown its first frame and then waits for data shows a loading spinner over its last frame, also on the PiP window, story pages and rail tiles. Video with the native playback controls keeps AVKit's own indicator and draws no second one. Needs the shared video engine's stall handling (`VideoShowing` raises the spinner and no longer fails a video that loses its network after its first frame).
+
 ## [4.6.0] - 2026-11-26
 
 ### New Features
