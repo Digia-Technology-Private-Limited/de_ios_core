@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Lottie
 import SDWebImage
@@ -7,6 +8,7 @@ import Testing
 import UIKit
 
 @testable import DigiaEngage
+@testable import DigiaVideoEngine
 
 /// The fake HTTP origin for the media suites: a `URLProtocol` that logs every request (URL and
 /// `User-Agent`), answers a scripted reply, and can hold a response until the test releases it.
@@ -25,6 +27,7 @@ final class MediaOrigin: URLProtocol, @unchecked Sendable {
     struct Request: Sendable, Equatable {
         let url: URL
         let userAgent: String?
+        var range: String? = nil
     }
 
     static let host = "media-fake.origin.test"
@@ -102,6 +105,14 @@ final class MediaOrigin: URLProtocol, @unchecked Sendable {
 
     static func uninstall() { URLProtocol.unregisterClass(MediaOrigin.self) }
 
+    /// A session routed to this origin, for the video range cache (`MediaServices.override(videoSession:)`),
+    /// whose own session the global registry doesn't reach.
+    static func session() -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [MediaOrigin.self]
+        return URLSession(configuration: configuration)
+    }
+
     /// Ends a test that installed the origin: unroutes it, clears its state and puts the SDK's
     /// media services back.
     static func end() {
@@ -129,10 +140,21 @@ final class MediaOrigin: URLProtocol, @unchecked Sendable {
 
     private var finished = false
 
+    /// The satisfiable slice of a `bytes=a-b` or `bytes=a-` header, nil without one.
+    private static func byteRange(_ header: String?, count: Int) -> Range<Int>? {
+        guard let header, header.hasPrefix("bytes=") else { return nil }
+        let bounds = header.dropFirst("bytes=".count).split(separator: "-", omittingEmptySubsequences: false)
+        guard bounds.count == 2, let lower = Int(bounds[0]), lower < count else { return nil }
+        let upper = Int(bounds[1]).map { min($0 + 1, count) } ?? count
+        return lower < upper ? lower ..< upper : nil
+    }
+
     override func startLoading() {
         guard let url = request.url else { return }
         let isHeld = Self.lock.withLock { () -> Bool in
-            Self.log.append(Request(url: url, userAgent: request.value(forHTTPHeaderField: "User-Agent")))
+            Self.log.append(Request(
+                url: url, userAgent: request.value(forHTTPHeaderField: "User-Agent"),
+                range: request.value(forHTTPHeaderField: "Range")))
             guard Self.held.contains(url) else { return false }
             Self.parked[url, default: []].append(self)
             return true
@@ -159,6 +181,21 @@ final class MediaOrigin: URLProtocol, @unchecked Sendable {
         }
         switch reply ?? .fail(.notConnectedToInternet) {
         case let .status(code, body):
+            // A 200 honours a `Range: bytes=a-b` request with a 206, as a CDN does, so the
+            // video range cache can read through this origin.
+            if code == 200, let range = Self.byteRange(request.value(forHTTPHeaderField: "Range"), count: body.count) {
+                let slice = body.subdata(in: range)
+                let response = HTTPURLResponse(
+                    url: url, statusCode: 206, httpVersion: "HTTP/1.1",
+                    headerFields: [
+                        "Content-Length": "\(slice.count)", "Content-Type": "video/mp4",
+                        "Content-Range": "bytes \(range.lowerBound)-\(range.upperBound - 1)/\(body.count)",
+                    ])!
+                client.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                client.urlProtocol(self, didLoad: slice)
+                client.urlProtocolDidFinishLoading(self)
+                return
+            }
             let response = HTTPURLResponse(
                 url: url, statusCode: code, httpVersion: "HTTP/1.1",
                 headerFields: ["Content-Length": "\(body.count)"])!
@@ -194,8 +231,27 @@ final class HealthRecorder: @unchecked Sendable {
 }
 
 /// Counts callbacks. A class so a closure can bump it.
+/// Makes the OS say no hardware decoder is free for `player`'s current item: AVFoundation's
+/// failed-to-play notification with `AVError.decoderTemporarilyUnavailable`, which the engine
+/// reads as `VideoFailure.decoderBusy`. On an item that is not yet ready (a held origin) the
+/// showing replaces another video's player; on a ready one it is the OS reclaiming the decoder.
+@MainActor
+func simulateDecoderBusy(_ player: DigiaVideoPlayer) {
+    NotificationCenter.default.post(
+        name: .AVPlayerItemFailedToPlayToEndTime, object: player.avPlayer.currentItem,
+        userInfo: [AVPlayerItemFailedToPlayToEndTimeErrorKey: AVError(.decoderTemporarilyUnavailable)])
+}
+
 final class CallCount: @unchecked Sendable {
     var value = 0
+}
+
+/// Stands in for another Digia video: takes the sound from the pool's owner when it claims it, and
+/// does not mind losing it (it counts the times).
+@MainActor
+final class RivalSoundClaimant: SoundClaimant {
+    private(set) var timesTaken = 0
+    func soundTaken(by newOwner: SoundClaimant) { timesTaken += 1 }
 }
 
 /// Polls `condition` on drained runloops, like the canvas renderer suites.

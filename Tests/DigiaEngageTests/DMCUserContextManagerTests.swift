@@ -425,8 +425,12 @@ struct DMCUserContextManagerTests {
             health.activate(collector.add)
             defer { health.deactivate() }
             await body()
-            #expect(collector.payloads.allSatisfy { $0.reason == "user_hash_unverified" })
-            return collector.payloads.map { $0.detail?["cause"] }
+            // The sink is process-wide and suites run in parallel, so another suite's health
+            // events (a video's decoder busy, a media failure) can land here too: count only
+            // this manager's reason.
+            return collector.payloads
+                .filter { $0.reason == "user_hash_unverified" }
+                .map { $0.detail?["cause"] }
         }
 
         @Test("two users without a hash each reach the health sink")

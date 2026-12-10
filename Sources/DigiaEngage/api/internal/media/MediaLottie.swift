@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 
 internal import Lottie
+internal import DigiaVideoEngine
 
 /// The one Lottie wrapper the non-story surfaces render through: the platform composition
 /// loaded through the dedicated Lottie HTTP cache,

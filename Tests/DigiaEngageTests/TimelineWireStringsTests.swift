@@ -47,6 +47,7 @@ struct TimelineWireStringsTests {
         #expect(TimelineReason.pluginNotRegistered.wire == "plugin_not_registered")
         #expect(TimelineReason.unsupportedActionType.wire == "unsupported_action_type")
         #expect(TimelineReason.mediaLoadFailed.wire == "media_load_failed")
+        #expect(TimelineReason.videoDecoderBusy.wire == "video_decoder_busy")
         #expect(TimelineReason.hostTeardown.wire == "host_teardown")
         #expect(TimelineReason.storyPresentFailed.wire == "story_present_failed")
         #expect(TimelineReason.actionHandlerMissing.wire == "action_handler_missing")
@@ -72,7 +73,7 @@ struct TimelineWireStringsTests {
         #expect(TimelineReason.waitCancelled.wire == "wait_cancelled")
         #expect(TimelineReason.waitEnded.wire == "wait_ended")
         #expect(CEPPluginReason.bridgeUnavailable.wire == "cep_bridge_unavailable")
-        #expect(TimelineReason.allCases.count == 46)
+        #expect(TimelineReason.allCases.count == 47)
     }
 
     /// The delivery enums *are* the timeline's reasons for a delivery — no
@@ -119,6 +120,7 @@ struct TimelineWireStringsTests {
                 "plugin_not_registered",
                 "survey_submission_failed",
                 "media_load_failed",
+                "video_decoder_busy",
                 "cep_bridge_unavailable",
                 "internal_error",
                 "user_hash_unverified",
@@ -159,6 +161,7 @@ struct TimelineWireStringsTests {
         #expect(HealthReasons.detailKeys["plugin_not_registered"] == [])
         #expect(HealthReasons.detailKeys["survey_submission_failed"] == ["http_status"])
         #expect(HealthReasons.detailKeys["media_load_failed"] == ["media_kind", "cause"])
+        #expect(HealthReasons.detailKeys["video_decoder_busy"] == ["device_class", "media_performance_class", "live_players", "replaced"])
         #expect(HealthReasons.detailKeys["cep_bridge_unavailable"] == ["selector"])
         #expect(HealthReasons.detailKeys["internal_error"] == ["exception_class"])
         #expect(HealthReasons.detailKeys["user_hash_unverified"] == ["cause"])
@@ -180,6 +183,7 @@ struct TimelineWireStringsTests {
     func healthReasonsDedupShape() {
         #expect(HealthReasons.campaignlessReasons == [
             "design_tokens_unreadable", "fetch_failed_auth", "fetch_failed_response",
+            "plugin_not_registered", "video_decoder_busy",
             "plugin_not_registered", "user_hash_unverified", "app_event_invalid",
             "app_event_rate_limited", "app_event_blocked", "app_event_queue_full",
         ])

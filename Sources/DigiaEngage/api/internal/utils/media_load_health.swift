@@ -1,6 +1,6 @@
-import AVFoundation
 import Foundation
 
+internal import DigiaVideoEngine
 internal import Lottie
 internal import SDWebImageSwiftUI
 
@@ -46,14 +46,15 @@ func mediaFailureCause(imageError: Error) -> String? {
     }
 }
 
-/// The cause for a failed `AVPlayerItem`, from its HTTP error log or its decode error.
-func mediaFailureCause(playerItem: AVPlayerItem) -> String? {
-    if let status = playerItem.errorLog()?.events.last?.errorStatusCode, (400..<500).contains(status) {
-        return "http_4xx"
-    }
-    switch (playerItem.error as? AVError)?.code {
-    case .decodeFailed?, .fileFormatNotRecognized?, .failedToParse?: return "decode"
-    default: return nil
+/// The cause for a failed video, from the engine's `VideoFailure`: only a 4xx and a decode
+/// failure are the author's to fix. Any other status (a 5xx, or a 2xx the range cache kept) and a
+/// network fault report nothing. It does not go through `mediaFailureCause(httpStatus:)`, which
+/// would turn a 2xx into `decode`.
+func mediaFailureCause(videoFailure: VideoFailure) -> String? {
+    switch videoFailure {
+    case let .http(status): (400..<500).contains(status) ? "http_4xx" : nil
+    case .decode: "decode"
+    case .network, .decoderBusy: nil
     }
 }
 
