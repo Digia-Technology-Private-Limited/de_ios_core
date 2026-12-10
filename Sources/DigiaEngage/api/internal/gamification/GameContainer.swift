@@ -25,8 +25,17 @@ struct GameContainer: View {
     var safeAreaInsets: UIEdgeInsets = .zero
 
     @State private var revealed = false
+    /// The cover's own dismiss: the backstop when the session ended (watchdog, failure) but the
+    /// controller-driven cover removal was dropped by UIKit mid-presentation.
+    @Environment(\.dismiss) private var dismissCover
+    /// The window's insets re-read on every size change; the `safeAreaInsets` parameter was
+    /// captured when `GameLayerView` last built and goes stale after a rotation.
+    @State private var liveInsets: UIEdgeInsets?
+    private var insets: UIEdgeInsets { liveInsets ?? safeAreaInsets }
 
-    private var visible: Bool { revealed && !game.isClosing }
+    /// A finished session shows nothing and takes no touches, so a cover that outlives it can never
+    /// leave a dimmed, tap-dead screen over the host.
+    private var visible: Bool { revealed && !game.isClosing && !game.didFinish }
 
     var body: some View {
         GeometryReader { geometry in
@@ -49,11 +58,16 @@ struct GameContainer: View {
                             GameCloseButton { GamePresenter.dismiss() }
                         }
                     }
-                    .padding(.top, safeAreaInsets.top + GameChrome.top - GameChrome.hitInset)
-                    .padding(.trailing, safeAreaInsets.right + GameChrome.trailing - GameChrome.hitInset)
+                    .padding(.top, insets.top + GameChrome.top - GameChrome.hitInset)
+                    .padding(.trailing, insets.right + GameChrome.trailing - GameChrome.hitInset)
                 }
             .contentShape(Rectangle())
             .onTapGesture {}
+            .onChange(of: game.didFinish) { finished in
+                // Backstop only: a newer game that superseded this one (live-test
+                // supersede) owns the presenter now, and must not be closed here.
+                if finished, GamePresenter.isCurrentOrIdle(game) { dismissCover() }
+            }
             .opacity(visible ? 1 : 0)
             .scaleEffect(visible || GameMotion.reduced ? 1 : GameMotion.startScale)
             .animation(
@@ -68,12 +82,14 @@ struct GameContainer: View {
                 revealed = true
                 game.pushViewportIfChanged(
                     size: geometry.size,
-                    safeArea: GameSafeArea.fullScreen(system: safeAreaInsets))
+                    safeArea: GameSafeArea.fullScreen(system: insets))
             }
             .onChange(of: geometry.size) { size in
+                let fresh = activeWindowSafeAreaInsets
+                liveInsets = fresh
                 game.pushViewportIfChanged(
                     size: size,
-                    safeArea: GameSafeArea.fullScreen(system: safeAreaInsets))
+                    safeArea: GameSafeArea.fullScreen(system: fresh))
             }
             .onChange(of: safeAreaInsets) { insets in
                 game.pushViewportIfChanged(

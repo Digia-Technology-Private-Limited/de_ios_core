@@ -189,6 +189,44 @@ struct PresentationCoordinatorTests {
         #expect(coordinator.liveCount == 0)
     }
 
+    // Fails if the restart leaves the original window armed: the grant's share of the 15 s
+    // would still drop a direct game that is mid-open (G43). Fails if:
+    // PresentationCoordinator.swift `entry.acceptance?.cancel()` in `armAcceptance` -> `(deleted)`.
+    @Test("G43 — restarting the acceptance window replaces the window armed at accept")
+    func restartAcceptanceReplacesTheWindowArmedAtAccept() async throws {
+        let coordinator = makeCoordinator(acceptance: 1.6)
+        let controller = coordinator.open(payload("a"), owner: "clevertap")
+        coordinator.accept(controller, kind: .modal)
+        try await Task.sleep(nanoseconds: 800_000_000)
+
+        coordinator.restartAcceptance(controller.trigger)
+        // 2.0 s after accept: 0.4 s past the window armed at accept (1.6 s) and 0.4 s inside the
+        // restarted one (ends at 2.4 s), so a slow main actor has room either way.
+        try await Task.sleep(nanoseconds: 1_200_000_000)
+        #expect(!controller.isSettled)
+
+        try await waitUntil { controller.isSettled }
+        #expect(controller.presentation.outcome.settledValue?.reasonValue == "timeout")
+    }
+
+    // Fails if a restart re-arms a presentation that already displayed: a late grant callback
+    // would then drop a game the user is playing. Fails if:
+    // PresentationCoordinator.swift `entry.acceptance != nil` in `restartAcceptance` -> `true`.
+    @Test("G43 — restarting the acceptance window never re-arms a displayed presentation")
+    func restartAcceptanceNeverRearmsADisplayedPresentation() async throws {
+        let coordinator = makeCoordinator(acceptance: 0.05)
+        let controller = coordinator.open(payload("a"), owner: "clevertap")
+        coordinator.accept(controller, kind: .modal)
+        coordinator.handle(.impressed, payload: controller.trigger)
+
+        coordinator.restartAcceptance(controller.trigger)
+        // Ten times the window a wrongly re-armed restart would have.
+        try await Task.sleep(nanoseconds: 500_000_000)
+
+        #expect(controller.state == .displaying)
+        #expect(!controller.isSettled)
+    }
+
     @Test("G7 — a window that ends with no host on screen settles dropped(host_not_mounted)")
     func acceptanceWatchdogWithNoHost() async throws {
         let coordinator = makeCoordinator(acceptance: 0.02)

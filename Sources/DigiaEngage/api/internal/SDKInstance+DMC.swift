@@ -99,13 +99,8 @@ extension SDKInstance {
             cepCampaignId: selfTriggeredCepId(campaign.id, firing: selfTriggerCount),
             campaignKey: campaign.campaignKey,
             cepMetadata: [:],
-            variables: userAttributes.merging(
-                bindContextVariables(
-                    campaign.variableSchemas,
-                    userAttributes: userAttributes,
-                    eventProperties: eventProperties
-                )
-            ) { _, bound in bound }
+            variables: firingVariables(
+                campaign, userAttributes: userAttributes, eventProperties: eventProperties)
         )
         let controller = coordinator.open(payload, owner: driver.owner)
         observeDelivery(controller, firedBy: firedBy)

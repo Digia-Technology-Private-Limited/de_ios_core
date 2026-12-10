@@ -37,7 +37,25 @@ enum GameLinkPolicy {
     static func openableURL(_ raw: String) -> URL? {
         let stripped = String(raw.unicodeScalars.filter { !(($0.value <= 0x1F) || $0.value == 0x7F || (0x80...0x9F).contains($0.value)) })
         let trimmed = stripped.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: trimmed), isOpenableLink(url) else { return nil }
+        guard let url = URL(string: encodeUnsafe(trimmed)), isOpenableLink(url) else { return nil }
         return url
+    }
+
+    /// Characters a URL may not carry raw. `URL(string:)` returns nil for them before
+    /// iOS 17, so a link like `https://p.example/r?c={code}` would be dropped silently.
+    private static let unsafeURLCharacters: Set<Character> = ["{", "}", "|", "^", "`", "\\", "\"", "<", ">"]
+
+    /// `raw` with each unsafe character percent-encoded. Already-encoded text is untouched.
+    static func encodeUnsafe(_ raw: String) -> String {
+        guard raw.contains(where: unsafeURLCharacters.contains) else { return raw }
+        var out = ""
+        for ch in raw {
+            if unsafeURLCharacters.contains(ch) {
+                out += String(format: "%%%02X", ch.asciiValue ?? 0)
+            } else {
+                out.append(ch)
+            }
+        }
+        return out
     }
 }

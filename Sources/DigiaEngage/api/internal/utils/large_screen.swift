@@ -20,6 +20,19 @@ internal func isLargeScreen(shortestSide: CGFloat) -> Bool {
     return shortestSide >= largeScreenMinShortestSide
 }
 
+/// `isLargeScreen` for a window size, taking its shortest side.
+internal func isLargeScreen(windowSize: CGSize) -> Bool {
+    isLargeScreen(shortestSide: min(windowSize.width, windowSize.height))
+}
+
+/// Whether the window is at least a tablet's width: a width of 600pt or more, in any
+/// orientation. A landscape phone is not a large screen (its short side is phone-sized)
+/// but its inline slot is as wide as a tablet's, so a card that scales to the slot grows
+/// far past its authored size. Mirrors Android's `isWideWindow`.
+internal func isWideWindow(windowSize: CGSize) -> Bool {
+    isLargeScreen(shortestSide: windowSize.width)
+}
+
 /// Width of a bottom sheet in points. Phones keep the full screen width. On a
 /// large screen a full-width sheet scales its canvas past the screen height,
 /// so the sheet takes the dialog's width instead. Mirrors Android's
@@ -33,19 +46,40 @@ internal func nudgeSheetWidth(
     return min(screenWidth, max(designWidth, 1) * maxLargeScreenUpscale)
 }
 
-/// Width of a story floater's small window in points. Phones keep the authored
-/// fraction of the screen width. On a large screen that fraction scales the
-/// window's canvas far past its authored size, so the window stops at the
-/// dialog's cap of its canvas width — never wider than the fraction gives.
-internal func floaterStoryWindowWidth(
-    screenWidth: CGFloat,
-    widthFraction: CGFloat,
-    canvasWidth: CGFloat,
+/// Widest an inline canvas card may be, margin included. Phones are unbounded:
+/// the card fills the slot the developer sized. On a large screen a card that
+/// scales to a tablet-wide slot grows several times past its authored size and
+/// pushes the host's content off the page, so it stops at the dialog's cap, the
+/// same 1.15 over its design frame. A missing or non-positive design frame stays
+/// unbounded rather than collapsing the card. Mirrors Android's
+/// `inlineCanvasMaxWidth`.
+internal func inlineCanvasMaxWidth(
+    designFrame: CGFloat,
+    horizontalMargin: CGFloat,
     largeScreen: Bool
 ) -> CGFloat {
-    let fractionWidth = screenWidth * widthFraction
-    guard largeScreen, canvasWidth > 0 else { return fractionWidth }
-    return min(fractionWidth, canvasWidth * maxLargeScreenUpscale)
+    guard largeScreen, designFrame.isFinite, designFrame > 0 else { return .infinity }
+    return designFrame * maxLargeScreenUpscale + max(horizontalMargin, 0)
+}
+
+/// Width of a story floater's small window in points. The fraction is authored against
+/// a portrait phone, whose width is the window's shortest side, so a phone takes it of
+/// the shortest side: the same in portrait and, held in landscape, not of the much wider
+/// screen. On a large screen that fraction is taken of the authored design width instead
+/// (never more than the screen width), so the window stays the size the author drew on
+/// a phone rather than scaling with the tablet. A missing or non-positive design width
+/// takes the fraction of the screen width. Mirrors Android's `floaterStoryWidthBasePx`.
+internal func floaterStoryWindowWidth(
+    screenWidth: CGFloat,
+    screenHeight: CGFloat,
+    widthFraction: CGFloat,
+    designWidth: CGFloat,
+    largeScreen: Bool
+) -> CGFloat {
+    let shortestSide = screenHeight > 0 ? min(screenWidth, screenHeight) : screenWidth
+    guard largeScreen else { return shortestSide * widthFraction }
+    guard designWidth > 0 else { return screenWidth * widthFraction }
+    return min(screenWidth, designWidth) * widthFraction
 }
 
 /// Scale of a full-screen canvas. A phone covers the viewport with it. On a

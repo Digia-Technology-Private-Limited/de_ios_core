@@ -442,3 +442,18 @@ struct GameMotionSourceTests {
         #expect(events.isEmpty)
     }
 }
+
+/// Guards the `@` split in `GameDeviceInfo.bcp47(identifier:)`: without it, iOS's region
+/// override reaches the skin as `en-US@rg=inzzzz` and the skin's `Intl` throws.
+@Suite("Game device locale", .tags(.unit, .game))
+struct GameDeviceLocaleTests {
+
+    @Test("ICU keywords after @ are dropped and _ becomes -")
+    func dropsKeywords() {
+        #expect(GameDeviceInfo.bcp47(identifier: "en_US@rg=inzzzz") == "en-US")
+        #expect(GameDeviceInfo.bcp47(identifier: "en_IN@calendar=gregorian;rg=inzzzz") == "en-IN")
+        #expect(GameDeviceInfo.bcp47(identifier: "zh-Hans_CN") == "zh-Hans-CN")
+        #expect(GameDeviceInfo.bcp47(identifier: "") == "en")
+        #expect(GameDeviceInfo.bcp47(identifier: "@rg=inzzzz") == "en")
+    }
+}

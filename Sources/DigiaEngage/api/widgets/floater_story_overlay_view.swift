@@ -22,11 +22,18 @@ import UIKit
 @MainActor
 struct FloaterStoryOverlayView: View {
     @ObservedObject private var orchestrator = SDKInstance.shared.floaterStoryOrchestrator
+    @ObservedObject private var controller = SDKInstance.shared.controller
 
     var body: some View {
-        if let state = orchestrator.state {
+        if let state = orchestrator.state, !orchestrator.awaitingArt {
             FloaterStorySessionView(state: state, orchestrator: orchestrator)
                 .id(state.token)
+                // The game cover has a clear background, so a gamification entry would show
+                // through it, and the loading spinner sits where it would be. Hidden from the moment
+                // the game starts opening, not removed: the window keeps its place, drag and timers
+                // and is back as the game closes. Touches pass through to the game or the host.
+                .opacity(controller.gameOpen ? 0 : 1)
+                .allowsHitTesting(!controller.gameOpen)
                 // Full-bleed, so `geo.size` below is the device's screen and not whatever region
                 // the host app happened to give `DigiaHost`. The window is then placed inside the
                 // real safe area explicitly, from `activeFloaterWindowSafeAreaInsets`. Letting the
@@ -114,6 +121,13 @@ private struct FloaterStorySessionView: View {
                 : CGRect(
                     x: left + globalOrigin.x, y: top + globalOrigin.y,
                     width: resting.width, height: resting.height
+                ).union(
+                    // The inflated × can reach past a small-margin window's edge, and a host's
+                    // `hitTest` only claims touches inside this rect.
+                    closeHitRect(in: CGRect(
+                        x: left + globalOrigin.x, y: top + globalOrigin.y,
+                        width: resting.width, height: resting.height
+                    )) ?? .null
                 )
             // The window's box in this reader's own space, which is what the shield below is
             // positioned in.
@@ -353,8 +367,27 @@ private struct FloaterStorySessionView: View {
                 .background(Color.black.opacity(0.55))
                 .clipShape(Circle())
         }
-        .padding(.top, config.controls.margin.top)
-        .padding(.trailing, config.controls.margin.right)
+        // Inflated to a 44pt target around the unchanged glyph: a 12pt × is too small to hit
+        // reliably, and a miss falls through to the canvas tap region and opens the game.
+        .frame(width: closeHitSide, height: closeHitSide)
+        .contentShape(Rectangle())
+        .padding(.top, config.controls.margin.top - closeHitInset)
+        .padding(.trailing, config.controls.margin.right - closeHitInset)
+    }
+
+    /// Side of the × glyph's own circle.
+    private var closeVisualSide: CGFloat { config.controls.iconSize * 1.6 }
+    private var closeHitSide: CGFloat { max(44, closeVisualSide) }
+    private var closeHitInset: CGFloat { (closeHitSide - closeVisualSide) / 2 }
+
+    /// The ×'s inflated tap box for a window at `activeRect`, which may extend past it.
+    private func closeHitRect(in activeRect: CGRect) -> CGRect? {
+        guard config.controls.showClose else { return nil }
+        return CGRect(
+            x: activeRect.maxX - config.controls.margin.right - closeVisualSide - closeHitInset,
+            y: activeRect.minY + config.controls.margin.top - closeHitInset,
+            width: closeHitSide, height: closeHitSide
+        )
     }
 
     // MARK: - Interaction
@@ -412,29 +445,22 @@ private struct FloaterStorySessionView: View {
 
     /// The × button's box, so the shield's tap does not also fire when the × is tapped.
     private func closeButtonRects(activeRect: CGRect) -> [CGRect] {
-        guard config.controls.showClose else { return [] }
-        let size = config.controls.iconSize * 1.6
-        return [
-            CGRect(
-                x: activeRect.maxX - config.controls.margin.right - size,
-                y: activeRect.minY + config.controls.margin.top,
-                width: size, height: size
-            )
-        ]
+        closeHitRect(in: activeRect).map { [$0] } ?? []
     }
 }
 
 /// The window's size for the given screen.
 ///
-/// Width is a fraction of the screen (capped on a large screen, see
+/// Width is a fraction of the screen's shortest side (of the design width on a large screen, see
 /// `floaterStoryWindowWidth`) and height follows the authored aspect ratio — which
 /// the dashboard derives from the window canvas's own shape, so the box is always the box
 /// the author drew. Where it rests is the shared window's `floatingRestingRect`.
 private func storyWindowSize(config: FloaterStoryConfig, screenSize: CGSize) -> CGSize {
     let width = floaterStoryWindowWidth(
         screenWidth: screenSize.width,
+        screenHeight: screenSize.height,
         widthFraction: config.window.widthFraction,
-        canvasWidth: config.canvas.width,
+        designWidth: config.designWidth,
         largeScreen: isLargeScreen(shortestSide: min(screenSize.width, screenSize.height))
     )
     return CGSize(width: width, height: width / config.window.aspectRatio)
