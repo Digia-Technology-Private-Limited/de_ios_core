@@ -103,7 +103,7 @@ private struct NudgeTextView: View {
     }
 
     private func runAttributes(_ style: NudgeSpanStyle?) -> [NSAttributedString.Key: Any] {
-        let font = SDKInstance.shared.font.resolve(
+        let font = DigiaFont.current.resolve(
             size: Double(style?.fontSize ?? node.fontSize),
             weight: style?.fontWeight ?? node.fontWeight,
             italic: style?.italic ?? false
@@ -259,7 +259,7 @@ private struct NudgeButtonView: View {
         Button(action: handleTap) {
             Text(interpolate(node.label, context: variables))
                 .font(
-                    Font(SDKInstance.shared.font.resolve(
+                    Font(DigiaFont.current.resolve(
                         size: Double(node.fontSize), weight: node.fontWeight, italic: false
                     ))
                 )
@@ -469,7 +469,7 @@ private struct NudgeCarouselView: View {
 // MARK: - Video
 
 /// The nudge video plays through `MediaVideo` (T3): its still and spinner until the first frame
-/// (OD-7), `main`'s native controls when authored, and `MediaVideo`'s "Video failed" box.
+/// (OD-7), `main`'s native controls when authored, and `MediaVideo`'s "Video couldn't be loaded." box.
 private struct NudgeVideoView: View {
     let node: NudgeVideo
     let canvasMode: Bool

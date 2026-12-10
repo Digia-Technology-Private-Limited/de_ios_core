@@ -9,14 +9,20 @@ struct VideoPoster: Equatable {
     /// Shown while the poster JPEG loads; only a `blurhash` placeholder with a hash carries one.
     let blurHash: String?
 
-    /// Returns `nil` for a non-object value or a missing, blank or non-`http(s)` `url`.
+    /// Returns `nil` for a non-object value or a missing, blank or non-`http(s)` `url`. A `file:` URL
+    /// inside the splash store folder is also taken: a cached splash rewrites its poster to one.
     static func from(_ raw: Any?) -> VideoPoster? {
         guard let json = raw as? [String: Any],
               let url = (json["url"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-              let scheme = URL(string: url)?.scheme?.lowercased(),
-              scheme == "http" || scheme == "https"
+              let parsed = URL(string: url),
+              isRemote(parsed) || SplashStore.isInStore(parsed)
         else { return nil }
         let blurHash = ImagePlaceholder.from(json["placeholder"] as? [String: Any])?.stillBlurHash
         return VideoPoster(url: url, blurHash: blurHash)
+    }
+
+    private static func isRemote(_ url: URL) -> Bool {
+        let scheme = url.scheme?.lowercased()
+        return scheme == "http" || scheme == "https"
     }
 }

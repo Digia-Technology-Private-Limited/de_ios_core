@@ -184,6 +184,39 @@ enum TimelineReason: String, CaseIterable, DiagnosticReason {
     /// present. Which one is in `extras` (`cause`).
     case storyPresentFailed = "story_present_failed"
 
+    // MARK: splash (the launch splash; the `why` or `reason` is in `extras`)
+
+    /// A splash was chosen for this user and is being cached.
+    case splashSelected = "splash_selected"
+
+    /// The chosen splash was dropped: `why` is `no_splash`, `user_changed` or `invalid`.
+    case splashCleared = "splash_cleared"
+
+    /// A splash and its media are on disk and will show on the next launch.
+    case splashCacheReady = "splash_cache_ready"
+
+    /// The defer rule kept the old splash choice: an identified user's audience list is not known yet.
+    case splashSelectionDeferred = "splash_selection_deferred"
+
+    /// A splash download failed; the previous splash stays. `why` is `network`, `too_big` or `bad_response`.
+    case splashDownloadFailed = "splash_download_failed"
+
+    /// A splash that would have shown did not: `why` is `no_cache`, `owner_mismatch`, `late_init`,
+    /// `no_host`, `os_unsupported` or `error`.
+    case splashSkipped = "splash_skipped"
+
+    /// The splash drew its first frame.
+    case splashShown = "splash_shown"
+
+    /// The splash content faded in; `reason` is `ready` or `cap`, `waitMs` is first draw to reveal.
+    case splashContentShown = "splash_content_shown"
+
+    /// The splash left; `reason` is `duration`, `app_finished` or `cap`.
+    case splashDismissed = "splash_dismissed"
+
+    /// The splash ended with no Dismissed event: `why` is `no_draw` (the failsafe fired) or `hosts_gone`.
+    case splashAbandoned = "splash_abandoned"
+
     // MARK: interaction
 
     /// The user tapped it. Which element is in `extras`.
@@ -192,8 +225,13 @@ enum TimelineReason: String, CaseIterable, DiagnosticReason {
     /// A custom-KV CTA ran with no host handler set.
     case actionHandlerMissing = "action_handler_missing"
 
-    /// The survey answers could not be posted; Digia rejected them.
+    /// One attempt to send a survey submission failed. The submission is kept
+    /// and retried (contract survey-submission.md, "Persistence and retry").
     case surveySubmissionFailed = "survey_submission_failed"
+
+    /// A stored survey submission was given up on; `reason` in extras says why
+    /// (`attempts`, `age`, `capacity`, `http_status`). The answers are lost.
+    case surveySubmissionDropped = "survey_submission_dropped"
 
     /// The pinned string form. Never derive this from the case name.
     var wire: String { rawValue }

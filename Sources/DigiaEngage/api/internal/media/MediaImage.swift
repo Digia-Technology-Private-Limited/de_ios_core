@@ -43,6 +43,13 @@ struct MediaImage: View {
             headers: ["User-Agent": DIGIA_IMAGE_USER_AGENT])
     ]
 
+    /// `loadContext` for `target`. A local file (a cached splash) is read from where it is and
+    /// kept in memory only: a copy in the owned disk cache would count against its cap twice.
+    static func loadContext(for target: URL) -> [SDWebImageContextOption: Any] {
+        guard target.isFileURL else { return loadContext }
+        return loadContext.merging([.storeCacheType: SDImageCacheType.memory.rawValue]) { _, new in new }
+    }
+
     let url: String
     var fit: MediaFit = .cover
     var blurHash: String? = nil
@@ -93,7 +100,7 @@ struct MediaImage: View {
                 placed(fitted(Image(uiImage: cached)))
                     .task(id: url) { reportSuccess() }
             } else {
-                WebImage(url: target, options: Self.loadOptions, context: Self.loadContext) { image in
+                WebImage(url: target, options: Self.loadOptions, context: Self.loadContext(for: target)) { image in
                     placed(fitted(image))
                 } placeholder: {
                     still

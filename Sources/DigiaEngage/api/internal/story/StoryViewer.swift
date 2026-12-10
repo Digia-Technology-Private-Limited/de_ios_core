@@ -209,8 +209,18 @@ struct StoryPageTimer: Equatable {
         elapsed += max(0, now - lastTick)
     }
 
+    /// Test seam: how the viewer's 50 ms tick waits, in nanoseconds, on the
+    /// YAML driver's fake clock. `nil` (always, in a shipped app) ticks on
+    /// Timer.publish with the real clock.
+    nonisolated(unsafe) static var tickSleepForTesting: ((UInt64) async throws -> Void)?
+
+    /// Test seam: monotonic uptime in seconds matching `tickSleepForTesting`.
+    nonisolated(unsafe) static var uptimeForTesting: (() -> TimeInterval)?
+
     /// The monotonic clock the viewer reads.
-    static var clock: TimeInterval { ProcessInfo.processInfo.systemUptime }
+    static var clock: TimeInterval {
+        uptimeForTesting?() ?? ProcessInfo.processInfo.systemUptime
+    }
 }
 
 /// The page time for an image or a failed video: the item's own duration when authored, else the
@@ -231,9 +241,17 @@ struct StoryPageClock: Equatable {
     /// so it reports no health.
     static let stallLimit: TimeInterval = 10
 
+    /// How long a page whose video failed for good stays up before the story moves on.
+    static let brokenVideoTime: TimeInterval = 0.5
+
     let isVideo: Bool
     /// The page's own time, nil to move on at once.
-    let duration: TimeInterval?
+    let authoredDuration: TimeInterval?
+    /// The video failed for good (it reported health): the page is skipped at once.
+    private(set) var broken = false
+    /// The time the page runs once it runs its own: the authored time, or the short skip of a
+    /// broken video.
+    var duration: TimeInterval? { broken ? Self.brokenVideoTime : authoredDuration }
     private(set) var pageTimer = StoryPageTimer()
     private var stallTimer = StoryPageTimer()
     private(set) var videoProgress: Double = 0
@@ -245,7 +263,7 @@ struct StoryPageClock: Equatable {
 
     init(isVideo: Bool, duration: TimeInterval?, now: TimeInterval) {
         self.isVideo = isVideo
-        self.duration = duration
+        self.authoredDuration = duration
         pageTimer.reset(now: now)
     }
 
@@ -267,9 +285,10 @@ struct StoryPageClock: Equatable {
 
     /// The video failed, stalled or lost its player: its still shows and the page's own time
     /// starts now.
-    mutating func giveUp(now: TimeInterval) {
+    mutating func giveUp(now: TimeInterval, broken: Bool = false) {
         guard isVideo, !gaveUp else { return }
         gaveUp = true
+        self.broken = broken
         pageTimer.reset(now: now)
     }
 
@@ -353,12 +372,17 @@ struct StoryViewer<Chrome: View>: View {
 
     @StateObject private var session: StoryViewerSession
     @State private var clock: StoryPageClock
+    /// Pages whose video last failed for good (it reported health).
+    @State private var brokenPages: Set<Int> = []
     @State private var player: (index: Int, player: DigiaVideoPlayer)?
     @State private var applicationActive = UIApplication.shared.applicationState == .active
     @State private var held = false
+    /// When the reader gesture's touch went down, so its end can tell a hold
+    /// from a tap (`main`'s canvas viewer's classification).
+    @State private var pressStartedAt: TimeInterval?
     @State private var driver: StoryPlanDriver?
     @State private var plannedSlow = false
-    @State private var lastShownIndex: Int?
+    @State private var lastShownPage: [Int]?
     @GestureState private var holding = false
 
     @Environment(\.mediaServices) private var mediaServices
@@ -402,10 +426,6 @@ struct StoryViewer<Chrome: View>: View {
                         .frame(width: proxy.size.width, height: proxy.size.height)
                         .clipped()
 
-                    navigationLayer
-                        .allowsHitTesting(entry.navigationEnabled)
-                        .accessibilityHidden(!entry.navigationEnabled)
-
                     chrome(StoryViewerContext(
                         size: proxy.size,
                         index: session.currentIndex,
@@ -418,21 +438,51 @@ struct StoryViewer<Chrome: View>: View {
                     ))
                 }
             }
+            // The reader gesture, on the container so it also sees touches over
+            // the authored canvas hosts the chrome draws (their own buttons and
+            // links keep priority). A hold pauses the page; a still short touch
+            // turns the page by the tap's half or edge strip; a mostly-downward
+            // drag closes the viewer as a dismissal, so a sideways swipe inside a
+            // page never does. Off while navigation is (the floater's hero
+            // motion). The press time reads the same clock the page timer does,
+            // which under the YAML driver is the fake clock the `hold` step
+            // advances, so a test's hold reads as a hold, not a tap.
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .updating($holding) { _, state, _ in state = true }
+                    .onChanged { _ in
+                        guard entry.navigationEnabled else { return }
+                        if pressStartedAt == nil { pressStartedAt = StoryPageTimer.clock }
+                    }
+                    .onEnded { value in
+                        guard entry.navigationEnabled else { return }
+                        let started = pressStartedAt
+                        pressStartedAt = nil
+                        let heldFor = started.map { max(0, StoryPageTimer.clock - $0) } ?? 0
+                        let travel = hypot(value.translation.width, value.translation.height)
+                        let dy = value.translation.height
+                        if dy > 48, dy > abs(value.translation.width) {
+                            session.dismiss()
+                        } else if heldFor < 0.2, travel < 20 {
+                            tapSide(of: value, screenWidth: proxy.size.width)
+                        }
+                    }
+            )
         }
         .ignoresSafeArea()
-        // Swipe down closes every story — classic, canvas and floater — as a dismissal. On the
-        // whole viewer and simultaneous, so it still sees a drag that starts on the page or the
-        // chrome, while their own taps keep working; mostly-downward only, so a sideways swipe
-        // inside a page never closes it. Off while navigation is (the floater's hero motion).
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 10)
-                .onEnded { value in
-                    let dy = value.translation.height
-                    guard entry.navigationEnabled, dy > 48, dy > abs(value.translation.width) else { return }
-                    session.dismiss()
-                }
-        )
-        .onReceive(Timer.publish(every: 0.05, on: .main, in: .common).autoconnect()) { _ in tick() }
+        .onReceive(Timer.publish(every: 0.05, on: .main, in: .common).autoconnect()) { _ in
+            if StoryPageTimer.tickSleepForTesting == nil { tick() }
+        }
+        .task {
+            // Under the YAML driver the tick waits on the fake clock, so
+            // advanceTime fires ticks like any other timer.
+            guard let sleep = StoryPageTimer.tickSleepForTesting else { return }
+            while !Task.isCancelled {
+                do { try await sleep(50_000_000) } catch { return }
+                guard !Task.isCancelled else { return }
+                tick()
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
             applicationActive = false
         }
@@ -474,7 +524,10 @@ struct StoryViewer<Chrome: View>: View {
                     guard index == session.currentIndex else { return }
                     navigate { session.videoEnded() }
                 },
-                onFailure: { giveUp(index) },
+                onFailure: { giveUp(index, broken: brokenPages.contains(index)) },
+                onFailureUnrecoverable: { unrecoverable in
+                    if unrecoverable { brokenPages.insert(index) } else { brokenPages.remove(index) }
+                },
                 onLost: { giveUp(index) },
                 onMutedByOther: { session.pageMutedByOther(index: index) }
             )
@@ -485,33 +538,27 @@ struct StoryViewer<Chrome: View>: View {
 
     // MARK: Navigation
 
-    private var navigationLayer: some View {
-        ZStack {
-            // The whole frame is the hold target, tap strips or not.
-            Color.clear.contentShape(Rectangle())
-            switch entry.tapLayout {
-            case let .edges(width):
-                HStack(spacing: 0) {
-                    Color.clear.contentShape(Rectangle()).frame(width: width).onTapGesture { previous() }
-                    Spacer(minLength: 0)
-                    Color.clear.contentShape(Rectangle()).frame(width: width).onTapGesture { next() }
-                }
-            case .halves:
-                HStack(spacing: 0) {
-                    Color.clear.contentShape(Rectangle()).onTapGesture { previous() }
-                    Color.clear.contentShape(Rectangle()).onTapGesture { next() }
-                }
+    /// One full-screen reader gesture, `main`'s canvas viewer's shape: while
+    /// the finger is down the page holds (paused), a still short touch goes to
+    /// the page the tap's half — or edge strip — names, and a mostly-downward
+    /// drag closes the viewer as a dismissal. On the container, so it also
+    /// sees touches over the authored canvas hosts the chrome draws, while
+    /// those hosts' own buttons and links keep priority.
+    private func tapSide(of value: DragGesture.Value, screenWidth: CGFloat) {
+        switch entry.tapLayout {
+        case let .edges(width):
+            if value.location.x < width {
+                previous()
+            } else if value.location.x > screenWidth - width {
+                next()
+            }
+        case .halves:
+            if value.location.x < screenWidth / 2 {
+                previous()
+            } else {
+                next()
             }
         }
-        // Held until the finger lifts (the drag half of the sequence), not just until the
-        // long-press threshold. Simultaneous, so the taps keep working.
-        .simultaneousGesture(
-            LongPressGesture(minimumDuration: 0.2)
-                .sequenced(before: DragGesture(minimumDistance: 0))
-                .updating($holding) { value, state, _ in
-                    if case .second = value { state = true }
-                }
-        )
     }
 
     private func next() { navigate { session.advance() } }
@@ -533,8 +580,11 @@ struct StoryViewer<Chrome: View>: View {
     }
 
     private func pageShown(_ index: Int) {
-        guard lastShownIndex != index else { return }
-        lastShownIndex = index
+        // A replay of the page on screen (back on the first page, a one-page loop) is the page
+        // shown again, as Android keys Step Viewed on (index, replayTick).
+        let page = [index, session.replayTick]
+        guard lastShownPage != page else { return }
+        lastShownPage = page
         entry.onPageShown(index)
     }
 
@@ -557,10 +607,12 @@ struct StoryViewer<Chrome: View>: View {
 
     /// The current video cannot play (it failed, or lost its player): its still stays and the
     /// page's own time starts now, then the story moves on.
-    private func giveUp(_ index: Int) {
+    private func giveUp(_ index: Int, broken: Bool = false) {
         guard index == session.currentIndex else { return }
         player = nil
-        clock.giveUp(now: StoryPageTimer.clock)
+        // A video that failed for good is skipped at once; one that may heal (network, 5xx,
+        // decoder lost) runs the page's own time.
+        clock.giveUp(now: StoryPageTimer.clock, broken: broken)
         pageHoldsItsPlayer()
     }
 

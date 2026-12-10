@@ -56,6 +56,11 @@ final class Waits {
     private var pending: [String: PendingWait] = [:]
     private var timer: Timer?
     private var foreground = true
+    /// True while the launch splash is up: waits keep their end times but nothing fires. Clearing it
+    /// fires the waits that ended under the splash.
+    var splashHeld = false {
+        didSet { schedule() }
+    }
 
     init(onElapsed: @escaping ([PendingWait]) -> Void, nowMs: @escaping () -> Int) {
         self.onElapsed = onElapsed
@@ -142,7 +147,7 @@ final class Waits {
     func schedule() {
         timer?.invalidate()
         timer = nil
-        guard foreground, !pending.isEmpty else { return }
+        guard foreground, !splashHeld, !pending.isEmpty else { return }
         let now = nowMs()
         var due = pending.values.filter { $0.endsAtMs <= now }
         due.sort {

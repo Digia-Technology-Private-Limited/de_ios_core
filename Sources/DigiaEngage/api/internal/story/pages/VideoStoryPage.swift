@@ -24,6 +24,8 @@ struct VideoStoryPage: View {
     let onReady: (DigiaVideoPlayer) -> Void
     let onEnded: () -> Void
     let onFailure: () -> Void
+    /// Called before `onFailure`: whether the failure cannot heal (it reported health).
+    var onFailureUnrecoverable: (Bool) -> Void = { _ in }
     let onLost: () -> Void
     /// Another Digia video took this page's sound: the viewer's mute state becomes muted.
     var onMutedByOther: () -> Void = {}
@@ -44,6 +46,7 @@ struct VideoStoryPage: View {
                 onReady: onReady,
                 onEnded: onEnded,
                 onFailure: onFailure,
+                onFailureUnrecoverable: onFailureUnrecoverable,
                 onLost: onLost,
                 onMutedByOther: onMutedByOther
             )

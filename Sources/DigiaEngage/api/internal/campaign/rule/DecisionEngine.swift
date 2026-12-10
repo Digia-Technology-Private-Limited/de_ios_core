@@ -45,6 +45,19 @@ final class DecisionEngine {
             onExpired: { [weak self] signal in self?.reportExpired(signal) })
     }()
 
+    /// In front of everything else: closed while the launch splash is armed or showing, so no signal,
+    /// the app open included, reaches a campaign until the splash has left. Open the rest of the time.
+    /// Time under the splash does not count toward the hold limit, so a held app open is not dropped
+    /// as stale however long the splash stays.
+    private lazy var splashClock = SplashHoldClock(base: nowMs)
+    private lazy var splashGate: SignalGate = {
+        let gate = SignalGate(
+            send: { [weak self] signal, _ in self?.gate.send(signal) }, nowMs: { [splashClock] in splashClock.now() },
+            onExpired: { [weak self] signal in self?.reportExpired(signal) })
+        gate.open()
+        return gate
+    }()
+
     /// Closed while a user-context fetch is in flight: only `audienceGated`
     /// campaigns wait for it, so only their signals are held here.
     private lazy var contextGate: SignalGate = {
@@ -70,10 +83,38 @@ final class DecisionEngine {
 
     /// Held until ``ready()``, then evaluated.
     func send(_ signal: RuleSignal) {
-        gate.send(signal)
+        splashGate.send(signal)
+    }
+
+    /// The launch splash is up or about to be: signals wait, in arrival order.
+    func holdForSplash() {
+        guard splashGate.isOpen else { return }
+        splashClock.pause()
+        splashGate.close()
+        waits.splashHeld = true
+    }
+
+    /// The splash is gone: replays what waited, oldest first.
+    func releaseSplash() {
+        splashClock.resume()
+        splashGate.open()
+        waits.splashHeld = false
+    }
+
+    /// A new process for the splash, for tests: what the old splash held back died with it, so it is dropped,
+    /// not replayed.
+    func dropSplashHoldForTesting() {
+        splashClock.resume()
+        splashGate.close()
+        splashGate.open()
+        waits.splashHeld = false
     }
 
     var isReady: Bool { gate.isOpen }
+
+    /// A user-context fetch is in flight (see ``holdForContext()``). Read by
+    /// the YAML driver to await a `setUserId`; behaviour is unchanged.
+    var isAwaitingContext: Bool { !contextGate.isOpen }
 
     /// The campaigns are loaded: replays the held signals. The user context is
     /// not waited for; see ``holdForContext()``.
@@ -197,7 +238,9 @@ final class DecisionEngine {
             if inSlot {
                 log.d(
                     "Skipped — already in slot \(slotWinner.slot)",
-                    campaign: campaign.campaignKey)
+                    campaign: campaign.campaignKey,
+                    stage: .gating,
+                    extras: ["outcome": "already_in_slot"])
             } else {
                 for candidate in [campaign] + slotWinner.heldBack {
                     reportDefaultedPriority(candidate)

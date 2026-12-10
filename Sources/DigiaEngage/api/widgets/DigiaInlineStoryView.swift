@@ -47,7 +47,8 @@ struct DigiaInlineStoryView: View {
             cardHeight: CGFloat(config.card.height),
             cardCornerRadius: CGFloat(config.card.borderRadius),
             cardSpacing: CGFloat(config.card.spacing),
-            overlayOpen: overlayController.activeStoryOverlay != nil
+            overlayOpen: overlayController.activeStoryOverlay != nil,
+            fallbackDurationMs: { [config] _ in config.defaultDuration }
         ) { openStory(at: $0, handover: $1) }
         .environment(\.digiaCampaignKey, payload.campaignKey)
     }
@@ -305,7 +306,7 @@ private struct StoryCTAButton: View {
         Button(action: action) {
             Text(interpolate(item.ctaText ?? "", context: variables))
                 .font(
-                    Font(SDKInstance.shared.font.resolve(
+                    Font(DigiaFont.current.resolve(
                         size: 16,
                         weight: item.ctaFontWeight,
                         italic: false

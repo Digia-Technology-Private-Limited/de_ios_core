@@ -100,6 +100,10 @@ final class UserContextManager {
     /// closure it returns is called when that request ends, however it ends.
     var onFetchStarted: (() -> () -> Void)?
 
+    /// Called whenever the eligible campaign keys were set or cleared: a first load, a refresh,
+    /// an attribute change or a user change. The splash cache re-selects on it.
+    var onContextSettled: (() -> Void)?
+
     /// A wait opened by ``holdForRefresh()``, taken over by the next
     /// ``refresh(force:holdsCampaigns:)`` that has a user, or released by the
     /// last ``releaseUnusedHold()``.
@@ -190,6 +194,7 @@ final class UserContextManager {
         context = nil
         attributes = [:]
         clearDisk()
+        onContextSettled?()
     }
 
     private func clearDisk() {
@@ -404,6 +409,7 @@ final class UserContextManager {
                 expiresAtMs: nowMs() + ttl * 1000
             )
             context = fresh
+            defer { onContextSettled?() }
             log.d("User context ready (campaigns=\(fresh.campaigns.count), attributes=\(fresh.attributes.count))")
             if let data = try? JSONSerialization.data(withJSONObject: fresh.json) {
                 storage.set(data, forKey: contextKey)

@@ -44,9 +44,12 @@ Pod::Spec.new do |s|
   # `xcodebuild -showBuildSettings`: SWIFT_VERSION 6.0, no default-actor-isolation override).
   s.swift_version    = '6.0'
 
-  # Compile from source (no vendored_frameworks). Sources/DigiaEngage is pure Swift —
-  # resource bundles keep SDK-owned assets available to local source consumers.
-  s.source_files     = 'Sources/DigiaEngage/**/*.swift'
+  # Compile from source (no vendored_frameworks). Sources/DigiaEngage is pure Swift — resource
+  # bundles keep SDK-owned assets available to local source consumers. The one Objective-C file is
+  # the `+load` that starts the launch splash hook (Swift cannot define `+load`). Its header stays
+  # private, so the pod's module is unchanged for hosts. CocoaPods links static pods with -ObjC.
+  s.source_files     = ['Sources/DigiaEngage/**/*.swift', 'Sources/DigiaEngageSplashLoader/**/*.{h,m}']
+  s.private_header_files = 'Sources/DigiaEngageSplashLoader/include/*.h'
   s.resource_bundles = {
     'DigiaEngage' => ['Sources/DigiaEngage/Resources/**/*']
   }

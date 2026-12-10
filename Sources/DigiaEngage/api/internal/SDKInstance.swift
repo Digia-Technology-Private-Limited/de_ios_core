@@ -121,7 +121,10 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     private lazy var actionExecutor = EngageActionExecutor(
         hostActionExecutor: hostActionExecutor
     )
-    var font = DigiaFont()
+    var font: DigiaFont {
+        get { DigiaFont.current }
+        set { DigiaFont.current = newValue }
+    }
     /// Mirrors Android's `ScreenTracker`: the last screen name reported via
     /// `Digia.setCurrentScreen`, forwarded to the active plugin and read into
     /// analytics events (`screenName`).
@@ -149,6 +152,10 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     /// Built once in `initialize(_:)`, after the storage migration ran (D1).
     /// Nil before that: anything needed earlier is owned directly below.
     private(set) var services: SDKServices?
+    /// Direct requests (CEP triggers, host `triggerCampaign`) that arrived while the splash showed.
+    private var splashQueue: [@MainActor () -> Void] = []
+    /// The last bundle that fetched successfully, kept for the splash selection.
+    private var currentBundle: CampaignBundle?
 
     var anonymousId: String { services?.identityManager.deviceId ?? "" }
 
@@ -194,7 +201,59 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     // DMC: the Digia-decided campaign engine and the state its wiring keeps
     // (see SDKInstance+DMC.swift). Stored here because extensions cannot.
     /// Decides which Digia-owned campaign each rule signal shows.
-    lazy var engine = makeDecisionEngine()
+    lazy var engine: DecisionEngine = {
+        let engine = makeDecisionEngine()
+        // Wired here, not in `initialize`, so signals sent before it are held behind an armed splash too.
+        let splash = SplashController.shared
+        splash.onReleased = { [weak self] in self?.releaseSplashHold() }
+        splash.onHeld = { [weak self] in self?.engine.holdForSplash() }
+        if splash.isSplashShowing { engine.holdForSplash() }
+        return engine
+    }()
+
+    /// The controller and hook the process started with, kept while a test runs on its own (see
+    /// ``newSplashProcessForTesting(download:nowMs:now:timer:inBackground:)``).
+    private var originalSplashProcess: (controller: SplashController, hook: SplashHook)?
+
+    /// A new process for the splash, for tests: a fresh controller and launch hook that read the cache again at
+    /// the next launch decision. Each argument replaces one dependency (the downloader, the monotonic and wall
+    /// clocks, the timers, the check for a start in the background); the default is the production one. The first call keeps the
+    /// original controller and hook untouched for ``restoreSplashProcessForTesting()``; later calls end the
+    /// previous test-made process (its window down, its timers stopped). What the splash held back (campaign
+    /// signals, direct requests) dies with it.
+    func newSplashProcessForTesting(
+        download: @escaping @Sendable (String) async throws -> Data = SplashDownloader.download,
+        nowMs: @escaping () -> Int = MonotonicClock.nowMs,
+        now: @escaping () -> Date = Date.init,
+        timer: @escaping (Int, @escaping @MainActor () -> Void) -> Void = SplashController.afterDelayOnMainQueue,
+        inBackground: (@MainActor (UIWindowScene?) -> Bool)? = nil
+    ) {
+        if originalSplashProcess == nil {
+            originalSplashProcess = (SplashController.shared, SplashHook.shared)
+        } else {
+            SplashController.shared.endForTesting()
+        }
+        engine.dropSplashHoldForTesting()
+        splashQueue = []
+        let splash = SplashController(nowMs: nowMs, now: now, timer: timer, download: download)
+        splash.onReleased = { [weak self] in self?.releaseSplashHold() }
+        splash.onHeld = { [weak self] in self?.engine.holdForSplash() }
+        SplashController.shared = splash
+        SplashHook.shared = SplashHook(inBackground: inBackground)
+    }
+
+    /// Ends the test-made splash process and puts the original controller and hook back, exactly as they were.
+    /// Does nothing when no test swapped them.
+    func restoreSplashProcessForTesting() {
+        guard let original = originalSplashProcess else { return }
+        SplashController.shared.endForTesting()
+        engine.dropSplashHoldForTesting()
+        splashQueue = []
+        SplashController.shared = original.controller
+        SplashHook.shared = original.hook
+        originalSplashProcess = nil
+    }
+
     /// The latest user-context wait; an older one ending must not release the
     /// campaigns a newer one holds.
     var contextWaitId = 0
@@ -491,6 +550,9 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     /// or `initializeCapNanoseconds` after the call, whichever comes first. Never
     /// throws on a fetch failure: the SDK is left `failed` (SP4).
     func initialize(_ config: DigiaConfig) async throws {
+        // First, before any await: the splash hook is normally in place since process start, and this
+        // only matters for a host that disabled that. Idempotent.
+        SplashHook.shared.installFromInitialize()
         let calledAt = DispatchTime.now().uptimeNanoseconds
         LocalStorageMigrator.migrateIfNeeded(targetDefaults: defaults, standardDefaults: legacyDefaults)
         DigiaImagePipeline.configureIfNeeded()
@@ -510,6 +572,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             return
         }
         self.config = config
+        SplashController.shared.sdkConfigured = true
         // Pending mode (SP10): allowlisted records from here until `activate`
         // below are queued, not lost.
         healthSink.beginPending()
@@ -523,14 +586,25 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             analyticsQueue: analyticsQueue,
             appEventQueue: appEventQueue,
             networkMonitor: makeNetworkMonitor(),
-            appEventNetworkMonitor: makeNetworkMonitor()
+            appEventNetworkMonitor: makeNetworkMonitor(),
+            submissionNetworkMonitor: makeNetworkMonitor()
         )
         self.services = services
+        services.userContextManager.onContextSettled = { SplashController.shared.requestSelection() }
+        let splash = SplashController.shared
+        splash.selectionInputs = { [weak self] in self?.splashSelectionInputs() }
+        // Campaigns wait while the splash is armed or showing, and run in order after it. The engine
+        // may predate a hook armed by `initialize` itself.
+        if splash.isSplashShowing { engine.holdForSplash() }
+        // Splash events buffered before there was a service to send them.
+        splash.flushAnalytics()
         // Skin storage and rewards are namespaced by user: a change must not
         // leave the old user's values behind for the next one to inherit.
         // Gamification entries are session state, not stored: hidden entries
         // and trigger-stored chances are cleared too.
         services.identityManager.addUserChangedListener { [defaults = self.defaults, weak self] in
+            SplashController.shared.userChanged()
+            SplashController.shared.requestSelection()
             GameBridgeStorage.clearAll(defaults: defaults)
             self?.gamification.clearRewardsForUserChange()
             self?.gamificationSurface.clearForUserChange()
@@ -558,6 +632,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         pendingUserChange = nil
 
         services.submissionReporter.configure(config: config)
+        // Survey submissions a previous run could not deliver (decision D7).
+        services.submissionReporter.queue.initialize()
         isDebugBuild = DigiaDebugDetection.isDebugBuild()
         font = DigiaFont(fontFamily: config.fontFamily)
         CampaignCanvasTheme.shared.update(config.themeMode)
@@ -583,6 +659,17 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         // trigger that arrives before then is dropped, never held (SP5).
         startCampaignFetch()
         await awaitCampaignFetch(calledAt: calledAt)
+    }
+
+    /// What the splash selection reads: the live bundle, the user and the audience keys.
+    private func splashSelectionInputs() -> SplashSelectionInputs? {
+        guard let currentBundle, let services, let config else { return nil }
+        let manager = services.userContextManager
+        let userId = services.identityManager.userId
+        return SplashSelectionInputs(
+            bundle: currentBundle, eligibleKeys: manager.eligibleCampaigns, userId: userId,
+            deferSelection: userId != nil && manager.contextState == "missing",
+            themeMode: config.themeMode, fontFamily: config.fontFamily)
     }
 
     /// Waits for the running fetch, but no later than the cap measured from
@@ -689,6 +776,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             campaigns = bundle.campaigns
             currentDesignTokens = bundle.designTokens
             currentTimeAnchor = bundle.timeAnchor
+            currentBundle = bundle
         case .failure(let error):
             currentTimeAnchor = nil
             // A rejected key is the one fetch failure a customer can fix
@@ -710,6 +798,9 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         }
         needsPlugin = !campaigns.isEmpty
         completeInitialization(campaigns)
+        // After the bundle is applied: pick and cache the splash for the next launch. A failed fetch
+        // returned above, so it never clears the cache.
+        SplashController.shared.requestSelection()
     }
 
     /// Lets queued health records flow, once a config has been applied.
@@ -974,7 +1065,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             controller.settle(.dropped(reason: .digiaManaged, detail: "Digia decides this campaign"))
             return controller.presentation
         }
-        routeOrDrop(controller, driver: driver)
+        routeOrHold(controller, driver: driver)
         return controller.presentation
     }
 
@@ -1003,8 +1094,28 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         let driver = HostDriver()
         let controller = coordinator.open(trigger, owner: driver.owner)
         observeDelivery(controller)
-        routeOrDrop(controller, driver: driver)
+        routeOrHold(controller, driver: driver)
         return controller.presentation
+    }
+
+    /// The state check runs first, so a request that is not ready is dropped at once, splash or not.
+    /// A ready request routes now, or after the launch splash has left. Requests that arrive during the
+    /// splash run in arrival order when it is gone, and are judged then. A CEP's presentation stays
+    /// pending meanwhile and resolves after.
+    private func routeOrHold(_ controller: PresentationController, driver: CampaignDriver) {
+        guard sdkState == .ready, SplashController.shared.isSplashShowing else {
+            routeOrDrop(controller, driver: driver)
+            return
+        }
+        splashQueue.append { [weak self] in self?.routeOrDrop(controller, driver: driver) }
+    }
+
+    /// The splash is out of the way: lets the held signals and the queued requests through.
+    private func releaseSplashHold() {
+        engine.releaseSplash()
+        let queued = splashQueue
+        splashQueue = []
+        queued.forEach { $0() }
     }
 
     /// The state gate `deliver` and `triggerCampaign` share, as Flutter and Android: route when
@@ -1139,7 +1250,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             return campaign.floaterStoryConfig != nil ? "story_floater" : "pip"
         case .inline, .banner, .inlineCanvas, .story: return nil
         case .gamification: return "gamification"
-        case .unsupported: return nil
+        case .unsupported, .splash: return nil
         }
     }
 
@@ -1753,6 +1864,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         let digiaPresents = controller.activeNudge != nil || surveyOrchestrator.state != nil
         let window = attached ? DigiaHostAttachment.window : ViewControllerUtil.keyWindow()
         guard !digiaPresents, let modal = DigiaHostAttachment.appPresentation(in: window) else { return nil }
+        // Digia's own story layer (an expanded story floater) is left to the surface rule.
+        if modal is DigiaStoryLayerPresentation { return nil }
         return (.hostModalOpen, "the app is presenting \(type(of: modal))")
     }
 
@@ -1776,6 +1889,16 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             && config?.wrapperBinding == "react_native"
             && !guide.steps.isEmpty
             && guide.steps.allSatisfy { $0.widgetConfig.layoutMode != "canvas" }
+    }
+
+    private func dropUnsupported(_ request: CampaignRequest, reason: String) -> RoutingVerdict {
+        request.driver.policy.onDropped(TimelineReason.campaignUnsupported, reason)
+        log.e(
+            "Dropped — unsupported config (reason=\(reason))",
+            campaign: request.campaign.campaignKey)
+        return .dropped(
+            reason: .invalidConfig, detail: reason,
+            deliveryDetail: ["cause": "unknown_type"])
     }
 
     /// Starts a campaign every gate has passed.
@@ -1807,13 +1930,11 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         case .gamification:
             return gamificationSurface.start(request)
         case .unsupported(let config):
-            request.driver.policy.onDropped(TimelineReason.campaignUnsupported, config.reason)
-            log.e(
-                "Dropped — unsupported config (reason=\(config.reason))",
-                campaign: request.campaign.campaignKey)
-            return .dropped(
-                reason: .invalidConfig, detail: config.reason,
-                deliveryDetail: ["cause": "unknown_type"])
+            return dropUnsupported(request, reason: config.reason)
+        case .splash:
+            // The splash module shows it at launch; a host or CEP asking for it by key gets the same
+            // answer as for any type the router cannot draw.
+            return dropUnsupported(request, reason: "splash is shown at launch and cannot be triggered")
         }
     }
 
@@ -1884,13 +2005,19 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             return
         }
 
+        // A splash shows through its own module, not the router: it has no trigger and no rule.
+        if campaign.splashConfig != nil {
+            routeSplashLiveTest(invocation, campaignJson: campaignJson, reporter: reporter)
+            return
+        }
+
         let supportsLiveTest: Bool
         switch campaign.config {
         case .guide, .floater, .floaterStory,
-             .nudge, .survey, .inline, .inlineCanvas, .gamification:
+             .nudge, .survey, .inline, .banner, .inlineCanvas, .story, .gamification:
             supportsLiveTest = true
-        case .banner, .story: supportsLiveTest = false
         case .unsupported: supportsLiveTest = false
+        case .splash: supportsLiveTest = false
         }
         guard supportsLiveTest else {
             reporter.postFailed(
@@ -1968,6 +2095,23 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
                 self.guideOrchestrator.guideCompletionFired = false
             }
             self.dismissSurfaces(for: payload)
+        }
+    }
+
+    private func routeSplashLiveTest(
+        _ invocation: LiveTestInvocation, campaignJson: [String: Any], reporter: LiveTestAckReporter
+    ) {
+        let designTokens = currentBundle?.rawDesignTokens
+        let themeMode = config?.themeMode ?? .auto
+        let fontFamily = config?.fontFamily
+        let id = invocation.testInvocationId
+        Task { @MainActor in
+            let result = await SplashController.shared.showNow(
+                campaign: campaignJson, designTokens: designTokens, themeMode: themeMode, fontFamily: fontFamily,
+                onShown: { reporter.postShown(id) })
+            if case .failure(let failure) = result {
+                reporter.postFailed(id, code: failure.code, message: failure.message)
+            }
         }
     }
 
@@ -2277,6 +2421,14 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             }
             guideOrchestrator.dismissGuide()
         }
+    }
+
+    /// A step's `advanceOnTap` tap inside the cutout: off the last (or only) step it completes
+    /// the guide, as Next there does, never a scrim tap.
+    func advanceGuideFromCutoutTap() {
+        guard let state = guideOrchestrator.state else { return }
+        if !state.hasNext { guideOrchestrator.reportGuideCompletedIfNeeded(state) }
+        advanceGuide()
     }
 
     func previousGuide() {

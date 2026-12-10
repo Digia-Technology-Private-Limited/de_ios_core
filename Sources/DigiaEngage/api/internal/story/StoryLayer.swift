@@ -112,7 +112,12 @@ private struct StoryLayerRoot<Content: View>: View {
     }
 }
 
-private final class StoryLayerHostingController<Content: View>: UIHostingController<Content> {
+/// Marks the screen Digia presents for its own story layer (an expanded story
+/// floater), so it is not mistaken for a modal of the app's own.
+protocol DigiaStoryLayerPresentation: UIViewController {}
+
+private final class StoryLayerHostingController<Content: View>: UIHostingController<Content>,
+    DigiaStoryLayerPresentation {
     private let onEscape: (() -> Void)?
 
     init(rootView: Content, onEscape: (() -> Void)?) {

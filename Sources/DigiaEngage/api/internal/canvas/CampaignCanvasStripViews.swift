@@ -651,7 +651,8 @@ final class CarouselStripMotion {
     /// and an animation all report every frame, so a gap this long means it
     /// has stopped.
     static let restDelay: TimeInterval = 0.12
-    /// Number of scheduled rest-check tasks still waiting to fire.
+    /// Number of scheduled rest-check tasks still waiting to fire. The YAML
+    /// driver reads it to wait a strip out; nothing in production does.
     static var pendingRestChecks = 0
 
     var proxy: ScrollViewProxy?
@@ -750,7 +751,9 @@ struct CanvasStoryRailRenderer: View {
                         cardHeight: size.height,
                         cardCornerRadius: cardCornerRadius * scale,
                         cardSpacing: cardSpacing * scale,
-                        overlayOpen: openIndex != nil
+                        overlayOpen: openIndex != nil,
+                        // A canvas story has no story default: a card waits its page's own time.
+                        fallbackDurationMs: { [pages] index in Int(max(pages[index].duration, 0) * 1000) }
                     ) { index, handover in
                         // Reported at the tap, not in the viewer's onAppear: the viewer's own onAppear
                         // reports its first page, and a child appears before its parent, so the page's
@@ -829,13 +832,6 @@ struct CanvasStoryViewer: View {
     /// Holds playback (video and progress) while true, e.g. under the rewards page; clearing it
     /// resumes where the story left off.
     var hold = false
-
-    // YAML harness seams kept from `main` (#328) so the harness compiles. The shared
-    // `StoryViewer` does not read them yet: it ticks on the real clock and presents
-    // through the story layer (no `.fullScreenCover`). Always unset in production.
-    static var tickSleepForTesting: ((UInt64) async throws -> Void)?
-    static var uptimeForTesting: (() -> TimeInterval)?
-    static var disableCoverAnimationForTesting = false
 
     @Environment(\.canvasInteractions) private var reportInteraction
 

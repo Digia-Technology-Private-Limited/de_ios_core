@@ -737,11 +737,11 @@ let yamlUiHandlers: [String: YamlHandler] = [
             guard let orchestrator = sdk.floaterOrchestrator else { return false }
             guard orchestrator.muted == want else { return false }
             guard let player = orchestrator.player else { return false }
-            return player.isMuted == want
+            return player.avPlayer.isMuted == want
         }
     } catch {
         let muted = sdk.floaterOrchestrator?.muted
-        let playerMuted = sdk.floaterOrchestrator?.player?.isMuted
+        let playerMuted = sdk.floaterOrchestrator?.player?.avPlayer.isMuted
         throw YamlTestFailure(
             "the PiP plays \(muted.map { $0 ? "muted" : "with sound" } ?? "nowhere")",
             expected: "muted: \(want)",
@@ -1095,6 +1095,15 @@ private let displayKeys: Set<String> = ["text", "title", "message", "label"]
                 .joined(separator: "; "),
             line: world.step.line)
     }
+    // Type as with a hardware keyboard: no on-screen keys. The test window is
+    // the 390x844 golden surface, smaller than most simulator screens, and
+    // with the software keyboard up SwiftUI draws the lifted survey above it
+    // while UIKit still lays the controls out under it, so the next tapOn
+    // ("Next") lands on a key and types a stray character instead (seen on
+    // iOS 26.5 sims booted headless, where no hardware keyboard is attached).
+    let emptyKeyboard = UIView(frame: .zero)
+    if let textField = field as? UITextField, textField.inputView == nil { textField.inputView = emptyKeyboard }
+    if let textView = field as? UITextView, textView.inputView == nil { textView.inputView = emptyKeyboard }
     _ = field.becomeFirstResponder()
     if let input = field as? (UIView & UITextInput) {
         if let all = input.textRange(from: input.beginningOfDocument, to: input.endOfDocument),
