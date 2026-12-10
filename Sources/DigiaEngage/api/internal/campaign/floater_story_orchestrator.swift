@@ -61,6 +61,16 @@ final class FloaterStoryOrchestrator: ObservableObject {
     @Published var activeRect: CGRect?
 
     private var obscured = false
+
+    /// The rewards page is up: the story viewer holds its video and progress.
+    /// Outlives a showing. Port of Flutter's `GameSurface.rewardsOpen` hold.
+    @Published private(set) var rewardsOpen = false
+
+    /// Rewards page opened or closed. Always holds the story, whatever the
+    /// campaign's `pauseWhenObscured` says.
+    func setRewardsOpen(_ value: Bool) {
+        if rewardsOpen != value { rewardsOpen = value }
+    }
     private var tokenCounter: Int64 = 0
     private var moveCount = 0
     private var openCount = 0

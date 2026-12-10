@@ -392,7 +392,8 @@ private struct FloaterStorySessionView: View {
                 onAction: runCanvasAction,
                 onDismiss: { orchestrator.closeStory() },
                 showsOverlays: showsOverlays,
-                safeAreaInsets: safeAreaInsets
+                safeAreaInsets: safeAreaInsets,
+                hold: orchestrator.rewardsOpen
             )
             .environment(\.digiaVariables, state.variableContext)
             .environment(\.digiaCampaignKey, state.payload.campaignKey)

@@ -170,6 +170,11 @@ final class FloaterOrchestrator: ObservableObject {
     /// pauses (if configured) and visible-time accounting stops, but the floater is
     /// not dismissed. Driven by `SDKInstance.syncFloatersObscured`.
     private var obscured = false
+
+    /// The rewards page is up. Always pauses the video (a full-screen page; audio
+    /// under it is never wanted) and outlives a showing. Port of Flutter
+    /// `PipOrchestrator._rewardsOpen`.
+    private var rewardsOpen = false
     private var mediaEnded = false
     private var tokenCounter: Int64 = 0
     private var moveCount = 0
@@ -409,7 +414,7 @@ final class FloaterOrchestrator: ObservableObject {
                     switch item.status {
                     case .readyToPlay:
                         self.markVisible(token: token)
-                        if config.media.autoplay { self.player?.play() }
+                        if config.media.autoplay && !self.rewardsOpen { self.player?.play() }
                     case .failed:
                         self.abandonMedia(
                             token: token, reason: "video failed to load", cause: mediaFailureCause(playerItem: item)
@@ -596,8 +601,23 @@ final class FloaterOrchestrator: ObservableObject {
         guard active.config.behavior.pauseWhenObscured else { return }
         if value {
             player?.pause()
-        } else if active.config.media.autoplay {
+        } else if active.config.media.autoplay && !rewardsOpen {
             player?.play()
+        }
+    }
+
+    /// Rewards page opened or closed: pause, and resume on close unless a nudge,
+    /// survey or guide that asked for a pause is still over the window. Port of
+    /// Flutter `PipOrchestrator.setRewardsOpen`.
+    func setRewardsOpen(_ value: Bool) {
+        guard rewardsOpen != value else { return }
+        rewardsOpen = value
+        guard let active = state, !closing, let player else { return }
+        if value {
+            player.pause()
+        } else if active.config.media.autoplay,
+                  !(obscured && active.config.behavior.pauseWhenObscured) {
+            player.play()
         }
     }
 
@@ -611,7 +631,7 @@ final class FloaterOrchestrator: ObservableObject {
         }
         guard !obscured else { return }
         if surface == .expanded { expandedStartedAtMs = expandedStartedAtMs ?? now() }
-        if active.config.media.autoplay { player?.play() }
+        if active.config.media.autoplay && !rewardsOpen { player?.play() }
     }
 
     /// The corner the window is resting in, for the `last_position` property.

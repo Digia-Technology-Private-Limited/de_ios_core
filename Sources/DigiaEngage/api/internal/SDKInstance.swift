@@ -463,7 +463,13 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     /// (`RewardsPageViewController`) and folded into the floaters' obscured state,
     /// so it composes with an open nudge, survey or guide.
     var rewardsPageOpen = false {
-        didSet { if rewardsPageOpen != oldValue { syncFloatersObscured() } }
+        didSet {
+            guard rewardsPageOpen != oldValue else { return }
+            syncFloatersObscured()
+            // Always pauses, whatever the campaign's `pauseWhenObscured` says.
+            floaterOrchestrator.setRewardsOpen(rewardsPageOpen)
+            floaterStoryOrchestrator.setRewardsOpen(rewardsPageOpen)
+        }
     }
 
     /// Marks the floaters obscured while a nudge, survey, guide or the rewards

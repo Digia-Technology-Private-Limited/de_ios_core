@@ -997,6 +997,9 @@ struct CanvasStoryViewer: View {
     /// Physical safe-area insets supplied by the full-bleed host. Media fills
     /// the screen while authored page and chrome content stay inside these margins.
     var safeAreaInsets = EdgeInsets()
+    /// Holds playback (video and progress) while true, e.g. under the rewards
+    /// page; clearing it resumes where the story left off.
+    var hold = false
 
     /// Extra headroom past a video's real duration before the stall backstop advances the page.
     private static let videoEndBackstopSeconds: TimeInterval = 1.5
@@ -1005,6 +1008,8 @@ struct CanvasStoryViewer: View {
     @State private var progress: CGFloat = 0
     @State private var muted = true
     @State private var paused = false
+    /// Mirrors `hold` in state, so the tick closures read the live value.
+    @State private var held = false
     @State private var appActive = UIApplication.shared.applicationState == .active
     @GestureState private var isHolding = false
     @State private var pressStartedAt: TimeInterval?
@@ -1206,7 +1211,7 @@ struct CanvasStoryViewer: View {
                             if mediaPage.thumbnailIsVideo, !mediaPage.thumbnailUrl.isEmpty {
                                 InlineStoryVideoView(
                                     item: canvasStoryItem(mediaPage),
-                                    active: mediaKey == currentMediaKey && !paused,
+                                    active: mediaKey == currentMediaKey && !paused && !held,
                                     muted: muted,
                                     onReadyForDisplay: {
                                         guard mediaKey == currentMediaKey else { return }
@@ -1253,6 +1258,7 @@ struct CanvasStoryViewer: View {
             }
         }
         .onAppear {
+            held = hold
             index = min(max(0, initialIndex), pages.count - 1)
             muted = startMuted
             openedAt = Date()
@@ -1262,6 +1268,7 @@ struct CanvasStoryViewer: View {
         .onChange(of: index) { newIndex in
             reportPageViewed(newIndex)
         }
+        .onChange(of: hold) { held = $0 }
         .onDisappear {
             lastReportedIndex = nil
             stop()
@@ -1435,7 +1442,7 @@ struct CanvasStoryViewer: View {
                         let now = Self.currentUptime()
                         let elapsed = max(0, now - lastTickUptime)
                         lastTickUptime = now
-                        if !paused && appActive && !videoBuffering {
+                        if !paused && !held && appActive && !videoBuffering {
                             videoActiveElapsed += elapsed
                             if videoActiveElapsed >= deadline { step(1); return }
                         }
@@ -1450,7 +1457,7 @@ struct CanvasStoryViewer: View {
                 let now = Self.currentUptime()
                 let elapsed = max(0, now - lastTickUptime)
                 lastTickUptime = now
-                if !paused && appActive && !videoBuffering {
+                if !paused && !held && appActive && !videoBuffering {
                     videoActiveElapsed += elapsed
                     if videoActiveElapsed >= deadline { step(1) }
                 }
@@ -1481,7 +1488,7 @@ struct CanvasStoryViewer: View {
                         progress += Self.progressIncrement(
                             interval: elapsed,
                             duration: current.duration,
-                            isPaused: paused || !appActive
+                            isPaused: paused || held || !appActive
                         )
                         if progress >= 1 { step(1); return }
                     }
@@ -1498,7 +1505,7 @@ struct CanvasStoryViewer: View {
                 progress += Self.progressIncrement(
                     interval: elapsed,
                     duration: current.duration,
-                    isPaused: paused || !appActive
+                    isPaused: paused || held || !appActive
                 )
                 if progress >= 1 { step(1) }
             }
