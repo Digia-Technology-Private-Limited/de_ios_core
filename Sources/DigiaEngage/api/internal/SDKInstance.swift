@@ -377,6 +377,11 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     /// Forwards the gamification orchestrator's updates, so views observing
     /// this instance refresh when the rewards state changes.
     private var cancellables = Set<AnyCancellable>()
+    /// Polls for a host-presented screen over the PiP while one shows (`syncFloatersObscured`).
+    private var hostCoverPoll: Timer?
+    /// Test seam: the window whose presentations cover the PiP. `nil` (always, in a
+    /// shipped app) uses the key window.
+    weak var hostWindowForTesting: UIWindow?
 
     /// `shared` is the only production instance. Tests build their own with
     /// isolated defaults, a fake network client and, to simulate time, a clock.
@@ -488,7 +493,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         // the new value lands, so read the state on the next main-queue turn —
         // the "notified after the change" timing Flutter's ChangeNotifier gives.
         controller.objectWillChange
-            .merge(with: surveyOrchestrator.objectWillChange, guideOrchestrator.objectWillChange)
+            .merge(with: surveyOrchestrator.objectWillChange, guideOrchestrator.objectWillChange,
+                   floaterOrchestrator.objectWillChange, floaterStoryOrchestrator.objectWillChange)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in self?.syncFloatersObscured() }
             .store(in: &cancellables)
@@ -543,14 +549,46 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         }
     }
 
-    /// Marks the floaters obscured while a nudge, survey or guide is an
-    /// occupant, so none is drawn under it or can be expanded beneath it.
-    /// Mirrors Flutter's `SDKInstance._syncFloatersObscured`.
-    private func syncFloatersObscured() {
-        let blocked = controller.activeNudge != nil || surveyOrchestrator.state != nil
-            || guideOrchestrator.state != nil
-        floaterOrchestrator.setObscured(blocked)
-        floaterStoryOrchestrator.setObscured(blocked)
+    /// Marks the floaters obscured while another surface covers them, so none is drawn
+    /// under it or can be expanded beneath it, and the PiP's video pauses (Scenario 3A):
+    /// a nudge, survey, guide, game (opening or open), an open story viewer, or a screen
+    /// the host app presented (a sheet, an alert, a modal). Mirrors Flutter's
+    /// `SDKInstance._syncFloatersObscured`.
+    ///
+    /// UIKit sends no notice when the host presents or dismisses a controller (and a
+    /// sheet swiped away never calls back), so while a PiP shows, the presentation chain
+    /// is polled, as `StoryLayerHostingController` does for a screen over a story.
+    func syncFloatersObscured() {
+        let pipShowing = floaterOrchestrator.state != nil
+        if pipShowing, hostCoverPoll == nil {
+            hostCoverPoll = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.syncFloatersObscured() }
+            }
+        } else if !pipShowing, let poll = hostCoverPoll {
+            poll.invalidate()
+            hostCoverPoll = nil
+        }
+        let campaignCover = controller.activeNudge != nil || surveyOrchestrator.state != nil
+            || guideOrchestrator.state != nil || controller.gameOpen
+            || controller.activeStoryOverlay != nil
+        let pipCovered = campaignCover
+            || floaterStoryOrchestrator.storyOverlayActive
+            || (pipShowing && Self.hostPresentationCovers(hostWindowForTesting ?? ViewControllerUtil.keyWindow()))
+        floaterOrchestrator.setObscured(pipCovered)
+        // The story floater's own story viewer is not a cover over it.
+        floaterStoryOrchestrator.setObscured(campaignCover)
+    }
+
+    /// Whether a presented controller (other than one on its way out) sits over the
+    /// window's root: a host sheet, alert or modal, or a story layer. An expanded PiP
+    /// draws in the root's own overlay, never in a presentation, so it never counts.
+    static func hostPresentationCovers(_ window: UIWindow?) -> Bool {
+        var presented = window?.rootViewController?.presentedViewController
+        while let current = presented {
+            if !current.isBeingDismissed { return true }
+            presented = current.presentedViewController
+        }
+        return false
     }
 
     /// How long `initialize()` may keep its caller waiting, measured from the call
