@@ -17,6 +17,9 @@ struct FloaterMediaView: View {
     let videoPlayerKey: String
     /// Bumped when the video's player was taken and it is shown again: the `MediaVideo` borrows.
     var videoShowAgain: Int = 0
+    /// Whether the video means to play (`FloaterOrchestrator.videoPlayRequested`): the content's
+    /// autoplay, then the play/pause control. Nil: the content's autoplay.
+    var videoPlayRequested: Bool? = nil
     let muted: Bool
     let cover: Bool
     let resolvedUrl: String
@@ -37,7 +40,7 @@ struct FloaterMediaView: View {
                 loop: media.loop,
                 muted: muted,
                 volume: media.volume,
-                autoplay: media.autoplay,
+                autoplay: videoPlayRequested ?? media.autoplay,
                 // The window owns the ground: its own background shows between ready and the first
                 // frame (no #1A1A1A backdrop, no spinner: OD-20) and letterboxes the video after
                 // it (the expanded background), as on `main`.

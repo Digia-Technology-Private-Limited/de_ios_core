@@ -177,6 +177,11 @@ final class FloaterOrchestrator: ObservableObject {
     /// Bumped when a video whose player was taken is shown again: the window's `MediaVideo`
     /// borrows again then (`showAgain`).
     @Published private(set) var videoShowAgain = 0
+    /// Whether the window's video means to play: the content's autoplay, then the play/pause
+    /// control. The window's `MediaVideo` gets it as `autoplay`, so a pause or play goes through
+    /// its `VideoShowing` and the pool's `PlaybackOwner` (Scenario 3B): a pause lets the video it
+    /// preempted (an inline canvas) resume, a play takes the playback back.
+    @Published private(set) var videoPlayRequested = true
     /// The image `preloadImage` decoded, drawn by the window on its first frame. A second
     /// load through `WebImage` showed its black placeholder and could drop the update that
     /// swaps the image in, leaving the window black. `nil` for every other kind, and for an
@@ -287,6 +292,7 @@ final class FloaterOrchestrator: ObservableObject {
         surface = startsExpanded ? .expanded : .collapsed
         dragFraction = nil
         muted = active.config.media.startMuted
+        videoPlayRequested = active.config.media.autoplay
         obscured = false
         resumeAfterObscured = false
         closing = false
@@ -489,6 +495,7 @@ final class FloaterOrchestrator: ObservableObject {
         observeLoss(pool: lost.pool, key: lost.key, url: lost.url)
         if !active.config.media.loop { observeEnd(of: p.avPlayer.currentItem, token: active.token) }
         observeRate(of: p)
+        videoPlayRequested = true
         videoShowAgain += 1
     }
 
@@ -683,7 +690,16 @@ final class FloaterOrchestrator: ObservableObject {
             return
         }
         guard let player else { return }
-        if player.avPlayer.timeControlStatus != .paused { player.pause() } else { player.play() }
+        // Through the window's `MediaVideo`, never the player directly: a direct pause kept the
+        // playback (the inline video it preempted stayed paused) and a direct play took none (two
+        // Digia videos played at once).
+        if player.avPlayer.timeControlStatus != .paused {
+            videoPlayRequested = false
+        } else {
+            videoPlayRequested = true
+            // A user's play (`userPlay`): also takes the playback back from a later video.
+            videoShowAgain += 1
+        }
     }
 
     /// Records where the user left the window. Called once per drag release, not per
