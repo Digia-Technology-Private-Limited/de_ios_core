@@ -4,11 +4,11 @@ import UIKit
 
 /// One skin `motionSample`: SI units (rad/s gyroscope, m/s² accelerometer
 /// including gravity, m/s² gravity and linear acceleration, unitless rotation
-/// vector, µT magnetic field, hPa pressure, binary proximity) in the device's
-/// natural portrait frame — the same frame Android reports, so skins read one
-/// shape on both platforms. `t` is ms monotonic since the first `motion`
-/// subscribe of the session. Single-value sensors (pressure, proximity) put
-/// their reading in `x` and zero in `y`/`z`, like Android's missing axes.
+/// vector, µT magnetic field, binary proximity) in the device's natural
+/// portrait frame — the same frame Android reports, so skins read one shape
+/// on both platforms. `t` is ms monotonic since the first `motion` subscribe
+/// of the session. Single-value sensors (proximity) put their reading in `x`
+/// and zero in `y`/`z`, like Android's missing axes.
 struct GameMotionEvent: Equatable {
     var sensor: String
     var x: Double
@@ -94,12 +94,6 @@ final class GameMotionSource: NSObject {
     }
 
     private let manager = CMMotionManager()
-    /// The barometer behind `pressure`. Its handler posts the latest hPa;
-    /// the timer picks it up on the next tick.
-    private let altimeter = CMAltimeter()
-    /// The latest barometer reading in hPa (the altimeter reports kPa), or
-    /// nil before the first delivery. Stays nil on devices without one.
-    private var latestPressureHPA: Double?
     /// Whether this source turned proximity monitoring on; the host's prior
     /// setting is restored only in that case, never clobbered.
     private var proximityMonitoringOurs = false
@@ -129,7 +123,10 @@ final class GameMotionSource: NSObject {
         case gravityName, linearAccelerationName, rotationVectorName:
             return probe.isDeviceMotionAvailable
         case magneticFieldName: return probe.isMagnetometerAvailable
-        case pressureName: return CMAltimeter.isRelativeAltitudeAvailable()
+        case pressureName:
+            // Games read only CMMotionManager and UIDevice sensors, so the
+            // barometer is never offered.
+            return false
         case lightName:
             // iOS exposes no ambient-light API, so this sensor can never
             // stream — like a device without the hardware.
@@ -229,14 +226,6 @@ final class GameMotionSource: NSObject {
             manager.magnetometerUpdateInterval = 1 / Self.maxHz
             manager.startMagnetometerUpdates()
         }
-        if active[Self.pressureName] != nil {
-            // No barometer, no delivery: the handler drops the error and
-            // `latestPressureHPA` stays nil, so the tick emits nothing.
-            altimeter.startRelativeAltitudeUpdates(to: .main) { [weak self] data, _ in
-                guard let kpa = (data?.pressure)?.doubleValue else { return }
-                Task { @MainActor [weak self] in self?.latestPressureHPA = kpa * 10 }
-            }
-        }
         if active[Self.proximityName] != nil, !proximityMonitoringOurs {
             let device = UIDevice.current
             proximityWasMonitoring = device.isProximityMonitoringEnabled
@@ -263,7 +252,6 @@ final class GameMotionSource: NSObject {
         manager.stopGyroUpdates()
         manager.stopDeviceMotionUpdates()
         manager.stopMagnetometerUpdates()
-        altimeter.stopRelativeAltitudeUpdates()
         if proximityMonitoringOurs {
             UIDevice.current.isProximityMonitoringEnabled = proximityWasMonitoring
             proximityMonitoringOurs = false
@@ -310,9 +298,6 @@ final class GameMotionSource: NSObject {
         case Self.magneticFieldName:
             guard let field = manager.magnetometerData?.magneticField else { return nil }
             return (field.x, field.y, field.z)
-        case Self.pressureName:
-            guard let hpa = latestPressureHPA else { return nil }
-            return (hpa, 0, 0)
         case Self.proximityName:
             // Binary where Android reports centimetres: near reads 0.
             return (UIDevice.current.proximityState ? 0 : 1, 0, 0)
