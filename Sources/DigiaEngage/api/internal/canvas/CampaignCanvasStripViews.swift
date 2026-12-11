@@ -829,6 +829,9 @@ struct CanvasStoryViewer: View {
     var safeAreaInsets = EdgeInsets()
     /// The rail card's player, when a playing card was tapped.
     var handover: StoryHandover? = nil
+    /// False while the host knows something covers the story (the floater: a game, or a nudge,
+    /// survey or guide over its window); see `StoryViewerEntry.playbackAllowed`.
+    var playbackAllowed = true
 
     @Environment(\.canvasInteractions) private var reportInteraction
 
@@ -863,7 +866,8 @@ struct CanvasStoryViewer: View {
             tapLayout: .halves,
             navigationEnabled: showsOverlays,
             reportsCompletionOnLoop: true,
-            dismissesOnDisappear: false
+            dismissesOnDisappear: false,
+            playbackAllowed: playbackAllowed
         )) { context in
             if pages.indices.contains(context.index) {
                 CanvasStoryPage(
