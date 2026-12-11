@@ -74,7 +74,9 @@ let mediaVideoBackdrop = Color(red: 0x1A / 255, green: 0x1A / 255, blue: 0x1A / 
 /// before the first frame.
 ///
 /// `bare` draws no ground of its own (no backdrop, no ground after the first frame) and no
-/// spinner: the caller owns what shows around and behind the video, as on Android. The PIP window
+/// spinner before the first frame: the caller owns what shows around and behind the video, as on
+/// Android. Past it the spinner shows over the last frame while the video waits for data, here and
+/// everywhere but with `showControls`, whose AVKit controls have their own. The PIP window
 /// and a rail tile pass it, so the window's own background or the tile's still shows through
 /// (OD-20, OD-18). A thumbnail or BlurHash given to the video still draws until the first frame.
 ///
@@ -275,7 +277,9 @@ private struct MediaVideoContent: View {
                     playerView(player)
                         .opacity(showing.firstFrameShown && (video.bare || layerReady) ? 1 : 0)
                 }
-                if showing.showSpinner {
+                // Past the first frame the engine also raises it while the video waits for data (a
+                // stall): AVKit's controls have their own loading indicator, so a second one is not drawn.
+                if showing.showSpinner, !(video.showControls && showing.firstFrameShown) {
                     ProgressView()
                         .progressViewStyle(.circular)
                         .tint(.white)
