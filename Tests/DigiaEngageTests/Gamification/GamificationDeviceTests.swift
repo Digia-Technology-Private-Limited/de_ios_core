@@ -357,14 +357,16 @@ struct GameMotionSourceTests {
         #expect(GameMotionSource.allSensorNames == Set(GameMotionSource.orderedSensorNames))
     }
 
-    @Test("unknown names and light are never available")
+    @Test("unknown names, light and pressure are never available")
     func unknownAndLightUnavailable() {
-        // Guards the default and light arms of hardwareAvailable: unknown
-        // names never start, and light has no public iOS API — both answer
-        // `unsupported` at subscribe, never a crash.
+        // Guards the default, light and pressure arms of hardwareAvailable:
+        // unknown names never start, light has no public iOS API, and
+        // pressure would need CMAltimeter, which crashes hosts without
+        // NSMotionUsageDescription — all answer `unsupported`, never a crash.
         #expect(!GameMotionSource.hardwareAvailable(sensor: "lidar"))
         #expect(!GameMotionSource.hardwareAvailable(sensor: ""))
         #expect(!GameMotionSource.hardwareAvailable(sensor: "light"))
+        #expect(!GameMotionSource.hardwareAvailable(sensor: "pressure"))
     }
 
     @Test("unknown sensors never start")

@@ -19,8 +19,8 @@ enum GamificationSkinSensor: String, Equatable, Sendable {
     case haptics = "haptics"
     case gyroscope = "gyroscope"
     case accelerometer = "accelerometer"
-    /// The rest mirror Android `GAME_SENSOR_TYPES` and are permission-free:
-    /// none is a body or location sensor.
+    /// The rest mirror Android `GAME_SENSOR_TYPES`. iOS never reports
+    /// `pressure` or `light` as available.
     case gravity = "gravity"
     case linearAcceleration = "linear_acceleration"
     case rotationVector = "rotation_vector"
