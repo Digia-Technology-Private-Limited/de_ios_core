@@ -7,6 +7,7 @@ All notable changes to Digia Engage (iOS) are documented in this file.
 ### Improvements
 
 - A video that has shown its first frame and then waits for data shows a loading spinner over its last frame, also on the PiP window, story pages and rail tiles. Video with the native playback controls keeps AVKit's own indicator and draws no second one. Needs the shared video engine's stall handling (`VideoShowing` raises the spinner and no longer fails a video that loses its network after its first frame).
+- A video that cannot reach its network before its first frame no longer shows the "Video couldn't be loaded." box. It keeps its poster (or the dark ground), shows a loading spinner over it after 1 s, and plays on its own when the network is back, as a video past its first frame already did. A story page's authored thumbnail now sits under the spinner instead of over it. Only a bad file or URL (a 4xx, an unreadable video) still shows the box. An unreachable host looks the same as being offline, so it also shows the spinner; a story page, a rail card and the PiP window keep their own time limits. Needs the shared video engine's network wait before the first frame.
 
 ## [4.6.0] - 2026-11-26
 

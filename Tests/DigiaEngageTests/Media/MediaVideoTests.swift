@@ -177,20 +177,38 @@ struct MediaVideoComponentTests {
         MediaStage.assertGolden(window, named: "video_failed")
     }
 
-    @Test("a network failure shows the failed box and reports nothing")
-    func networkFailureReportsNothing() async {
+    // Guards the engine's network hold reaching the screen: a network failure before the first frame is no
+    // failure (no failed box, no `onFailure`, no health), and `MediaVideo` draws the engine's spinner over
+    // the thumbnail (the `showing.showSpinner` branch, which only AVKit's controls past the first frame skip).
+    @Test("a network failure before the first frame waits with the spinner over the thumbnail, shows no failed box and reports nothing")
+    func networkFailureWaitsWithSpinner() async throws {
         install()
         defer { MediaOrigin.end() }
         let video = MediaOrigin.url("offline.mp4")
+        let thumbnail = MediaOrigin.url("offline-thumb.png")
         MediaOrigin.set(.fail(.notConnectedToInternet), for: video)
+        MediaOrigin.set(.status(200, solidPNG(.red)), for: thumbnail)
         let recorder = HealthRecorder()
         let failures = CallCount()
 
-        let window = MediaStage.mount(MediaVideo(url: video.absoluteString, onFailure: { failures.value += 1 }))
+        let window = MediaStage.mount(MediaVideo(
+            url: video.absoluteString, thumbnailUrl: thumbnail.absoluteString, onFailure: { failures.value += 1 }))
         defer { ComponentTestHost.unmount(window) }
-        #expect(await waitUntilMedia { failures.value > 0 })
+        #expect(await waitUntilMedia { !MediaOrigin.requests(for: video).isEmpty })
+        // The box's top-left corner, which the spinner never reaches: the thumbnail once loaded, black were it the failed box.
+        func corner() -> UIColor? {
+            let image = ComponentTestHost.settledImage(of: window)
+            return pixelColor(
+                of: image, atX: Int((image.size.width - MediaStage.size.width) / 2 * image.scale) + 8,
+                y: Int((image.size.height - MediaStage.size.height) / 2 * image.scale) + 8)
+        }
+        #expect(await waitUntilMedia { corner().map { colorsNearly($0, .red, tolerance: 0.1) } ?? false }, "the thumbnail shows")
 
+        // With a thumbnail the engine's wait spinner (1 s after the failure) is the only one that can come.
+        #expect(await waitUntilMedia(timeout: 6) { stageCentreHolds(window, otherThan: .red) }, "the spinner shows over the thumbnail")
+        #expect(failures.value == 0)
         #expect(recorder.all.isEmpty)
+        #expect(corner().map { colorsNearly($0, .red, tolerance: 0.1) } == true, "the thumbnail stays, no failed box over it")
     }
 
     @Test("an unresolved URL reports invalid_url without fetching")

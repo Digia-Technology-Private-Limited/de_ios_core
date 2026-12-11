@@ -55,7 +55,10 @@ let mediaVideoBackdrop = Color(red: 0x1A / 255, green: 0x1A / 255, blue: 0x1A / 
 /// the video can't load (or the URL is unusable) it shows the "Video couldn't be loaded." box (the
 /// white warning triangle above the text on the dark ground), and reports health once:
 /// `invalid_url`, `http_4xx` or `decode`.
-/// A network failure, a timeout or a 5xx reports nothing. Never throws from the render path.
+/// A network failure, a timeout or a 5xx reports nothing and draws no box: the video keeps its
+/// still (or the dark ground) and its last frame, the engine raises the spinner over it after 1 s,
+/// and it plays when the network is back, before its first frame as after it. Never throws from
+/// the render path.
 ///
 /// The player always comes from the pool (`MediaServices.videoPool`, OD-15), at `poolPriority`.
 /// With a `playerKey`, a remount under the same key and URL resumes where it was. Without one the
@@ -74,9 +77,10 @@ let mediaVideoBackdrop = Color(red: 0x1A / 255, green: 0x1A / 255, blue: 0x1A / 
 /// before the first frame.
 ///
 /// `bare` draws no ground of its own (no backdrop, no ground after the first frame) and no
-/// spinner before the first frame: the caller owns what shows around and behind the video, as on
-/// Android. Past it the spinner shows over the last frame while the video waits for data, here and
-/// everywhere but with `showControls`, whose AVKit controls have their own. The PIP window
+/// loading spinner before the first frame: the caller owns what shows around and behind the video,
+/// as on Android. The engine's wait spinner shows over the still and the last frame while the video
+/// waits for the network, and over the last frame while it waits for data, here and everywhere but
+/// past the first frame with `showControls`, whose AVKit controls have their own. The PIP window
 /// and a rail tile pass it, so the window's own background or the tile's still shows through
 /// (OD-20, OD-18). A thumbnail or BlurHash given to the video still draws until the first frame.
 ///
@@ -130,6 +134,10 @@ struct MediaVideo: View {
     /// Bumped by a surface that shows a video again after its player was taken (the PIP's tap,
     /// expand or play): a still borrows again and plays.
     var showAgain: Int = 0
+    /// A surface's own still, drawn over the player until the surface stops passing it (a story
+    /// page's authored thumbnail, until its first frame). It counts as a still, and sits under the
+    /// spinner, so a network wait shows the spinner over it.
+    var cover: AnyView? = nil
     var startMs: Int64? = nil
     var onFirstFrame: (() -> Void)? = nil
     var onReady: ((DigiaVideoPlayer) -> Void)? = nil
@@ -163,7 +171,7 @@ struct MediaVideo: View {
         VideoShowingSpec(
             url: url, key: key, priority: poolPriority, loop: loop, muted: muted, volume: volume,
             autoplay: autoplay, replaceOnDecoderBusy: replaceOnDecoderBusy, startMs: startMs,
-            hasStill: bare || MediaVideoStill.canShow(thumbnailUrl: thumbnailUrl, blurHash: blurHash))
+            hasStill: bare || cover != nil || MediaVideoStill.canShow(thumbnailUrl: thumbnailUrl, blurHash: blurHash))
     }
 
     @ViewBuilder
@@ -277,8 +285,11 @@ private struct MediaVideoContent: View {
                     playerView(player)
                         .opacity(showing.firstFrameShown && (video.bare || layerReady) ? 1 : 0)
                 }
-                // Past the first frame the engine also raises it while the video waits for data (a
-                // stall): AVKit's controls have their own loading indicator, so a second one is not drawn.
+                if let cover = video.cover { cover }
+                // The engine also raises it while the video waits for the network, before its first
+                // frame too, and past the first frame while it waits for data (a stall): AVKit's
+                // controls have their own loading indicator, so a second one is not drawn past the
+                // first frame.
                 if showing.showSpinner, !(video.showControls && showing.firstFrameShown) {
                     ProgressView()
                         .progressViewStyle(.circular)
