@@ -56,6 +56,7 @@ struct StoryViewerTests {
     @Test("a video page that fails shows its still for its own time, then moves on")
     func failedVideoRunsItsOwnTime() {
         var clock = StoryPageClock(isVideo: true, duration: 3, now: 0)
+        clock.videoFirstFrame()
         #expect(run(&clock, from: 0, to: 20) == nil, "a video page waits on its playhead")
 
         clock.giveUp(now: 20)
@@ -67,12 +68,12 @@ struct StoryViewerTests {
 
     // Guards `if stallTimer.elapsed >= Self.stallLimit { giveUp(now: now) }` and the
     // `playerPlaying` gate in `StoryPageClock.tick`.
-    @Test("a video page whose playhead stalls is given up on, but not while it buffers or is paused")
+    @Test("a video page whose playhead stalls is given up on, but not while it is paused")
     func stalledVideoGivesUp() {
         var clock = StoryPageClock(isVideo: true, duration: 2, now: 0)
         clock.videoFirstFrame()
         clock.videoMoved(to: 0.1)
-        // Buffering, or paused by an audio interruption: the player is not playing.
+        // Paused by an audio interruption: the player is neither playing nor buffering.
         clock.playerPlaying = false
         _ = run(&clock, from: 0, to: 15)
         #expect(!clock.gaveUp, "a player that is not playing has not stalled")
@@ -82,6 +83,47 @@ struct StoryViewerTests {
         #expect(!clock.gaveUp)
         _ = run(&clock, from: 24.9, to: 25.1)
         #expect(clock.gaveUp, "10 s playing without the playhead moving")
+    }
+
+    // Guards `if !firstFrameShown || playerBuffering { waitTimer.tick }` and
+    // `giveUp(now: now, broken: true)` in `StoryPageClock.tick`.
+    @Test("a video page that shows no first frame within its page time is given up on, then skipped")
+    func videoThatNeverStartsIsSkipped() {
+        var clock = StoryPageClock(isVideo: true, duration: 3, now: 0)
+        #expect(run(&clock, from: 0, to: 2.8) == nil)
+        #expect(!clock.gaveUp, "still inside the page's time")
+
+        #expect(run(&clock, from: 2.8, to: 3.2) == nil, "given up, not yet over")
+        #expect(clock.gaveUp)
+        #expect(clock.broken, "it is moved past like a video that failed for good")
+
+        let ended = run(&clock, from: 3.2, to: 4)
+        #expect(ended.map { (3.4...3.8).contains($0) } == true, "0.5 s after it was given up, not another 3 s")
+    }
+
+    // Guards `waitTimer.reset()` and `waitTimer.tick(now: now, running: running)` in
+    // `StoryPageClock.tick`.
+    @Test("a video page that buffers for its page time is given up on; a held or recovered stretch does not count")
+    func bufferingVideoIsGivenUpOnlyForAWholeStretch() {
+        var clock = StoryPageClock(isVideo: true, duration: 3, now: 0)
+        clock.videoFirstFrame()
+        clock.videoMoved(to: 0.1)
+
+        clock.playerBuffering = true
+        _ = run(&clock, from: 0, to: 2)
+        clock.playerBuffering = false
+        _ = run(&clock, from: 2, to: 3)
+        clock.playerBuffering = true
+        _ = run(&clock, from: 3, to: 5)
+        #expect(!clock.gaveUp, "two 2 s stretches are not one 3 s stretch")
+
+        _ = run(&clock, from: 5, to: 105, running: false)
+        #expect(!clock.gaveUp, "a held page is not waiting")
+
+        _ = run(&clock, from: 105, to: 105.8)
+        #expect(!clock.gaveUp)
+        _ = run(&clock, from: 105.8, to: 106.4)
+        #expect(clock.gaveUp, "3 s of buffering, counted around the hold")
     }
 
     // Guards `let ms = item?.duration ?? defaultMs` in `storyPageDurationSeconds`.
