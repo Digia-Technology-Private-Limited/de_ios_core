@@ -338,6 +338,13 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     /// observer, pausing/resuming the floater's video when the app backgrounds.
     private var appBackgroundObserver: NSObjectProtocol?
     private var appForegroundObserver: NSObjectProtocol?
+    /// AV-09: the PiP pauses the moment the app resigns active (App Switcher, Control
+    /// Center, a call banner) — as StoryViewer, StoryRail, Canvas and Nudge do — rather
+    /// than only once it reaches the background, and plays again when the app is active.
+    /// `setAppForegrounded` is idempotent, so the background/foreground pair that follows
+    /// a full trip neither loses nor repeats the resume.
+    private var appResignActiveObserver: NSObjectProtocol?
+    private var appBecomeActiveObserver: NSObjectProtocol?
 
     /// Whether the floating "Digia" debug bubble is shown. See
     /// `DigiaDebugOverlayController`.
@@ -514,6 +521,24 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
                 self?.coordinator.noteAppEnteredForeground()
                 self?.dwellTracker.resume()
                 self?.appWillEnterForeground()
+            }
+        }
+        appResignActiveObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.willResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.floaterOrchestrator.setAppForegrounded(false)
+            }
+        }
+        appBecomeActiveObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.floaterOrchestrator.setAppForegrounded(true)
             }
         }
     }
