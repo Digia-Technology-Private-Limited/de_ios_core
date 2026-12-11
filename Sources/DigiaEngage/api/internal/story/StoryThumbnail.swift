@@ -332,10 +332,12 @@ private struct StoryThumbnailVideo: View {
                 // Buffering is not a stall, but it does not hold the turn longer than the card's
                 // time: the engine's own give-up on a stall is not relied on.
                 if player.storyWaitingForData {
-                    let since = bufferingSince ?? now
+                    // On the story timers' clock, as `waitThenHandOver` waits: the card's time.
+                    let storyNow = StoryPageTimer.clock
+                    let since = bufferingSince ?? storyNow
                     bufferingSince = since
                     let waitMs = storyThumbnailFailureWaitMs(item, fallbackDurationMs: fallbackDurationMs)
-                    if waitMs > 0, now - since >= TimeInterval(waitMs) / 1_000 {
+                    if waitMs > 0, storyNow - since >= TimeInterval(waitMs) / 1_000 {
                         stopDriver()
                         onWindowCompleted()
                         return
