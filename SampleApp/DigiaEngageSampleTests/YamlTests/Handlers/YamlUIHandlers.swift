@@ -867,6 +867,7 @@ private func pointOnScreen(_ point: String, in window: UIWindow) throws -> CGPoi
     // mirroring `PipGoldenTests.holdLottie`.
     holdYamlLottie(in: window)
     var image = ComponentTestHost.renderImage(of: window)
+    if world.isSplashTest { image = splashGoldenImage(world, host: window, settled: false) }
     if let campaign {
         image = try cropToCampaign(world, campaign, image, window)
     }
@@ -894,6 +895,7 @@ private func pointOnScreen(_ point: String, in window: UIWindow) throws -> CGPoi
         ComponentTestHost.drainRunLoop(for: 0.35)
         holdYamlLottie(in: window)
         image = ComponentTestHost.settledImage(of: window)
+        if world.isSplashTest { image = splashGoldenImage(world, host: window, settled: true) }
         if let campaign {
             image = try cropToCampaign(world, campaign, image, window)
         }
@@ -923,6 +925,7 @@ private func pointOnScreen(_ point: String, in window: UIWindow) throws -> CGPoi
         ComponentTestHost.drainRunLoop(for: 0.35)
         holdYamlLottie(in: window)
         image = ComponentTestHost.settledImage(of: window)
+        if world.isSplashTest { image = splashGoldenImage(world, host: window, settled: true) }
         if let campaign {
             image = try cropToCampaign(world, campaign, image, window)
         }
