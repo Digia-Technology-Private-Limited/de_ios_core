@@ -158,6 +158,10 @@ struct StoryVideoSurface: View {
                 bare: bare,
                 playerKey: poolKey,
                 poolPriority: priority,
+                // The thumbnail covers the player until its first frame, under the engine's spinner:
+                // a video waiting for the network shows the spinner over it.
+                cover: !bare && !firstFrameShown && item.thumbnail != nil
+                    ? AnyView(StoryThumbnailStill(item: item, fitOverride: stillFit)) : nil,
                 startMs: startMs,
                 onFirstFrame: { firstFrameShown = true },
                 onReady: onReady,
@@ -173,7 +177,7 @@ struct StoryVideoSurface: View {
                 onFailureUnrecoverable: onFailureUnrecoverable,
                 onMutedByOther: onMutedByOther
             )
-            if failed || (!bare && !firstFrameShown && item.thumbnail != nil) {
+            if failed {
                 StoryThumbnailStill(item: item, fitOverride: stillFit)
             }
         }

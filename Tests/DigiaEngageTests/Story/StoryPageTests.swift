@@ -78,7 +78,7 @@ struct StoryPageTests {
             onReady: { _ in }, onEnded: {}, onFailure: onFailure, onLost: {})
     }
 
-    // Guards `item.thumbnail != nil` in the still overlay of `StoryVideoSurface`: with no
+    // Guards `item.thumbnail != nil` in the `cover` of `StoryVideoSurface`: with no
     // thumbnail nothing covers `MediaVideo`, so its spinner shows once 400 ms pass with no frame.
     @Test("a video page with nothing to show draws the spinner once the delay passes")
     func videoPageSpinner() async {
@@ -96,7 +96,29 @@ struct StoryPageTests {
         MediaOrigin.release(video)
     }
 
-    // Guards `failed ||` in the still overlay of `StoryVideoSurface`, which covers `MediaVideo`'s
+    // Guards `cover` in `StoryVideoSurface`: the authored thumbnail sits under `MediaVideo`'s spinner, not over
+    // it, so a page whose video waits for the network (no failure, no box) shows the spinner over its thumbnail.
+    @Test("a video page waiting for the network draws the spinner over its authored thumbnail")
+    func videoPageSpinnerOverItsThumbnail() async {
+        install()
+        defer { MediaOrigin.end() }
+        let video = MediaOrigin.url("story-offline.mp4")
+        MediaOrigin.set(.fail(.notConnectedToInternet), for: video)
+        let recorder = HealthRecorder()
+        let failures = CallCount()
+
+        var item = StoryItemConfig(type: .video, url: video.absoluteString, duration: nil)
+        item.thumbnail = .color("#FF0000")
+        let window = MediaStage.mount(page(item, onFailure: { failures.value += 1 }))
+        defer { ComponentTestHost.unmount(window) }
+        #expect(await waitUntilMedia { !MediaOrigin.requests(for: video).isEmpty })
+
+        #expect(await waitUntilMedia(timeout: 6) { stageCentreHolds(window, otherThan: .red) }, "the spinner shows over the thumbnail")
+        #expect(failures.value == 0)
+        #expect(recorder.all.isEmpty)
+    }
+
+    // Guards `if failed` in the still overlay of `StoryVideoSurface`, which covers `MediaVideo`'s
     // failed box.
     @Test("a video page that cannot load shows its still and reports health, not the failed box")
     func failedVideoPageShowsItsStill() async {
