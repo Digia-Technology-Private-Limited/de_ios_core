@@ -93,7 +93,11 @@ let mediaVideoBackdrop = Color(red: 0x1A / 255, green: 0x1A / 255, blue: 0x1A / 
 /// scrolled fully out of its window or out of a clipping ancestor (a host's ScrollView keeps an
 /// off-screen video mounted, so `onDisappear` never comes), or taken out of the window. Seen again,
 /// it plays on from the same place only if it was playing, as with `pausesInBackground`. Canvas and
-/// nudge video pass it.
+/// nudge video pass it. It also pauses while a Digia surface covers the video (a nudge, survey,
+/// guide, game, story viewer or the expanded PiP, `MediaCoverState`) unless the video is drawn
+/// inside that surface (`mediaCoverExempt`), and while a screen is presented over the video's
+/// controller (a host sheet, full-screen cover, alert or modal, AV-17b). When the cover leaves it
+/// plays on only if it was playing: a user's pause stays.
 ///
 /// Callbacks (the same set on every stack): `onFirstFrame` once per opened URL (again after a
 /// handover to a new holder), `onEnded` when playback reaches the end and isn't looping,
@@ -258,6 +262,10 @@ private struct MediaVideoContent: View {
     @State private var inactive = false
     /// The view cannot be seen though it is mounted (`pausesWhenHidden`).
     @State private var hidden = false
+    /// A screen is presented over the view's controller (`pausesWhenHidden`).
+    @State private var underPresented = false
+    @ObservedObject private var coverState = MediaCoverState.shared
+    @Environment(\.mediaCoverExempt) private var coverExempt
     /// The player's layer (or the controller) has a frame to draw. The OS drops it when the app
     /// goes to the background, and it is empty again for a moment after the app returns.
     @State private var layerReady = false
@@ -304,12 +312,19 @@ private struct MediaVideoContent: View {
         .clipped()
         .background {
             if video.pausesWhenHidden {
-                MediaVisibilityProbe { visible in
-                    hidden = !visible
-                    applyRunState()
+                ZStack {
+                    MediaVisibilityProbe { visible in
+                        hidden = !visible
+                        applyRunState()
+                    }
+                    MediaHostCoverProbe { covered in
+                        underPresented = covered
+                        applyRunState()
+                    }
                 }
             }
         }
+        .onChange(of: digiaCovered) { _ in applyRunState() }
         .onAppear { showing.show(video.spec(url: video.url, key: video.playerKey)) }
         .onDisappear { showing.close() }
         // The new spec comes in the argument: the closure may still see the old properties.
@@ -340,7 +355,13 @@ private struct MediaVideoContent: View {
     /// The showing runs only while the app is active and the view can be seen: it pauses what
     /// wants to play and later resumes only that (`VideoShowing.setAppActive`).
     private func applyRunState() {
-        showing.setAppActive(!inactive && !hidden)
+        let obscured = video.pausesWhenHidden && (underPresented || digiaCovered)
+        showing.setAppActive(!inactive && !hidden && !obscured)
+    }
+
+    /// A Digia surface the video is not drawn inside covers it (`pausesWhenHidden`).
+    private var digiaCovered: Bool {
+        video.pausesWhenHidden && coverState.covered(exempt: coverExempt)
     }
 
     /// Keeps the latest closures, so a parent passing new ones for the same URL is heard. Only a
@@ -380,7 +401,7 @@ private struct MediaVideoContent: View {
     }
 }
 
-/// Tells whether its view can be seen: in a window, and not scrolled fully out of the window or out
+/// Tells whether its view can be seen (`MediaHostCoverProbe` reports a screen presented over it): in a window, and not scrolled fully out of the window or out
 /// of a clipping ancestor. Checked when an ancestor scroll view scrolls (KVO on `contentOffset`),
 /// when the view moves to or from a window, and on its layout; only a change is reported. No timer
 /// and no display link.

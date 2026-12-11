@@ -33,6 +33,8 @@ public struct DigiaHost<Content: View>: View {
             // Above the floaters (3): a guide may show over a collapsed floater
             // (surface rule), and must be drawn over it like a nudge or survey.
             GuideOverlayView()
+                // A video drawn inside a guide, nudge or survey is not paused by its own cover (AV-17b).
+                .mediaCoverExempt(.nudge)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .zIndex(3.5)
                 .shownIf(drawsOverlays)
@@ -56,6 +58,7 @@ public struct DigiaHost<Content: View>: View {
             // everything else here, so there's no second boundary for that
             // dispatch to disagree with itself across.
             FloaterOverlayView()
+                .mediaCoverExempt(.expandedPip)
                 .zIndex(3)
                 .shownIf(drawsOverlays)
 
@@ -66,10 +69,12 @@ public struct DigiaHost<Content: View>: View {
                 .shownIf(drawsOverlays)
 
             NudgeOverlayView()
+                .mediaCoverExempt(.nudge)
                 .zIndex(5)
                 .shownIf(drawsOverlays)
 
             SurveyRenderer(orchestrator: surveyOrchestrator)
+                .mediaCoverExempt(.nudge)
                 .zIndex(4)
                 .shownIf(drawsOverlays)
 
