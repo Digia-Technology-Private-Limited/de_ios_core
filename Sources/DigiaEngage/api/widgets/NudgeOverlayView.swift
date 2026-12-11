@@ -147,12 +147,16 @@ private struct NudgeCoverContent: View {
     let nudge: DigiaNudgePresentation
 
     var body: some View {
-        if nudge.config.surface.isFullScreen {
-            NudgeFullScreenView(presentation: nudge)
-                .interactiveDismissDisabled()
-        } else {
-            NudgeSheetView(presentation: nudge)
+        Group {
+            if nudge.config.surface.isFullScreen {
+                NudgeFullScreenView(presentation: nudge)
+                    .interactiveDismissDisabled()
+            } else {
+                NudgeSheetView(presentation: nudge)
+            }
         }
+        // A presentation may not inherit the host's environment: its videos are inside the nudge.
+        .mediaCoverExempt(.nudge)
     }
 }
 

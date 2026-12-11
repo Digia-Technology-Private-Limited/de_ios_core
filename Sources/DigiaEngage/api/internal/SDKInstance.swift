@@ -577,6 +577,17 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         floaterOrchestrator.setObscured(pipCovered)
         // The story floater's own story viewer is not a cover over it.
         floaterStoryOrchestrator.setObscured(campaignCover)
+        // Inline canvas, nudge and story rail videos pause under these (AV-17b).
+        var mediaCovers = Set<MediaCoverKind>()
+        if controller.activeNudge != nil || surveyOrchestrator.state != nil || guideOrchestrator.state != nil {
+            mediaCovers.insert(.nudge)
+        }
+        if controller.gameOpen { mediaCovers.insert(.game) }
+        if controller.activeStoryOverlay != nil || floaterStoryOrchestrator.storyOverlayActive {
+            mediaCovers.insert(.story)
+        }
+        if pipShowing, floaterOrchestrator.surface == .expanded { mediaCovers.insert(.expandedPip) }
+        MediaCoverState.shared.set(mediaCovers)
     }
 
     /// Whether a presented controller (other than one on its way out) sits over the
