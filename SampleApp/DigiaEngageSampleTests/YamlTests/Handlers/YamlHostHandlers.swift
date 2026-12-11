@@ -154,13 +154,18 @@ let yamlHostHandlers: [String: YamlHandler] = [
             line: world.step.line)
     }
     let frameInWindow = window.convert(frame, from: window.screen.coordinateSpace)
-    if index == 0 {
+    // A canvas story rail's card is tapped where the rail draws it: on a wide
+    // window the canvas card is capped and centred, so the slot's top-left is
+    // empty margin (as Android taps the rail's first card, not a slot offset).
+    if index == 0, let point = canvasRailCardPoint(key: key, index: 0, slotFrame: frameInWindow, in: window) {
+        try TouchSynthesizer.tap(at: point, in: window)
+    } else if index == 0 {
         try TouchSynthesizer.tap(
             at: CGPoint(x: frameInWindow.minX + 40, y: frameInWindow.minY + 40), in: window)
     } else {
         // The index-th card, laid out from the parsed card config the way the
         // hand-written card taps compute it.
-        if let point = canvasRailCardPoint(key: key, index: index, slotFrame: frameInWindow) {
+        if let point = canvasRailCardPoint(key: key, index: index, slotFrame: frameInWindow, in: window) {
             try TouchSynthesizer.tap(at: point, in: window)
             await waitForStoryViewer(world)
             return
@@ -201,25 +206,44 @@ let yamlHostHandlers: [String: YamlHandler] = [
 
 /// The centre of the index-th card of a canvas story rail in the slot, laid
 /// out from the parsed canvas the way the rail lays it out: cards as tall as
-/// the widget, `cardAspectRatio` wide, `cardSpacing` apart and at the start,
-/// scaled by slot width / canvas width. Nil when the slot holds no rail with
-/// that many cards.
-@MainActor private func canvasRailCardPoint(key: String, index: Int, slotFrame: CGRect) -> CGPoint? {
+/// the widget, `cardAspectRatio` wide, `cardSpacing` apart and at the start.
+/// Measured from the rail's own scroll view, so a canvas card capped and
+/// centred in a wide slot is hit where it draws; scaled by the rail's height
+/// over the widget's. Nil when the slot holds no rail with that many cards.
+@MainActor private func canvasRailCardPoint(key: String, index: Int, slotFrame: CGRect, in window: UIWindow) -> CGPoint? {
     guard let config = SDKInstance.shared.inlineController.getCanvasConfig(key),
           config.canvas.width > 0
     else { return nil }
     for child in config.canvas.children {
         guard case .widget(_, let rect, let widget) = child,
               case .story(_, let pages, let ratio, _, let spacing, let showRail, _, _, _) = widget,
-              showRail, pages.indices.contains(index)
+              showRail, pages.indices.contains(index), rect.height > 0,
+              let rail = railScrollFrame(in: window, within: slotFrame)
         else { continue }
-        let scale = slotFrame.width / config.canvas.width
+        let scale = rail.height / rect.height
         let width = rect.height * ratio
         return CGPoint(
-            x: slotFrame.minX + (rect.x + spacing + CGFloat(index) * (width + spacing) + width / 2) * scale,
-            y: slotFrame.minY + (rect.y + rect.height / 2) * scale)
+            x: rail.minX + (spacing + CGFloat(index) * (width + spacing) + width / 2) * scale,
+            y: rail.midY)
     }
     return nil
+}
+
+/// The window frame of the story rail's horizontal scroll view: the first
+/// scroll view lying wholly inside the slot (the host's own scroll view holds
+/// the slot, so it is never inside it).
+@MainActor private func railScrollFrame(in window: UIWindow, within slotFrame: CGRect) -> CGRect? {
+    func walk(_ view: UIView) -> CGRect? {
+        if let scroll = view as? UIScrollView, !scroll.isHidden {
+            let frame = scroll.convert(scroll.bounds, to: window)
+            if !frame.isEmpty, slotFrame.insetBy(dx: -0.5, dy: -0.5).contains(frame) { return frame }
+        }
+        for subview in view.subviews {
+            if let found = walk(subview) { return found }
+        }
+        return nil
+    }
+    return walk(window)
 }
 
 /// A real tap at the centre of the mounted slot's frame, as a user tapping
