@@ -268,7 +268,8 @@ final class YamlCanvasVideos {
 
 /// Every currently-playing story video breaks now, as the engine reports a
 /// failure of `kind` (decode, network, decoderBusy), through the SDK's
-/// test-only `MediaVideoTestFaults` seam. A step error when none is playing.
+/// test-only `MediaVideoTestFaults` seam; a network failure also leaves the
+/// player waiting for data. A step error when none is playing.
 @MainActor private func failVideo(_ world: YamlWorld, _ args: [String: Any]) async throws {
     _ = try world.sdk
     let kind: MediaVideoTestFaults.Kind
@@ -291,7 +292,14 @@ final class YamlCanvasVideos {
             actual: "none",
             line: world.step.line)
     }
+    let playing = world.storyVideos.seen.filter { !$0.gone && $0.player.rate > 0 }
     MediaVideoTestFaults.fail.send(kind)
+    // A dropped network also starves the player, as a real one waits for data:
+    // the engine holds a video past its first frame through the drop (rule 11)
+    // and the story reads the wait, not a failure.
+    if kind == .network {
+        for entry in playing { (entry.player as? YamlFakePlayer)?.stallForNetwork() }
+    }
     ComponentTestHost.drainRunLoop(for: 0.1)
     await world.settle()
 }
