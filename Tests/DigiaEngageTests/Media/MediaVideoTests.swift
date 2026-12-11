@@ -473,7 +473,7 @@ struct PlayerLayerViewAnimationTests {
         window.addSubview(view)
         let player = DigiaVideoPlayer()
         defer { player.release() }
-        view.apply(player: player, gravity: .resizeAspectFill, onReady: {})
+        view.apply(player: player, gravity: .resizeAspectFill, onReady: { _ in })
         window.layoutIfNeeded()
 
         UIView.animate(withDuration: 1) {
