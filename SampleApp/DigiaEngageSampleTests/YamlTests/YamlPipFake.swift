@@ -37,7 +37,7 @@ class YamlFakePlayer: AVPlayer {
     /// Frozen except for the play/pause flag below: the chrome shows the
     /// pause glyph and the progress stays where the seek put it.
     override var rate: Float {
-        get { playing ? 1 : 0 }
+        get { playing && !networkStalled ? 1 : 0 }
         // The engine starts a player by writing `rate` (a real player's play
         // does the same), not by calling `play()` on it.
         set { if newValue > 0 { play() } else { pause() } }
@@ -46,7 +46,23 @@ class YamlFakePlayer: AVPlayer {
     /// The engine reads `timeControlStatus`, not `rate`, to tell playing from
     /// a stall, so the fake reports the same playing flag here.
     override var timeControlStatus: AVPlayer.TimeControlStatus {
-        playing ? .playing : .paused
+        guard playing else { return .paused }
+        return networkStalled ? .waitingToPlayAtSpecifiedRate : .playing
+    }
+
+    /// The network dropped under this turn (`failVideo: network`): as a real
+    /// player does, it keeps wanting to play but waits for data — rate 0,
+    /// `timeControlStatus` waiting. Lasts for the turn: the next video on the
+    /// player (a play after a seek) loads afresh.
+    private var networkStalled = false
+
+    func stallForNetwork() {
+        guard !networkStalled else { return }
+        willChangeValue(for: \.rate)
+        willChangeValue(for: \.timeControlStatus)
+        networkStalled = true
+        didChangeValue(for: \.timeControlStatus)
+        didChangeValue(for: \.rate)
     }
 
     /// The play in flight: a real player does not report itself playing at
@@ -77,14 +93,16 @@ class YamlFakePlayer: AVPlayer {
         pendingPlay?.cancel()
         let start = DispatchWorkItem { [weak self] in
             guard let self else { return }
+            let stallEnds = self.seekedSinceLastPlay && self.networkStalled
             if self.seekedSinceLastPlay {
                 self.seekedSinceLastPlay = false
                 self.turnEpoch += 1
             }
-            guard !self.playing else { return }
+            guard !self.playing || stallEnds else { return }
             self.willChangeValue(for: \.rate)
             self.willChangeValue(for: \.timeControlStatus)
             self.playing = true
+            if stallEnds { self.networkStalled = false }
             self.didChangeValue(for: \.timeControlStatus)
             self.didChangeValue(for: \.rate)
         }
