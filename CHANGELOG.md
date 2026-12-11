@@ -2,6 +2,12 @@
 
 All notable changes to Digia Engage (iOS) are documented in this file.
 
+## [4.6.1] - 2026-12-11
+
+### Improvements
+
+- Motion sensor APIs are now accessed only by games that actually use them.
+
 ## [4.6.0] - 2026-11-26
 
 ### New Features
