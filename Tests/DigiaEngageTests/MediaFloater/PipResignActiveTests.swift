@@ -207,10 +207,13 @@ struct PipResignActiveTests {
     func obscuredPipDoesNotResume() async throws {
         var cleanups: [() -> Void] = []
         defer { cleanups.reversed().forEach { $0() } }
-        let showing = try await show([(["behavior", "pauseWhenObscured"], true)], cleanups: &cleanups)
+        let showing = try await show(cleanups: &cleanups)
         try await post(UIApplication.willResignActiveNotification, "INACTIVE", showing)
         #expect(showing.rate == 0)
-        showing.orchestrator.setObscured(true)
+        // A real cover (a game opening), so `SDKInstance.syncFloatersObscured` keeps it obscured.
+        SDKInstance.shared.controller.setGameLoading(true)
+        cleanups.append { SDKInstance.shared.controller.setGameLoading(false) }
+        try await settle(showing)
         try await post(UIApplication.didBecomeActiveNotification, "ACTIVE", showing)
         #expect(showing.rate == 0, "an obscured PiP must not resume")
     }

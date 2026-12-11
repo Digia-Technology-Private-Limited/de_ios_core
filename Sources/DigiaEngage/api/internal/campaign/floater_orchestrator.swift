@@ -185,10 +185,13 @@ final class FloaterOrchestrator: ObservableObject {
     private(set) var lottieSource: LottieAnimationSource?
 
     /// `true` while another campaign or a host modal covers the window. Playback
-    /// pauses (if configured) and visible-time accounting stops, but the floater is
+    /// pauses and visible-time accounting stops, but the floater is
     /// not dismissed. Driven by `SDKInstance.syncFloatersObscured`.
     private var obscured = false
     private var resumeAfterBackground = false
+    /// Whether the video was playing when a cover arrived, so it plays again when the
+    /// cover leaves. `false` for a video the user had paused (#442).
+    private var resumeAfterObscured = false
     private var mediaEnded = false
     private var tokenCounter: Int64 = 0
     private var moveCount = 0
@@ -285,6 +288,7 @@ final class FloaterOrchestrator: ObservableObject {
         dragFraction = nil
         muted = active.config.media.startMuted
         obscured = false
+        resumeAfterObscured = false
         closing = false
         mediaEnded = false
         moveCount = 0
@@ -690,10 +694,13 @@ final class FloaterOrchestrator: ObservableObject {
         moveCount += 1
     }
 
-    /// Marks the window covered by a modal. Playback pauses (if configured); the
-    /// campaign lives.
+    /// Marks the window covered by another campaign or a host modal. Playback pauses
+    /// unconditionally (Scenario 3A, matching Flutter and Android): a video must never
+    /// keep playing under something the user is looking at, whatever
+    /// `pauseWhenObscured` says. A video that was playing plays again when the cover
+    /// leaves; one the user had paused stays paused (#442). The campaign lives.
     func setObscured(_ value: Bool) {
-        guard let active = state, !closing, obscured != value else { return }
+        guard state != nil, !closing, obscured != value else { return }
         obscured = value
         if surface == .expanded {
             if value {
@@ -702,14 +709,18 @@ final class FloaterOrchestrator: ObservableObject {
                 expandedStartedAtMs = expandedStartedAtMs ?? now()
             }
         }
-        // Only pause when the author asked for it. A campaign that opts out keeps
-        // playing behind the modal, so audio and progress continue uninterrupted.
-        guard active.config.behavior.pauseWhenObscured else { return }
         if value {
+            resumeAfterObscured = player.map { $0.avPlayer.timeControlStatus != .paused } ?? false
             player?.pause()
-        } else if active.config.media.autoplay {
-            player?.play()
+            return
         }
+        let resume = resumeAfterObscured
+        resumeAfterObscured = false
+        // Backgrounded or resigned meanwhile: the return to the foreground resumes it.
+        if resumeAfterBackground {
+            return
+        }
+        if resume { player?.play() }
     }
 
     /// Pause/resume across app lifecycle. Never restarts from zero.
@@ -725,7 +736,11 @@ final class FloaterOrchestrator: ObservableObject {
         }
         let resume = resumeAfterBackground
         resumeAfterBackground = false
-        guard !obscured else { return }
+        // Still covered: the cover leaving resumes it instead.
+        guard !obscured else {
+            resumeAfterObscured = resumeAfterObscured || resume
+            return
+        }
         if surface == .expanded { expandedStartedAtMs = expandedStartedAtMs ?? now() }
         if resume { player?.play() }
     }
@@ -812,6 +827,7 @@ final class FloaterOrchestrator: ObservableObject {
         surface = .collapsed
         dragFraction = nil
         obscured = false
+        resumeAfterObscured = false
         closing = false
         mediaEnded = false
         expandedMs = 0
@@ -897,6 +913,7 @@ final class FloaterOrchestrator: ObservableObject {
         awaitingMedia = false
         closing = false
         obscured = false
+        resumeAfterObscured = false
         mediaEnded = false
         expandedMs = 0
         expandedStartedAtMs = nil
