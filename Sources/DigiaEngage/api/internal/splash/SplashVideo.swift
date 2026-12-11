@@ -28,6 +28,8 @@ struct SplashVideoSurface: UIViewRepresentable {
     @MainActor
     final class Coordinator {
         var player: SplashVideoPlayer?
+        var lifecycle: SplashLifecyclePause?
+        var lifecycleRelay: SplashLifecycleRelay?
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -43,6 +45,12 @@ struct SplashVideoSurface: UIViewRepresentable {
         let failure = onFailure
         player.onFailed = { failure($0) }
         context.coordinator.player = player
+        // AV-12b: pause on willResignActive, resume on didBecomeActive unless ended/failed/closed.
+        let lifecycle = SplashLifecyclePause(player: player.videoPlayer)
+        let relay = SplashLifecycleRelay(pause: lifecycle)
+        player.videoPlayer.add(observer: relay)
+        context.coordinator.lifecycle = lifecycle
+        context.coordinator.lifecycleRelay = relay
         player.play(url: url, loop: loop)
         return view
     }
@@ -52,6 +60,10 @@ struct SplashVideoSurface: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ view: SplashPlayerView, coordinator: Coordinator) {
+        coordinator.lifecycle?.stop()
+        coordinator.lifecycle = nil
+        if let relay = coordinator.lifecycleRelay { coordinator.player?.videoPlayer.remove(observer: relay) }
+        coordinator.lifecycleRelay = nil
         coordinator.player?.release()
         coordinator.player = nil
         view.videoLayer?.removeFromSuperlayer()
