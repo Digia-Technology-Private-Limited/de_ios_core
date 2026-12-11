@@ -283,6 +283,7 @@ private struct FloaterSessionView: View {
                         media: config.media,
                         videoPlayerKey: floaterVideoPlayerKey(state),
                         videoShowAgain: orchestrator.videoShowAgain,
+                videoPlayRequested: orchestrator.videoPlayRequested,
                         muted: orchestrator.muted,
                         cover: !expanded || config.expanded.cover,
                         resolvedUrl: state.resolvedMediaUrl,
