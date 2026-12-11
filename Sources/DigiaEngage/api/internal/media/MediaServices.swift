@@ -32,6 +32,10 @@ struct MediaServices: Sendable {
             releaseItem: { loader.cancelLoading(for: $0) },
             log: { mediaServicesLog.d($0) })
         pool.observeMemoryPressure()
+        #if DEBUG
+        // A host's debug screen (the MediaHub Video Debug) reads the process pool and cache here.
+        VideoEngineDebug.register(pool: pool, store: MediaRangeCacheStore.shared())
+        #endif
         return MediaServices(
             reportHealth: { campaignKey, kind, cause in
                 reportMediaLoadFailed(kind, cause: cause, campaignKey: campaignKey)
