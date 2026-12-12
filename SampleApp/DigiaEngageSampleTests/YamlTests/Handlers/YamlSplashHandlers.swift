@@ -742,6 +742,18 @@ func restoreSplashProcess(_ world: YamlWorld) {
     splash.hiddenWindows = []
     splash.deferredInitialize = nil
     splash.sceneDown = false
+    // A host that declared only landscape (`hostOrientations`) rotated the real scene; the process is gone,
+    // so the scene goes back to portrait. Left sideways, the next test's 390x844 window is taller than the
+    // screen and every touch below its height lands off-screen. UIKit ignores touches until the rotation's
+    // transition ends, which needs the main actor this teardown holds, so `settle` waits for that part.
+    for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+    where scene.interfaceOrientation != .portrait {
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) { _ in }
+        let until = Date().addingTimeInterval(2)
+        while scene.interfaceOrientation != .portrait && Date() < until {
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.02))
+        }
+    }
 }
 
 /// Hides every window that is not the test's own, so the splash (and the app UI check of the fallback install)

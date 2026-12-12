@@ -792,6 +792,9 @@ final class YamlWorld {
         // A survey's scene crossfade runs on a display link, not a CA
         // animation; a tap before it ends can miss the incoming page.
         if CanvasSurveyTransitionClock.running > 0 { return true }
+        // UIKit drops every touch while a scene rotation runs (a splash teardown turns the scene back to
+        // portrait), and the rotation can only end while the main actor is free, as it is here.
+        if UIApplication.shared.isIgnoringInteractionEvents { return true }
         if let services = SDKInstance.shared.services {
             if services.analyticsService?.isDispatching == true { return true }
             if services.appEventsService?.isDispatching == true { return true }
