@@ -66,7 +66,7 @@ public final class DigiaSplash {
             // No splash on this OS, so the phase is over from the start.
             if let handler, !legacyNotified {
                 legacyNotified = true
-                handler()
+                SplashController.onNextMainTurn(handler)
             }
             return
         }
