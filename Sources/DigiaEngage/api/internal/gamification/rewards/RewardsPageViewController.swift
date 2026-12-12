@@ -161,7 +161,18 @@ final class RewardsPageViewController: UIViewController, WKNavigationDelegate, W
         closeButton.addAction(UIAction { [weak self] _ in self?.closePage() }, for: .touchUpInside)
         observe()
         claimGameLayer()
+        // Floater media is owned by orchestrators, so the cover does not stop it.
+        SDKInstance.shared.rewardsPageOpen = true
         startLoad()
+    }
+
+    deinit {
+        // Backstop for a page the host removed without a dismissal (a replaced root, say), so
+        // `tearDown` never ran: the floaters must not stay paused for the rest of the session.
+        // `current` is weak, so it is nil here unless a newer page has opened since.
+        Task { @MainActor in
+            if RewardsPageViewController.current == nil { SDKInstance.shared.rewardsPageOpen = false }
+        }
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -284,6 +295,7 @@ final class RewardsPageViewController: UIViewController, WKNavigationDelegate, W
         gameHost = nil
         if let layerToken { GameLayerOwner.release(layerToken) }
         layerToken = nil
+        SDKInstance.shared.rewardsPageOpen = false
         // A game still open falls back to the root cover: have it re-read the gate.
         SDKInstance.shared.controller.objectWillChange.send()
         if Self.current === self { Self.current = nil }

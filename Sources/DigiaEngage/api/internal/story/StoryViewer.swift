@@ -384,6 +384,9 @@ struct StoryViewerEntry {
     /// What a video page's letterbox shows after the first frame: black, but the inline story
     /// passes #1A1A1A as on `main` (OD-18).
     var videoGroundAfterFirstFrame: Color = .black
+    /// Holds playback (video and page time) while true, e.g. under the rewards page; clearing it
+    /// resumes where the story left off.
+    var hold = false
 }
 
 // MARK: - Viewer
@@ -437,7 +440,7 @@ struct StoryViewer<Chrome: View>: View {
         )
     }
 
-    private var running: Bool { applicationActive && !held }
+    private var running: Bool { applicationActive && !held && !entry.hold }
 
     var body: some View {
         GeometryReader { proxy in

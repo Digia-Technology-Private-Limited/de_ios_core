@@ -829,6 +829,9 @@ struct CanvasStoryViewer: View {
     var safeAreaInsets = EdgeInsets()
     /// The rail card's player, when a playing card was tapped.
     var handover: StoryHandover? = nil
+    /// Holds playback (video and progress) while true, e.g. under the rewards page; clearing it
+    /// resumes where the story left off.
+    var hold = false
 
     @Environment(\.canvasInteractions) private var reportInteraction
 
@@ -863,7 +866,8 @@ struct CanvasStoryViewer: View {
             tapLayout: .halves,
             navigationEnabled: showsOverlays,
             reportsCompletionOnLoop: true,
-            dismissesOnDisappear: false
+            dismissesOnDisappear: false,
+            hold: hold
         )) { context in
             if pages.indices.contains(context.index) {
                 CanvasStoryPage(
