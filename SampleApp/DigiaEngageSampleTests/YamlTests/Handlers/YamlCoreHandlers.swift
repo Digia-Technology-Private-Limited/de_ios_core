@@ -18,7 +18,8 @@ let yamlCoreHandlers: [String: YamlHandler] = [
 /// same storage.
 @MainActor private func launchApp(_ world: YamlWorld, _ args: [String: Any]) async throws {
     let host = args["host"] as? String ?? "plain"
-    if host != "plain" && host != "phone" && host != "tablet" && host != "none" {
+    let sidewaysPhone = host == "phoneLandscape" && world.isSplashTest
+    if host != "plain" && host != "phone" && host != "tablet" && host != "none" && !sidewaysPhone {
         throw YamlTestFailure(
             "unknown host \"\(host)\"",
             expected: "plain, phone, tablet or none (no DigiaHost: nothing draws the SDK)",
@@ -39,9 +40,11 @@ let yamlCoreHandlers: [String: YamlHandler] = [
             expected: "fake or real",
             line: world.step.line)
     }
+    // Splash tests only: the arguments that change this launch's splash.
+    try noteSplashLaunchArgs(world, args)
     try await world.bootForTest(
         clearState: args["clearState"] as? Bool ?? false,
-        mountPhone: host == "phone",
+        mountPhone: host == "phone" || sidewaysPhone,
         mountTablet: host == "tablet",
         mountHost: host != "none",
         background: args["background"] as? Bool ?? false,

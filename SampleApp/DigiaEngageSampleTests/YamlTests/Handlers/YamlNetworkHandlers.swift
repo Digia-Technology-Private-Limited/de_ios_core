@@ -26,18 +26,35 @@ let yamlNetworkHandlers: [String: YamlHandler] = [
     world.network.serverTimeMs = ms
 }
 
-/// Missing Test Kit media fails as the server would instead of a stand-in
-/// (failMissing), so a campaign whose media cannot be had is never shown.
-/// Callable before launchApp. Turns off the image stub's strawberry stand-in
-/// for missing Test Kit files, so they 404; cleared in tearDown.
+/// How the media the SDK downloads is answered. Each call sets all of it: an argument left out is back at its
+/// default, so `mockMedia: { failMissing: false }` resets everything.
+///
+/// failMissing: missing Test Kit media fails as the server would instead of a stand-in, so a campaign whose media
+/// cannot be had is never shown. Callable before launchApp. Turns off the image stub's strawberry stand-in for
+/// missing Test Kit files, so they 404; cleared in tearDown. The other three arguments (transport, serveAnyHost,
+/// rules) shape the launch splash's downloads, in splash tests only.
 @MainActor private func mockMedia(_ world: YamlWorld, _ args: [String: Any]) async throws {
-    guard args["failMissing"] as? Bool == true else {
-        throw YamlTestFailure(
-            "mockMedia: nothing to do",
-            expected: "mockMedia: { failMissing: true }",
-            line: world.step.line)
+    let splashOnly = ["transport", "serveAnyHost", "rules"]
+    if let key = splashOnly.first(where: { args[$0] != nil }) {
+        try requireSplashTest(world, "mockMedia \(key)")
     }
-    YamlImageStubLoader.failMissing = true
+    YamlImageStubLoader.failMissing = args["failMissing"] as? Bool ?? false
+    if world.isSplashTest { try await configureSplashMedia(world, args) }
+}
+
+/// A splash test's `{{SPLASH_DIR}}` in a campaign JSON: the `file:` URL of the folder the splash cache keeps its
+/// media in (the one `seedSplashFiles` writes to), with no trailing slash.
+@MainActor private func resolveSplashDir(_ world: YamlWorld, _ value: Any) -> Any {
+    guard world.isSplashTest, let root = SplashStore.defaultRoot else { return value }
+    let media = root.appendingPathComponent("assets", isDirectory: true).absoluteString
+    let dir = media.hasSuffix("/") ? String(media.dropLast()) : media
+    func walk(_ node: Any) -> Any {
+        if let text = node as? String { return text.replacingOccurrences(of: "{{SPLASH_DIR}}", with: dir) }
+        if let map = node as? [String: Any] { return map.mapValues(walk) }
+        if let list = node as? [Any] { return list.map(walk) }
+        return node
+    }
+    return walk(value)
 }
 
 @MainActor private func mock(_ world: YamlWorld, _ args: [String: Any], once: Bool) async throws {
@@ -51,7 +68,7 @@ let yamlNetworkHandlers: [String: YamlHandler] = [
                 expected: "mockApi: { endpoint: getCampaigns, campaigns: [...] }",
                 line: world.step.line)
         }
-        args["body"] = try composeCampaigns(world, items as? [Any] ?? [])
+        args["body"] = resolveSplashDir(world, try composeCampaigns(world, items as? [Any] ?? []))
     }
     let hang = args["hang"] as? Bool ?? false
     let fail = args["fail"]
@@ -85,6 +102,17 @@ let yamlNetworkHandlers: [String: YamlHandler] = [
 
 /// Answers every request held on the endpoint, then stops holding it.
 @MainActor private func release(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    // The endpoint `media` (splash tests only) is the splash media downloads a `mockMedia` rule `hang` holds.
+    if args["endpoint"] as? String == "media" {
+        try requireSplashTest(world, "releaseApi media")
+        guard world.splash.media.release() else {
+            throw YamlTestFailure(
+                "no media download is held", expected: "a mockMedia rule with hang: true and a download that met it",
+                line: world.step.line)
+        }
+        await world.settle()
+        return
+    }
     let endpoint = try endpointName(world, args["endpoint"])
     let answered = args["body"] != nil || args["fail"] != nil
     let rule = answered ? try reply(world, endpoint: endpoint, args: args)

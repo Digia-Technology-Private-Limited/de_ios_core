@@ -16,9 +16,11 @@ struct SplashConfig: Equatable {
     /// `container.safeAreaMode`. `none`, `insetContent` or `insetSurface`; missing or unknown is `.none` (full bleed).
     var safeAreaMode: BottomSafeAreaMode = .none
 
-    /// The fixed full-screen surface the canvas draws in: no close control, no barrier.
+    /// The fixed full-screen surface the canvas draws in: no close control, no barrier, and the
+    /// splash's own `safeAreaMode` (the canvas fits inside the safe area in the inset modes).
     var surface: NudgeSurface {
-        NudgeSurface.fromJson(["displayType": "full_screen"], canvasMode: true)
+        NudgeSurface.fromJson(
+            ["displayType": "full_screen", "safeAreaMode": safeAreaMode.rawValue], canvasMode: true)
     }
 
     /// Nil when the canvas is missing or unreadable: the campaign is dropped, the others still load.

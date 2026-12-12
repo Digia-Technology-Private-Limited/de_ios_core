@@ -85,7 +85,10 @@ internal func floaterStoryWindowWidth(
 /// Scale of a full-screen canvas. A phone covers the viewport with it. On a
 /// large screen covering upscales the design far past its authored size and
 /// crops it, so it is fitted whole at the dialog's cap and centred on its
-/// full-bleed background. Mirrors Android's `fullScreenCanvasScale`.
+/// full-bleed background. `insetSafeArea` (the `insetContent` and
+/// `insetSurface` modes) fits it whole inside the safe area on a phone too, so
+/// the system bars cut off nothing authored. Mirrors Android's
+/// `fullScreenCanvasScale`.
 ///
 /// Degrades to covering the viewport when the inputs are degenerate rather
 /// than returning a non-positive scale (a render path must never vanish).
@@ -95,7 +98,8 @@ internal func fullScreenCanvasScale(
     viewportScale: CGFloat,
     availableWidth: CGFloat,
     availableHeight: CGFloat,
-    largeScreen: Bool
+    largeScreen: Bool,
+    insetSafeArea: Bool = false
 ) -> CGFloat {
     func coverFallback() -> CGFloat {
         max(
@@ -111,7 +115,7 @@ internal func fullScreenCanvasScale(
     let widthFit = availableWidth / max(authoredWidth * designScale, 1)
     let heightFit = availableHeight / max(authoredHeight * designScale, 1)
     let result: CGFloat
-    if largeScreen {
+    if largeScreen || insetSafeArea {
         result = designScale * min(1, widthFit, heightFit)
     } else {
         result = designScale * max(widthFit, heightFit)

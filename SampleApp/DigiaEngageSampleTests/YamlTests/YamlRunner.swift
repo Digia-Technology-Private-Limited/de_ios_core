@@ -44,6 +44,8 @@ private func runSteps(
     handlers: [String: YamlHandler]
 ) async {
     let world = YamlWorld(yamlDir: yamlDir)
+    world.contract = contract
+    world.handlers = handlers
     let stem = test.path.split(separator: "/").last.map(String.init) ?? test.path
     world.testStem = stem.hasSuffix(".yaml") ? String(stem.dropLast(5)) : stem
     defer { world.tearDown() }

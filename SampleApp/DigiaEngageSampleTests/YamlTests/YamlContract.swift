@@ -95,7 +95,7 @@ struct YamlCommandSpec {
         case "map": value is [String: Any]
         case "list": value is [Any]
         case "json": true
-        case "duration": (value is String && YamlCommandSpec.durationPattern
+        case "duration": (value is String && durationRegex
             .firstMatch(in: value as! String, range: NSRange(
                 (value as! String).startIndex..., in: value as! String)) != nil) || value is Int
         default: false
@@ -125,6 +125,12 @@ struct YamlCommandSpec {
     }
 
     private static let durationPattern = try! NSRegularExpression(pattern: #"^\d+(ms|s|m|h|d)$"#)
+    /// Only `beginAppLoading maxWait` takes a leading minus (a negative wait, which the SDK counts as zero).
+    private static let signedDurationPattern = try! NSRegularExpression(pattern: #"^-?\d+(ms|s|m|h|d)$"#)
+
+    private var durationRegex: NSRegularExpression {
+        name == "beginAppLoading" ? Self.signedDurationPattern : Self.durationPattern
+    }
 
     private func parseDuration(_ text: String) -> Int64 {
         let number: Int64

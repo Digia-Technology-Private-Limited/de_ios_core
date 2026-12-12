@@ -18,7 +18,7 @@ let yamlHostHandlers: [String: YamlHandler] = [
     "swipeSlot": { try await swipeSlot($0, $1) },
     "holdSlot": { try await holdSlot($0, $1) },
     "repeat": repeatSteps,
-    "recreateHost": recreateHost,
+    "remountHost": remountHost,
     "launchGame": launchGame,
     "closeGame": closeGame,
     "presentCampaignIgnoringMutex": presentCampaignIgnoringMutex,
@@ -492,7 +492,7 @@ let yamlHostHandlers: [String: YamlHandler] = [
 }
 
 /// Tears down and remounts `DigiaHost` in the active window against the live SDK instance.
-@MainActor private func recreateHost(_ world: YamlWorld, _ args: [String: Any]) async throws {
+@MainActor private func remountHost(_ world: YamlWorld, _ args: [String: Any]) async throws {
     _ = try world.sdk
     guard let window = world.window else {
         throw YamlTestFailure(

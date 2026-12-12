@@ -37,10 +37,10 @@ enum SplashSelector {
     private nonisolated(unsafe) static let plain = ISO8601DateFormatter()
 
     /// The campaign's `endsAt`. Nil when absent or unreadable, which means no expiry.
-    static func parseEndsAt(_ raw: Any?) -> Date? {
+    static func parseEndsAt(_ raw: Any?, campaignKey: String? = nil) -> Date? {
         guard let text = raw as? String else { return nil }
         guard let date = withFraction.date(from: text) ?? plain.date(from: text) else {
-            DigiaLogger().w("Splash endsAt is not a date, ignoring it (endsAt=\(text))")
+            DigiaLogger().w("Splash endsAt is not a date, ignoring it (endsAt=\(text))", campaign: campaignKey)
             return nil
         }
         return date

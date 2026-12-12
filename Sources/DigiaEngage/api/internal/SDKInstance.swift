@@ -212,12 +212,13 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     }()
 
     /// The controller and hook the process started with, kept while a test runs on its own (see
-    /// ``newSplashProcessForTesting(download:nowMs:now:timer:inBackground:)``).
+    /// ``newSplashProcessForTesting(download:nowMs:now:timer:inBackground:osSupported:firstDrawGate:heldMedia:)``).
     private var originalSplashProcess: (controller: SplashController, hook: SplashHook)?
 
     /// A new process for the splash, for tests: a fresh controller and launch hook that read the cache again at
     /// the next launch decision. Each argument replaces one dependency (the downloader, the monotonic and wall
-    /// clocks, the timers, the check for a start in the background); the default is the production one. The first call keeps the
+    /// clocks, the timers, the check for a start in the background, the OS floor, a first draw held back, a media
+    /// widget the ready gate waits for); the default is the production one. The first call keeps the
     /// original controller and hook untouched for ``restoreSplashProcessForTesting()``; later calls end the
     /// previous test-made process (its window down, its timers stopped). What the splash held back (campaign
     /// signals, direct requests) dies with it.
@@ -226,7 +227,10 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         nowMs: @escaping () -> Int = MonotonicClock.nowMs,
         now: @escaping () -> Date = Date.init,
         timer: @escaping (Int, @escaping @MainActor () -> Void) -> Void = SplashController.afterDelayOnMainQueue,
-        inBackground: (@MainActor (UIWindowScene?) -> Bool)? = nil
+        inBackground: (@MainActor (UIWindowScene?) -> Bool)? = nil,
+        osSupported: Bool = true,
+        firstDrawGate: ((@escaping @MainActor () -> Void) -> Void)? = nil,
+        heldMedia: ((_ register: @escaping @MainActor () -> Void, _ ready: @escaping @MainActor () -> Void) -> Void)? = nil
     ) {
         if originalSplashProcess == nil {
             originalSplashProcess = (SplashController.shared, SplashHook.shared)
@@ -235,7 +239,9 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         }
         engine.dropSplashHoldForTesting()
         splashQueue = []
-        let splash = SplashController(nowMs: nowMs, now: now, timer: timer, download: download)
+        let splash = SplashController(
+            nowMs: nowMs, now: now, timer: timer, download: download, osSupported: osSupported,
+            firstDrawGate: firstDrawGate, heldMedia: heldMedia)
         splash.onReleased = { [weak self] in self?.releaseSplashHold() }
         splash.onHeld = { [weak self] in self?.engine.holdForSplash() }
         SplashController.shared = splash

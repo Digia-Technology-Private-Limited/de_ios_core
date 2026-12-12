@@ -150,14 +150,55 @@ final class SplashOrientation {
     private let hostMask: UIInterfaceOrientationMask
     private weak var hostRoot: UIViewController?
 
+    /// Test only: the bounds the large-screen check reads, so a test can show a tablet-sized host on a phone
+    /// simulator. Nil is the scene's own bounds.
+    nonisolated(unsafe) static var sceneBoundsForTesting: (@MainActor (UIWindowScene) -> CGRect)?
+    /// Test only: told every orientation mask the splash asks the scene for (the lock, then the restore).
+    nonisolated(unsafe) static var geometryRequestForTesting: (@MainActor (UIInterfaceOrientationMask) -> Void)?
+    /// Test only: the orientations the app declares, in place of the test host's Info.plist. Nil reads Info.plist.
+    nonisolated(unsafe) static var declaredOrientationsForTesting: (@MainActor () -> UIInterfaceOrientationMask?)?
+
     private init(scene: UIWindowScene, hostMask: UIInterfaceOrientationMask, hostRoot: UIViewController?) {
         self.scene = scene
         self.hostMask = hostMask
         self.hostRoot = hostRoot
     }
 
+    /// Whether this launch is on a phone whose app cannot be portrait: its Info.plist declares orientations and
+    /// none is portrait. The splash is portrait only and is never forced onto such an app (UIKit raises
+    /// `UIApplicationInvalidInterfaceOrientation` for an orientation the app does not declare), so it skips.
+    /// A large screen is never locked, so it is never landscape only here. False when nothing is declared.
+    static func landscapeOnly(scene: UIWindowScene?) -> Bool {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { return false }
+        if let scene {
+            let bounds = sceneBoundsForTesting?(scene) ?? scene.coordinateSpace.bounds
+            if isLargeScreen(shortestSide: min(bounds.width, bounds.height)) { return false }
+        }
+        let declared = declaredOrientationsForTesting?() ?? declaredInInfoPlist()
+        guard let declared, !declared.isEmpty else { return false }
+        return !declared.contains(.portrait)
+    }
+
+    /// The iPhone orientations Info.plist declares (the `~iphone` list first), nil when it declares none.
+    private static func declaredInInfoPlist() -> UIInterfaceOrientationMask? {
+        let info = Bundle.main.infoDictionary ?? [:]
+        guard let names = (info["UISupportedInterfaceOrientations~iphone"] ?? info["UISupportedInterfaceOrientations"])
+            as? [String] else { return nil }
+        var mask: UIInterfaceOrientationMask = []
+        for name in names {
+            switch name {
+            case "UIInterfaceOrientationPortrait": mask.insert(.portrait)
+            case "UIInterfaceOrientationPortraitUpsideDown": mask.insert(.portraitUpsideDown)
+            case "UIInterfaceOrientationLandscapeLeft": mask.insert(.landscapeLeft)
+            case "UIInterfaceOrientationLandscapeRight": mask.insert(.landscapeRight)
+            default: break
+            }
+        }
+        return mask
+    }
+
     static func lockIfPhone(scene: UIWindowScene, excluding splash: UIWindow) -> SplashOrientation? {
-        let bounds = scene.coordinateSpace.bounds
+        let bounds = sceneBoundsForTesting?(scene) ?? scene.coordinateSpace.bounds
         guard UIDevice.current.userInterfaceIdiom == .phone,
               !isLargeScreen(shortestSide: min(bounds.width, bounds.height)) else { return nil }
         let hostWindow = scene.windows.first { $0 !== splash && !$0.isHidden }
@@ -170,12 +211,14 @@ final class SplashOrientation {
         }
         let lock = SplashOrientation(scene: scene, hostMask: mask, hostRoot: root)
         root?.setNeedsUpdateOfSupportedInterfaceOrientations()
+        geometryRequestForTesting?(.portrait)
         scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) { @Sendable _ in }
         return lock
     }
 
     func restore() {
         hostRoot?.setNeedsUpdateOfSupportedInterfaceOrientations()
+        Self.geometryRequestForTesting?(hostMask)
         scene.requestGeometryUpdate(.iOS(interfaceOrientations: hostMask)) { @Sendable _ in }
     }
 }

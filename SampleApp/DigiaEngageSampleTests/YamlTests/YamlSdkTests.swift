@@ -60,8 +60,11 @@ enum YamlDiscovery {
         let env = ProcessInfo.processInfo.environment
         let parts = (env["YAML_FILTER"] ?? "")
             .split(separator: ",").map(String.init)
+        // `TEST_RUNNER_YAML_IGNORE_SKIP=1` (forwarded as `YAML_IGNORE_SKIP`) also runs the files `skip.ios` takes
+        // out, to check that the bug a skip names is fixed. Unset, a skipped file stays skipped.
+        let ignoreSkip = env["YAML_IGNORE_SKIP"] == "1"
         let filtered = cases(file: file).filter { test in
-            test.skipIos == nil && (parts.isEmpty || parts.contains { test.path.contains($0) })
+            (ignoreSkip || test.skipIos == nil) && (parts.isEmpty || parts.contains { test.path.contains($0) })
         }
         guard let shardSpec = env["YAML_SHARD"],
               case let pieces = shardSpec.split(separator: "/"),
