@@ -383,13 +383,19 @@ final class SplashController {
     }
 
     /// One handler. Replaces the previous one; nil clears it. A splash that left while none was set
-    /// calls the first handler set afterwards, once.
+    /// calls the first handler set afterwards, once, on the next main-queue turn: never inside the
+    /// host's own call, as on Android and Flutter. That handler runs even if replaced before then.
     func setOnDismissed(_ handler: (@MainActor @Sendable () -> Void)?) {
         dismissedHandler = handler
         if let handler, dismissedUnclaimed {
             dismissedUnclaimed = false
-            handler()
+            SplashController.onNextMainTurn(handler)
         }
+    }
+
+    /// Runs host code after the current main-queue work, never inside the caller.
+    nonisolated static func onNextMainTurn(_ run: @escaping @MainActor @Sendable () -> Void) {
+        DispatchQueue.main.async { MainActor.assumeIsolated(run) }
     }
 
     // MARK: Timing

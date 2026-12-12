@@ -18,6 +18,10 @@ final class YamlSplash {
     var dismissed = 0
     /// What `isSplashShowing` read inside the handler, at each call (`setOnDismissed { recordShowing }`).
     var sawShowing: [Bool] = []
+    /// True while `Digia.splash.onDismissed` is still executing (the driver sets it around the call).
+    var registering = false
+    /// The handler ran while `registering` was true (`assertOnDismissed { duringRegistration }`).
+    var calledDuringRegistration = false
     var handles: [AppLoading] = []
 
     /// `beginAppLoading` calls (their `maxWait` in seconds) made while the app
@@ -126,6 +130,7 @@ let yamlSplashHandlers: [String: YamlHandler] = [
         if world.launched {
             world.splash.dismissed = 0
             world.splash.sawShowing = []
+            world.splash.calledDuringRegistration = false
             installOnDismissed(world.splash)
         }
     },
@@ -144,6 +149,15 @@ let yamlSplashHandlers: [String: YamlHandler] = [
                     "isSplashShowing inside the onDismissed handler", expected: "\(want) in every call",
                     actual: saw.isEmpty ? "no call recorded (setOnDismissed { recordShowing: true } first)" : "\(saw)",
                     line: world.step.line)
+            }
+        }
+        if let want = args["duringRegistration"] as? Bool {
+            try requireSplashTest(world, "assertOnDismissed duringRegistration")
+            let actual = world.splash.calledDuringRegistration
+            if actual != want {
+                throw YamlTestFailure(
+                    "onDismissed handler ran inside the setOnDismissed call", expected: "\(want)",
+                    actual: "\(actual)", line: world.step.line)
             }
         }
     },
@@ -455,10 +469,13 @@ extension YamlWorld {
 }
 
 @MainActor private func installOnDismissed(_ splash: YamlSplash) {
+    splash.registering = true
     Digia.splash.onDismissed {
         splash.dismissed += 1
+        if splash.registering { splash.calledDuringRegistration = true }
         if splash.recordsShowing { splash.sawShowing.append(SplashController.shared.isSplashShowing) }
     }
+    splash.registering = false
 }
 
 // MARK: runOn
@@ -553,6 +570,7 @@ func prepareSplashLaunch(_ world: YamlWorld) {
     let splash = world.splash
     splash.dismissed = 0
     splash.sawShowing = []
+    splash.calledDuringRegistration = false
     splash.handles = []
     splash.media.startLaunch()
     splash.drawSignalSeen = false
