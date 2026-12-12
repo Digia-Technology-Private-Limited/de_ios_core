@@ -254,7 +254,9 @@ final class YamlWorld {
         sdk.waitClock = { time.monotonicMs }
         sdk.clock = { time.wallMs }
         cep.clockMs = { time.wallMs }
-        sdk.launchedInBackground = { background }
+        // The app's state now, as `UIApplication.applicationState` is: a late
+        // initialize after `foreground` must see the app on screen.
+        sdk.launchedInBackground = { [weak self] in self?.inBackground ?? background }
         sdk.deviceFactsForTesting = device.map(Self.deviceFacts)
         inBackground = background
         if clearState {
