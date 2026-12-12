@@ -357,14 +357,39 @@ struct GameMotionSourceTests {
         #expect(GameMotionSource.allSensorNames == Set(GameMotionSource.orderedSensorNames))
     }
 
-    @Test("unknown names and light are never available")
-    func unknownAndLightUnavailable() {
-        // Guards the default and light arms of hardwareAvailable: unknown
-        // names never start, and light has no public iOS API — both answer
-        // `unsupported` at subscribe, never a crash.
+    @Test("unknown names, light and pressure are never available")
+    func unknownLightAndPressureUnavailable() {
+        // Guards the default, light and pressure arms of hardwareAvailable:
+        // unknown names never start, and light and pressure are never
+        // offered — all answer `unsupported` at subscribe, never a crash.
         #expect(!GameMotionSource.hardwareAvailable(sensor: "lidar"))
         #expect(!GameMotionSource.hardwareAvailable(sensor: ""))
         #expect(!GameMotionSource.hardwareAvailable(sensor: "light"))
+        #expect(!GameMotionSource.hardwareAvailable(sensor: "pressure"))
+    }
+
+    @Test("only the motion source imports Core Motion, and only for CMMotionManager")
+    func coreMotionOnlyThroughMotionManager() throws {
+        // Guards Sources/: a Core Motion import in any other file, or any
+        // Core Motion type besides CMMotionManager, fails here.
+        let sources = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources")
+        let files = try #require(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
+            .compactMap { $0 as? URL }
+            .filter { $0.pathExtension == "swift" }
+        var motionFiles: [String] = []
+        for file in files {
+            let text = try String(contentsOf: file, encoding: .utf8)
+            guard text.contains("import CoreMotion") else { continue }
+            motionFiles.append(file.lastPathComponent)
+            let types = Set(text.split { !$0.isLetter && !$0.isNumber }
+                .filter { $0.hasPrefix("CM") && $0.dropFirst(2).first?.isUppercase == true }
+                .map(String.init))
+            #expect(types == ["CMMotionManager"], "\(file.lastPathComponent)")
+        }
+        #expect(motionFiles == ["GameSensors.swift"])
     }
 
     @Test("unknown sensors never start")
