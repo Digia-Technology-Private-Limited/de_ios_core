@@ -40,6 +40,17 @@ final class SplashController {
         storage: UserDefaultsLocalStorage().scoped("splash"),
         root: SplashStore.defaultRoot
             ?? FileManager.default.temporaryDirectory.appendingPathComponent("digia-engage-splash"))
+    /// False stands in for an iOS below 17, which a newer simulator cannot be. Only a test passes false.
+    private let osSupported: Bool
+    /// Test only: holds back the splash's first draw. It is handed the call that delivers the draw, and makes it
+    /// when it likes, or never (a window that never gets a frame).
+    private let firstDrawGate: ((@escaping @MainActor () -> Void) -> Void)?
+    /// Test only: the call that delivers the first draw of the show, kept so a test can deliver one a second time.
+    private var deliverFirstDraw: (@MainActor () -> Void)?
+    /// Test only: one more media widget joins the launch splash's ready gate. It is handed the call that registers
+    /// the widget with the gate and the call that reports it ready, and makes each when it likes, or never. Used
+    /// once, by the first show.
+    private var heldMedia: ((_ register: @escaping @MainActor () -> Void, _ ready: @escaping @MainActor () -> Void) -> Void)?
 
     /// Each argument is one dependency; the defaults are the production ones. A test passes its own through
     /// `SDKInstance.newSplashProcessForTesting`.
@@ -47,12 +58,20 @@ final class SplashController {
         nowMs: @escaping () -> Int = MonotonicClock.nowMs,
         now: @escaping () -> Date = Date.init,
         timer: @escaping (Int, @escaping @MainActor () -> Void) -> Void = SplashController.afterDelayOnMainQueue,
-        download: @escaping @Sendable (String) async throws -> Data = SplashDownloader.download
+        download: @escaping @Sendable (String) async throws -> Data = SplashDownloader.download,
+        store: SplashStore? = nil,
+        osSupported: Bool = true,
+        firstDrawGate: ((@escaping @MainActor () -> Void) -> Void)? = nil,
+        heldMedia: ((_ register: @escaping @MainActor () -> Void, _ ready: @escaping @MainActor () -> Void) -> Void)? = nil
     ) {
         self.clock = nowMs
         self.wallClock = now
         self.startTimer = timer
         self.downloader = download
+        self.osSupported = osSupported
+        self.firstDrawGate = firstDrawGate
+        self.heldMedia = heldMedia
+        if let store { self.store = store }
     }
 
     nonisolated static func afterDelayOnMainQueue(_ ms: Int, _ run: @escaping @MainActor () -> Void) {
@@ -150,11 +169,17 @@ final class SplashController {
     /// The splash's content has faded in: its ready gate opened.
     var contentRevealed: Bool { timeline?.revealedAt != nil }
 
+    /// The splash's window has had its first frame.
+    var hasDrawn: Bool { firstDrawClockMs != nil }
+
+    /// Test only: the splash's first-draw signal arrives again, as when its view moves to another window.
+    func redrawForTesting() { deliverFirstDraw?() }
+
     /// The first trigger of the process: read the cache and show, or log why not. Never throws.
     func launch(scene: UIWindowScene?) {
         guard phase == .armed else { return }
         launchDeferred = false
-        guard #available(iOS 17, *) else {
+        guard osSupported, #available(iOS 17, *) else {
             skip("os_unsupported")
             return
         }
@@ -224,10 +249,28 @@ final class SplashController {
             self?.evaluateReveal()
         }
         self.reporter = reporter
+        if let heldMedia {
+            self.heldMedia = nil
+            let widgetId = "held-media"
+            let impressionId = current?.impressionId
+            heldMedia({ [weak self] in
+                guard let self, self.current?.impressionId == impressionId else { return }
+                self.gate.register(widgetId)
+            }, { [weak self] in
+                guard let self, self.current?.impressionId == impressionId else { return }
+                self.gate.markReady(widgetId)
+                self.evaluateReveal()
+            })
+        }
+        let drawn: @MainActor () -> Void = { [weak self] in
+            guard let self else { return }
+            self.firstDraw(sinceWindowMs: self.clock() - startedAt)
+        }
+        deliverFirstDraw = drawn
         phase = .showing
         window.present(config: config, campaignKey: loaded.entry.campaignKey, gate: reporter, scene: scene) { [weak self] in
             guard let self else { return }
-            self.firstDraw(sinceWindowMs: self.clock() - startedAt)
+            if let firstDrawGate = self.firstDrawGate { firstDrawGate(drawn) } else { drawn() }
         }
         if let scene { watch(scene) }
         scheduleFailsafe()
@@ -256,7 +299,7 @@ final class SplashController {
                 "window_to_first_frame_ms": String(sinceWindowMs),
                 "duration_ms": String(timeline?.durationMs ?? 0),
             ])
-        if let ctx = current, !ctx.isTest { emit(SplashEvent.Viewed(), ctx, at: Date()) }
+        if let ctx = current, !ctx.isTest { emit(SplashEvent.Viewed(), ctx, at: wallClock()) }
         gate.markDrawn()
         evaluateReveal()
         scheduleGateCap()
@@ -390,7 +433,7 @@ final class SplashController {
             "Splash dismissed (reason=\(reason.rawValue), dwellMs=\(dwell))",
             campaign: ctx.key, stage: .render, reason: TimelineReason.splashDismissed, presentationId: ctx.impressionId,
             extras: ["reason": reason.rawValue, "dwell_ms": String(dwell)])
-        if !ctx.isTest { emit(SplashEvent.Dismissed(dismissReason: reason.rawValue, dwellMs: dwell), ctx, at: Date()) }
+        if !ctx.isTest { emit(SplashEvent.Dismissed(dismissReason: reason.rawValue, dwellMs: dwell), ctx, at: wallClock()) }
         guard #available(iOS 17, *), let window = splashWindow as? SplashWindow else {
             finishLeaving()
             return
@@ -421,13 +464,18 @@ final class SplashController {
     }
 
     private var swept = false
+    /// Tracks the sweep that runs off the main thread, so a test can wait for it.
+    private let sweeps = DispatchGroup()
+
+    /// A retention sweep is still running. For tests: they wait for it before reading the cache folder.
+    var isSweeping: Bool { sweeps.wait(timeout: .now()) == .timedOut }
 
     /// The retention sweep, once per launch, off the main thread, after the splash phase.
     private func sweepStore(shown: SplashEntry?) {
         guard !swept else { return }
         swept = true
         let store = store
-        DispatchQueue.global(qos: .utility).async { store.sweep(shown: shown) }
+        DispatchQueue.global(qos: .utility).async(group: sweeps) { store.sweep(shown: shown) }
     }
 
     private func cleanUp(immediate: Bool) {

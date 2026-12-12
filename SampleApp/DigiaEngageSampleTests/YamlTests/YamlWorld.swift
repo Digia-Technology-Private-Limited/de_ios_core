@@ -31,6 +31,11 @@ final class YamlWorld {
     /// The step being run, for handlers that report its position.
     var step: YamlStep!
 
+    /// The contract and the handlers the runner is running this file with, for `runOn`, which runs steps of
+    /// its own.
+    var contract: YamlContract?
+    var handlers: [String: YamlHandler] = [:]
+
     /// What `mockApi: getCampaigns` set; what the SDK is served on launch.
     /// Backed by a lock-protected box: the network fake reads it off the
     /// main actor, and the fake is built before `self` exists.
@@ -64,6 +69,8 @@ final class YamlWorld {
     /// The first launch's host, kept across stopApp/relaunch rounds in one
     /// test: the contract ignores `host` on a relaunch.
     var phoneHost = false
+    /// A phone-sized host drawn sideways (844x390): a splash test's `phoneLandscape`.
+    var sidewaysHost = false
     var tabletHost = false
     var bootedOnce = false
 
@@ -139,6 +146,9 @@ final class YamlWorld {
 
     /// Whether [event] (an analytics or app event) was recorded by this install.
     func isFromThisInstall(_ event: [String: Any]) -> Bool {
+        // A splash test's events carry the test clock (`setTime` moves it anywhere), not the real time the
+        // install began at; its analytics queues are emptied at every `clearState` launch.
+        if isSplashTest { return true }
         guard let text = event["occurred_at"] as? String else { return true }
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -248,6 +258,8 @@ final class YamlWorld {
         sdk.deviceFactsForTesting = device.map(Self.deviceFacts)
         inBackground = background
         if clearState {
+            // Splash tests only: a fresh install has an empty splash cache folder (and a folder at all).
+            if isSplashTest { clearSplashFiles() }
             network.clearLog()
             mounts.items = []
             mounts.belowFold = []
@@ -332,7 +344,7 @@ final class YamlWorld {
         DigiaImagePipeline.imageManager.cancelAll()
         SDImageCache.shared.clearMemory()
         DigiaImagePipeline.imageCache.clearMemory()
-        if !Self.diskCacheCleared || phoneHost || tabletHost {
+        if !Self.diskCacheCleared || phoneHost || tabletHost || (isSplashTest && clearState) {
             Self.diskCacheCleared = true
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
                 SDImageCache.shared.clearDisk(onCompletion: {
@@ -372,34 +384,66 @@ final class YamlWorld {
         let pending = preLaunch
         preLaunch = []
         for call in pending { await call() }
+        // Splash tests only: the splash sees only the host the test mounts, not the sample app's own window.
+        if isSplashTest && (splash.hostOrientations != nil || splash.installFromInitialize) {
+            hideForeignWindows(self)
+        }
+        // Splash tests only: `lateInitialize` (and a host that declares orientations, a tablet, a launch that
+        // defers `initialize`) draws the app's first screen before `initialize`.
+        let screenFirst = splashDrawsScreenBeforeInitialize(self)
+        if screenFirst { try mount(mountPhone: phoneHost, mountTablet: tabletHost, mountHost: mountHost) }
         let config = DigiaConfig(apiKey: "test-api-key", fontFamily: GoldenFonts.family, wrapperBinding: wrapper)
-        if waitForReady {
-            scheduleSplashSceneConnect(self)
-            try await Digia.initialize(config)
-            // A failed fetch still settles the state machine (ready with an
-            // empty store, or failed): either way the launch goes on, like the
-            // harness, and the steps assert what that means.
-            try await waitUntil("the SDK to settle", timeout: 10) {
-                sdk.sdkState != .initializing
+        // Everything `initialize` does for this launch; a splash test can hold it back (`deferInitialize`) until
+        // `initializeSdk`.
+        let initializeApp: @MainActor () async throws -> Void = { [self] in
+            if waitForReady {
+                scheduleSplashSceneConnect(self)
+                try await Digia.initialize(config)
+                // A failed fetch still settles the state machine (ready with an
+                // empty store, or failed): either way the launch goes on, like the
+                // harness, and the steps assert what that means.
+                try await waitUntil("the SDK to settle", timeout: 10) {
+                    sdk.sdkState != .initializing
+                }
+                if withCep { try await attachCep() }
+            } else {
+                let before = network.logSnapshot(from: 0).filter { $0.endpoint == "getCampaigns" }.count
+                Task { @MainActor in try? await Digia.initialize(config) }
+                scheduleSplashSceneConnect(self)
+                // The customer's order: initialize(), then register() while it runs.
+                if withCep { Digia.register(cep) }
+                try await waitUntil("the campaign bundle request", timeout: 10) {
+                    self.network.logSnapshot(from: 0).filter { $0.endpoint == "getCampaigns" }.count > before
+                }
             }
-            if withCep { try await attachCep() }
+            // After initialize: it configures the runner with the config's (empty)
+            // action handlers, so a recording installed earlier would be wiped. A
+            // reset clears the runner's handlers, so every boot re-installs it.
+            Digia.setCustomKVHandler { [weak self] payload in
+                self?.customKVReceived.append(payload.mapValues { $0 as Any })
+            }
+        }
+        if isSplashTest && splash.deferInitialize {
+            // The splash decides from the cache alone, draws and may leave before `initialize` runs.
+            postSplashSceneConnect(self)
+            splash.deferredInitialize = { [self] in
+                try await initializeApp()
+                await settle()
+            }
+        } else if isSplashTest && splash.installFromInitialize {
+            // The loader is not linked: the hook installs from `initialize`, before any window is up, so the
+            // decision waits for the first plain window (`openWindow`), not for a scene that is already there.
+            splash.sceneDown = true
+            try await initializeApp()
+            splash.sceneDown = false
         } else {
-            let before = network.logSnapshot(from: 0).filter { $0.endpoint == "getCampaigns" }.count
-            Task { @MainActor in try? await Digia.initialize(config) }
-            scheduleSplashSceneConnect(self)
-            // The customer's order: initialize(), then register() while it runs.
-            if withCep { Digia.register(cep) }
-            try await waitUntil("the campaign bundle request", timeout: 10) {
-                self.network.logSnapshot(from: 0).filter { $0.endpoint == "getCampaigns" }.count > before
-            }
+            try await initializeApp()
         }
-        // After initialize: it configures the runner with the config's (empty)
-        // action handlers, so a recording installed earlier would be wiped. A
-        // reset clears the runner's handlers, so every boot re-installs it.
-        Digia.setCustomKVHandler { [weak self] payload in
-            self?.customKVReceived.append(payload.mapValues { $0 as Any })
+        if !screenFirst && !(isSplashTest && splash.installFromInitialize) {
+            try mount(mountPhone: phoneHost, mountTablet: tabletHost, mountHost: mountHost)
         }
-        try mount(mountPhone: phoneHost, mountTablet: tabletHost, mountHost: mountHost)
+        // Splash tests only: the splash's own fade out is a real animation (`isSplashShowing` is true through it).
+        if isSplashTest { UIView.setAnimationsEnabled(true) }
         launched = true
         // A cold link waits for the shell: route it now that a presenter exists.
         if let link = pendingDebugLink, let url = URL(string: link),
@@ -459,7 +503,12 @@ final class YamlWorld {
         onPhone = mountPhone
         onTablet = mountTablet
         if mountPhone {
-            let device = ViewImageConfig.engageGolden
+            let device = sidewaysHost
+                ? ViewImageConfig(
+                    safeArea: UIEdgeInsets(top: 0, left: 47, bottom: 21, right: 47),
+                    size: CGSize(width: 844, height: 390),
+                    traits: UITraitCollection(userInterfaceIdiom: .phone))
+                : ViewImageConfig.engageGolden
             let size = device.size ?? CGSize(width: 390, height: 844)
             let window = ComponentTestHost.makeWindow(frame: CGRect(origin: .zero, size: size))
             // No device scrim: the campaign's own barrier dims the host, exactly
@@ -479,7 +528,7 @@ final class YamlWorld {
             host.view.backgroundColor = .clear
             rootVC.view.addSubview(host.view)
             host.didMove(toParent: rootVC)
-            window.rootViewController = rootVC
+            window.rootViewController = splashHostRoot(self, rootVC)
             window.makeKeyAndVisible()
             window.layoutIfNeeded()
             // The dialog and full-screen goldens lay out against the golden
@@ -522,7 +571,7 @@ final class YamlWorld {
             host.view.backgroundColor = .clear
             rootVC.view.addSubview(host.view)
             host.didMove(toParent: rootVC)
-            window.rootViewController = rootVC
+            window.rootViewController = splashHostRoot(self, rootVC)
             window.makeKeyAndVisible()
             window.layoutIfNeeded()
             if servesDialogOrFullscreen || servesFloater {
@@ -547,7 +596,7 @@ final class YamlWorld {
                 .environment(\.canvasLottieRuntime, CanvasLottieRuntime(playbackMode: .frozen(progress: 0.5)))
                     .transaction { $0.animation = nil; $0.disablesAnimations = true })
             }
-            window.rootViewController = host
+            window.rootViewController = splashHostRoot(self, host)
             window.makeKeyAndVisible()
             // Floaters read the device box from the app's window; pin it to
             // this window, as `deliverFloater` does for the harness, or the
@@ -618,6 +667,7 @@ final class YamlWorld {
     func tearDown() {
         UIView.setAnimationsEnabled(true)
         stop()
+        clearSplashCache(self)
         StoryRailState.thumbnailPlaybackDisabledForTesting = false
         YamlImageStubLoader.failMissing = false
         Digia.setCustomKVHandler(nil)
@@ -1394,15 +1444,26 @@ enum YamlMatch {
             switch key {
             case "$exists": return present == ((value as? Bool) ?? false)
             case "$gte":
+                if let at = instant(got), let w = instant(value) { return at >= w }
                 guard present, let n = number, let w = (value as? NSNumber)?.doubleValue else { return false }
                 return n >= w
             case "$lte":
+                if let at = instant(got), let w = instant(value) { return at <= w }
                 guard present, let n = number, let w = (value as? NSNumber)?.doubleValue else { return false }
                 return n <= w
             case "$type": return present && hasType(got, "\(value)")
             default: return false
             }
         }
+    }
+
+    /// ISO-8601 time text (an event's `occurred_at`) as an instant, so `$gte` and `$lte` compare it as time, never
+    /// as text.
+    private static func instant(_ value: Any?) -> Date? {
+        guard let text = value as? String else { return nil }
+        let fraction = ISO8601DateFormatter()
+        fraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return fraction.date(from: text) ?? ISO8601DateFormatter().date(from: text)
     }
 
     private static func hasType(_ value: Any?, _ type: String) -> Bool {

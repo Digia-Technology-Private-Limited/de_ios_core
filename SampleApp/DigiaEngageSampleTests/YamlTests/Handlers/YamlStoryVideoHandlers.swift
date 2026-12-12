@@ -381,8 +381,25 @@ final class YamlCanvasVideos {
 /// left, how many play now, and whether the story viewer's current video
 /// plays muted. Polls until the expectation holds, so a video that starts a
 /// beat after the step still counts.
-@MainActor private func assertVideo(_ world: YamlWorld, _ args: [String: Any]) async throws {
+@MainActor private func assertVideo(_ world: YamlWorld, _ allArgs: [String: Any]) async throws {
     _ = try world.sdk
+    var args = allArgs
+    // Splash tests only: how many players the splash created in splash mode (the engine's own, unpooled).
+    if let want = args.removeValue(forKey: "splash") {
+        try requireSplashTest(world, "assertVideo splash")
+        let deadline = Date().addingTimeInterval(3)
+        var count = scanSplashVideos(world)
+        while !matchesVideoValue(want, count), Date() <= deadline {
+            try? await Task.sleep(nanoseconds: 15_000_000)
+            count = scanSplashVideos(world)
+        }
+        if !matchesVideoValue(want, count) {
+            throw YamlTestFailure(
+                "splash video players created: \(count)", expected: "\(want)", actual: "\(count)",
+                line: world.step.line)
+        }
+        if args.isEmpty { return }
+    }
     if args.isEmpty {
         throw YamlTestFailure(
             "assertVideo: nothing to check",
@@ -576,4 +593,20 @@ private func pointOnScreen(_ point: String, in window: UIWindow) throws -> CGPoi
         expected: "cached: \(want)",
         actual: "missing: \(missing)",
         line: world.step.line)
+}
+
+
+/// The splash-mode video players seen this launch: each `SplashVideoSurface` makes one `SplashPlayerView`. A view is
+/// kept once seen, so a splash that has left still counts the players it made.
+@MainActor private func scanSplashVideos(_ world: YamlWorld) -> Int {
+    func walk(_ view: UIView) {
+        if let player = view as? SplashPlayerView,
+           !world.splash.seenVideos.contains(where: { $0 === player })
+        {
+            world.splash.seenVideos.append(player)
+        }
+        view.subviews.forEach(walk)
+    }
+    for window in world.splashWindows { walk(window) }
+    return world.splash.seenVideos.count
 }

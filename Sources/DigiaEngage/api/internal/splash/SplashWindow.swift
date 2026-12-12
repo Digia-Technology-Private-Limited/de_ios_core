@@ -150,6 +150,12 @@ final class SplashOrientation {
     private let hostMask: UIInterfaceOrientationMask
     private weak var hostRoot: UIViewController?
 
+    /// Test only: the bounds the large-screen check reads, so a test can show a tablet-sized host on a phone
+    /// simulator. Nil is the scene's own bounds.
+    nonisolated(unsafe) static var sceneBoundsForTesting: (@MainActor (UIWindowScene) -> CGRect)?
+    /// Test only: told every orientation mask the splash asks the scene for (the lock, then the restore).
+    nonisolated(unsafe) static var geometryRequestForTesting: (@MainActor (UIInterfaceOrientationMask) -> Void)?
+
     private init(scene: UIWindowScene, hostMask: UIInterfaceOrientationMask, hostRoot: UIViewController?) {
         self.scene = scene
         self.hostMask = hostMask
@@ -157,7 +163,7 @@ final class SplashOrientation {
     }
 
     static func lockIfPhone(scene: UIWindowScene, excluding splash: UIWindow) -> SplashOrientation? {
-        let bounds = scene.coordinateSpace.bounds
+        let bounds = sceneBoundsForTesting?(scene) ?? scene.coordinateSpace.bounds
         guard UIDevice.current.userInterfaceIdiom == .phone,
               !isLargeScreen(shortestSide: min(bounds.width, bounds.height)) else { return nil }
         let hostWindow = scene.windows.first { $0 !== splash && !$0.isHidden }
@@ -170,12 +176,14 @@ final class SplashOrientation {
         }
         let lock = SplashOrientation(scene: scene, hostMask: mask, hostRoot: root)
         root?.setNeedsUpdateOfSupportedInterfaceOrientations()
+        geometryRequestForTesting?(.portrait)
         scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) { @Sendable _ in }
         return lock
     }
 
     func restore() {
         hostRoot?.setNeedsUpdateOfSupportedInterfaceOrientations()
+        Self.geometryRequestForTesting?(hostMask)
         scene.requestGeometryUpdate(.iOS(interfaceOrientations: hostMask)) { @Sendable _ in }
     }
 }
