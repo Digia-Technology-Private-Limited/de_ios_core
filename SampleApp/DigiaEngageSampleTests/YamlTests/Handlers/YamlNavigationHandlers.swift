@@ -14,6 +14,23 @@ let yamlNavigationHandlers: [String: YamlHandler] = [
     "showDialog": showDialog,
     "pushCover": pushCover,
     "popCover": popCover,
+    "showHostDialog": showHostDialog,
+    "cancelHostSheetSwipe": cancelHostSheetSwipe,
+    "dismissHostDialog": dismissHostDialog,
+    "mountNestedNavigator": { world, _ in
+        throw YamlTestFailure(
+            "mountNestedNavigator is only supported on Flutter",
+            expected: "a Flutter nested Navigator host",
+            actual: "iOS",
+            line: world.step.line)
+    },
+    "unmountNestedNavigator": { world, _ in
+        throw YamlTestFailure(
+            "unmountNestedNavigator is only supported on Flutter",
+            expected: "a Flutter nested Navigator host",
+            actual: "iOS",
+            line: world.step.line)
+    },
 ]
 
 @MainActor private func navName(_ args: [String: Any], world: YamlWorld) throws -> (String?, String?) {
@@ -139,5 +156,146 @@ private final class YamlPlainScreen: UIViewController {}
     }
     world.coverPresented = nil
     presented.dismiss(animated: false)
+    await world.settle()
+}
+
+/// Topmost presented UIViewController on the app window, so presenting a host
+/// alert or `.pageSheet` over an open `StoryLayerHostingController` lands directly
+/// on that controller as UIKit does in production.
+@MainActor private func topPresenter(in window: UIWindow) -> UIViewController? {
+    var top = window.rootViewController
+    while let next = top?.presentedViewController, !next.isBeingDismissed {
+        top = next
+    }
+    return top
+}
+
+/// Real UIKit interactive transition delegate used by `cancelHostSheetSwipe` so
+/// UIKit itself drives `presented.isBeingDismissed = true` during the interactive
+/// dismiss and resets it to `false` on `interaction.cancel()`, leaving the sheet
+/// presented.
+@MainActor
+private final class YamlCancelledDismissDelegate: NSObject,
+    UIViewControllerTransitioningDelegate,
+    UIViewControllerAnimatedTransitioning
+{
+    let interaction = UIPercentDrivenInteractiveTransition()
+
+    func animationController(forDismissed dismissed: UIViewController) -> UIViewControllerAnimatedTransitioning? {
+        self
+    }
+
+    func interactionControllerForDismissal(
+        using animator: UIViewControllerAnimatedTransitioning
+    ) -> UIViewControllerInteractiveTransitioning? {
+        interaction
+    }
+
+    func transitionDuration(using transitionContext: UIViewControllerContextTransitioning?) -> TimeInterval {
+        0.35
+    }
+
+    func animateTransition(using transitionContext: UIViewControllerContextTransitioning) {
+        guard let fromView = transitionContext.view(forKey: .from) else {
+            transitionContext.completeTransition(false)
+            return
+        }
+        let duration = transitionDuration(using: transitionContext)
+        UIView.animate(
+            withDuration: duration,
+            animations: {
+                fromView.transform = CGAffineTransform(translationX: 0, y: fromView.bounds.height)
+            },
+            completion: { _ in
+                fromView.transform = .identity
+                transitionContext.completeTransition(!transitionContext.transitionWasCancelled)
+            })
+    }
+}
+
+@MainActor private func showHostDialog(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    guard let window = world.window, let presenter = topPresenter(in: window) else {
+        throw YamlTestFailure(
+            "showHostDialog: no window to present on",
+            expected: "launchApp before this command",
+            line: world.step.line)
+    }
+    let style = (args["style"] as? String) ?? "alert"
+    guard style == "alert" || style == "sheet" else {
+        throw YamlTestFailure(
+            "showHostDialog: unknown style \"\(style)\"",
+            expected: "alert or sheet",
+            actual: style,
+            line: world.step.line)
+    }
+    let vc: UIViewController
+    if style == "sheet" {
+        let sheet = UIHostingController(
+            rootView: Text("Host Sheet")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color.white)
+                .foregroundColor(.black))
+        sheet.modalPresentationStyle = .pageSheet
+        sheet.isModalInPresentation = false
+        vc = sheet
+    } else {
+        let alert = UIAlertController(title: "Host Dialog", message: "Host overlay", preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        vc = alert
+    }
+    presenter.present(vc, animated: false)
+    world.hostDialogs.append(vc)
+    SDKInstance.shared.syncFloatersObscured()
+    await world.settle()
+}
+
+/// Begins and cancels a genuine UIKit interactive dismissal on the currently
+/// presented `.pageSheet` host dialog so `isBeingDismissed` transitions
+/// `false -> true` long enough for `StoryLayerHostingController`'s 0.1s
+/// `coverPoll` timer to fire, then cancels back to `false` while the sheet stays up.
+@MainActor private func cancelHostSheetSwipe(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    guard let sheet = world.hostDialogs.last, sheet.presentingViewController != nil else {
+        throw YamlTestFailure(
+            "no presented host sheet to swipe-cancel",
+            expected: "showHostDialog: { style: sheet } before cancelHostSheetSwipe",
+            line: world.step.line)
+    }
+    let delegate = YamlCancelledDismissDelegate()
+    world.activeSheetTransitionDelegate = delegate
+    sheet.transitioningDelegate = delegate
+    let prevAnimations = UIView.areAnimationsEnabled
+    UIView.setAnimationsEnabled(true)
+    sheet.dismiss(animated: true)
+    // Hold halfway through the interactive dismiss long enough for 0.1s timers
+    // (`StoryLayerHostingController.pollHostCover`) to tick while `isBeingDismissed == true`.
+    delegate.interaction.update(0.35)
+    try? await Task.sleep(nanoseconds: 250_000_000)
+    delegate.interaction.cancel()
+    try? await Task.sleep(nanoseconds: 200_000_000)
+    UIView.setAnimationsEnabled(prevAnimations)
+    sheet.transitioningDelegate = nil
+    world.activeSheetTransitionDelegate = nil
+    // Sanity: the sheet must genuinely still be presented after cancelling!
+    guard sheet.presentingViewController != nil, !sheet.isBeingDismissed else {
+        throw YamlTestFailure(
+            "cancelHostSheetSwipe failed to keep sheet presented",
+            expected: "sheet still presented with isBeingDismissed == false",
+            actual: "presenting=\(sheet.presentingViewController != nil), isBeingDismissed=\(sheet.isBeingDismissed)",
+            line: world.step.line)
+    }
+    await world.settle()
+}
+
+@MainActor private func dismissHostDialog(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    guard !world.hostDialogs.isEmpty else {
+        throw YamlTestFailure(
+            "no host dialog to dismiss",
+            expected: "showHostDialog before dismissHostDialog",
+            line: world.step.line)
+    }
+    let vc = world.hostDialogs.removeLast()
+    vc.transitioningDelegate = nil
+    vc.dismiss(animated: false)
+    SDKInstance.shared.syncFloatersObscured()
     await world.settle()
 }

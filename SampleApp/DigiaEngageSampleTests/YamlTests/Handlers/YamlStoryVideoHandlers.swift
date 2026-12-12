@@ -23,6 +23,7 @@ let yamlStoryVideoHandlers: [String: YamlHandler] = [
     "assertVideo": assertVideo,
     "assertMedia": assertMedia,
     "assertStoryCache": assertStoryCache,
+    "tapCanvasVideoControl": tapCanvasVideoControl,
     "mockPoster": { _, _ in
         throw YamlTestFailure(
             "mockPoster is not supported on iOS",
@@ -576,4 +577,96 @@ private func pointOnScreen(_ point: String, in window: UIWindow) throws -> CGPoi
         expected: "cached: \(want)",
         actual: "missing: \(missing)",
         line: world.step.line)
+}
+
+/// Finds the `AVPlayerViewController` rendered for a canvas `digia/videoPlayer`
+/// with `showControls: true` and triggers play, pause, or native AVKit fullscreen.
+@MainActor private func tapCanvasVideoControl(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    let slot = args["slot"] as? String ?? ""
+    let action = args["action"] as? String ?? ""
+    guard world.mounts.slotMounted(slot) else {
+        throw YamlTestFailure(
+            "no slot \"\(slot)\" is mounted",
+            expected: "mountSlot before tapCanvasVideoControl",
+            line: world.step.line)
+    }
+    guard let window = world.window else {
+        throw YamlTestFailure("tapCanvasVideoControl: no window", line: world.step.line)
+    }
+    func findPlayerVCs(_ vc: UIViewController?) -> [AVPlayerViewController] {
+        guard let vc else { return [] }
+        var out: [AVPlayerViewController] = []
+        if let p = vc as? AVPlayerViewController { out.append(p) }
+        for child in vc.children { out.append(contentsOf: findPlayerVCs(child)) }
+        if let presented = vc.presentedViewController { out.append(contentsOf: findPlayerVCs(presented)) }
+        return out
+    }
+    guard let playerVC = findPlayerVCs(window.rootViewController).last, let player = playerVC.player else {
+        throw YamlTestFailure(
+            "no canvas AVPlayerViewController found in slot \"\(slot)\"",
+            expected: "a visible digia/videoPlayer with showControls: true",
+            line: world.step.line)
+    }
+    switch action {
+    case "pause":
+        player.pause()
+        await world.settle()
+    case "play":
+        player.play()
+        await world.settle()
+    case "fullscreen":
+        // Tap player view once to ensure AVKit playback controls are revealed, then
+        // locate and tap the real AVKit fullscreen button.
+        let frame = playerVC.view.convert(playerVC.view.bounds, to: window)
+        if !frame.isEmpty {
+            try? TouchSynthesizer.tap(at: CGPoint(x: frame.midX, y: frame.midY), in: window)
+            try? await Task.sleep(nanoseconds: 150_000_000)
+        }
+        func findFullscreenButton(in view: UIView) -> UIControl? {
+            if let control = view as? UIControl, !control.isHidden, control.alpha > 0.01 {
+                let label = (control.accessibilityLabel ?? "").lowercased()
+                let id = (control.accessibilityIdentifier ?? "").lowercased()
+                if label.contains("full screen") || label.contains("fullscreen") || id.contains("fullscreen") {
+                    return control
+                }
+            }
+            for sub in view.subviews {
+                if let found = findFullscreenButton(in: sub) { return found }
+            }
+            return nil
+        }
+        if let btn = findFullscreenButton(in: playerVC.view) {
+            let btnFrame = btn.convert(btn.bounds, to: window)
+            if !btnFrame.isEmpty {
+                try TouchSynthesizer.tap(at: CGPoint(x: btnFrame.midX, y: btnFrame.midY), in: window)
+            } else {
+                btn.sendActions(for: .touchUpInside)
+            }
+            // Wait for AVFullScreenViewController presentation & MediaHostCoverProbe 0.2s poll.
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            await world.settle()
+        } else {
+            // Collect labels for diagnostics so we never fake fullscreen!
+            var labels: [String] = []
+            func collect(_ v: UIView) {
+                if let c = v as? UIControl {
+                    labels.append("\(type(of: c))(label=\(c.accessibilityLabel ?? "nil"),id=\(c.accessibilityIdentifier ?? "nil"))")
+                }
+                v.subviews.forEach(collect)
+            }
+            collect(playerVC.view)
+            throw YamlTestFailure(
+                "AVKit fullscreen button not found in AVPlayerViewController",
+                expected: "a fullscreen UIControl inside AVPlayerViewController",
+                actual: "controls=\(labels)",
+                line: world.step.line)
+        }
+    default:
+        throw YamlTestFailure(
+            "tapCanvasVideoControl: unknown action \"\(action)\"",
+            expected: "play, pause or fullscreen",
+            actual: action,
+            line: world.step.line)
+    }
 }

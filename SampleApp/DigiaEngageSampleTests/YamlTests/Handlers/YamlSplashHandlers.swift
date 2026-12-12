@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Testing
 import UIKit
@@ -81,6 +82,58 @@ let yamlSplashHandlers: [String: YamlHandler] = [
             guard let want = args[key], "\(want)" != actual[key] else { continue }
             throw YamlTestFailure(
                 "splash \(key)", expected: "\(want)", actual: "\(actual)", line: world.step.line)
+        }
+    },
+    "assertSplashVideo": { world, args in
+        let want = args["playing"] as? Bool ?? false
+        @MainActor func findSplashPlayer() -> AVPlayer? {
+            @MainActor func walk(_ view: UIView) -> AVPlayer? {
+                if let sp = view as? SplashPlayerView, let player = sp.videoLayer?.player {
+                    return player
+                }
+                for sub in view.subviews {
+                    if let found = walk(sub) { return found }
+                }
+                return nil
+            }
+            for win in world.splashWindows {
+                if let p = walk(win) { return p }
+            }
+            return nil
+        }
+        let deadline = Date().addingTimeInterval(want ? 2.5 : 0.35)
+        var lastPlaying: Bool?
+        repeat {
+            if let player = findSplashPlayer() {
+                let isPlaying = player.rate > 0 || player.timeControlStatus == .playing
+                lastPlaying = isPlaying
+                if isPlaying == want && want {
+                    return
+                }
+                if !want && isPlaying {
+                    // Fail fast when we expected paused and it is actually playing!
+                    throw YamlTestFailure(
+                        "splash video playing",
+                        expected: "playing: false",
+                        actual: "playing: true (rate=\(player.rate), status=\(player.timeControlStatus.rawValue))",
+                        line: world.step.line)
+                }
+            }
+            try? await Task.sleep(nanoseconds: 25_000_000)
+        } while Date() <= deadline
+        guard let actual = lastPlaying else {
+            throw YamlTestFailure(
+                "assertSplashVideo: no splash video player active",
+                expected: "playing: \(want)",
+                actual: "no SplashPlayerView found in splashWindows (\(world.splashWindows.count))",
+                line: world.step.line)
+        }
+        if actual != want {
+            throw YamlTestFailure(
+                "splash video playing",
+                expected: "playing: \(want)",
+                actual: "playing: \(actual)",
+                line: world.step.line)
         }
     },
 ]
