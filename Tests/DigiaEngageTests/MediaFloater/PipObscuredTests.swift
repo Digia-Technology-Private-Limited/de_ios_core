@@ -27,7 +27,7 @@ struct PipObscuredTests {
         var rate: Float { orchestrator.player?.avPlayer.rate ?? 0 }
     }
 
-    private func show(cleanups: inout [() -> Void]) async throws -> Showing {
+    private func show(cleanups: inout [() -> Void], waitForPlay: Bool = true) async throws -> Showing {
         let pool = VideoPlayerPool(maxPlayers: 3, makeItem: { AVPlayerItem(url: $0) })
         MediaServices.override(videoPool: pool)
         cleanups.append { MediaServices.reset() }
@@ -58,8 +58,10 @@ struct PipObscuredTests {
             window.rootViewController = nil
             window.isHidden = true
         }
-        try await waitFor("the video plays") {
-            !orchestrator.awaitingMedia && (orchestrator.player?.avPlayer.rate ?? 0) > 0
+        if waitForPlay {
+            try await waitFor("the video plays") {
+                !orchestrator.awaitingMedia && (orchestrator.player?.avPlayer.rate ?? 0) > 0
+            }
         }
         return Showing(orchestrator: orchestrator, root: root)
     }
@@ -175,6 +177,23 @@ struct PipObscuredTests {
     private final class PresentingRoot: UIViewController {
         var sheet: UIViewController?
         override var presentedViewController: UIViewController? { sheet }
+    }
+
+    // C-1: fails if a cover already up at start holds the video only with `pauseWhenObscured`.
+    @Test("a PiP started under a cover starts paused and plays once the cover leaves")
+    func startsPausedUnderCover() async throws {
+        var cleanups: [() -> Void] = []
+        defer { cleanups.reversed().forEach { $0() } }
+        let controller = SDKInstance.shared.controller
+        controller.setGameLoading(true)
+        cleanups.append { controller.setGameLoading(false) }
+        let showing = try await show(cleanups: &cleanups, waitForPlay: false)
+        #expect(showing.orchestrator.videoHeld, "a cover up at start must hold the PiP's video")
+        try await waitFor("the media is ready") { !showing.orchestrator.awaitingMedia }
+        try await Task.sleep(nanoseconds: 600_000_000)
+        #expect(showing.rate == 0, "a PiP started under a cover must not play")
+        controller.setGameLoading(false)
+        try await waitFor("the PiP plays once the cover leaves") { showing.rate > 0 }
     }
 
     // Fails if the expanded PiP counted as a cover over itself.

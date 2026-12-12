@@ -192,17 +192,17 @@ final class FloaterOrchestrator: ObservableObject {
     /// `true` while another campaign or a host modal covers the window. Playback
     /// pauses and visible-time accounting stops, but the floater is
     /// not dismissed. Driven by `SDKInstance.syncFloatersObscured`.
+    ///
+    /// The cover always holds the window's video (Scenario 3A, AV-16), whatever
+    /// `pauseWhenObscured` says: one that arrives over a showing, and one already up when the
+    /// showing started (C-1), so a PiP started under a cover starts paused and plays once the
+    /// cover leaves, unless the user paused it (#442).
     private var obscured = false
-    /// The cover (`obscured`) holds the window's video. Every cover that arrives over a showing
-    /// does (Scenario 3A, AV-16b); one already up when the showing started does only with
-    /// `pauseWhenObscured` (R-20B / R-26C), as on Flutter: without it a PiP started under a cover
-    /// plays as it did, and a cover arriving later still pauses it.
-    private var coverHeld = false
     /// Whether the app is active (`setAppForegrounded`): resigned, backgrounded or back in the
     /// foreground but not yet active all hold the video. App state, not the showing's, so it is
     /// kept across showings: a PiP that starts while the app is inactive starts held.
     private var appActive = true
-    /// Whether the window's video is held paused: a cover holds it (`coverHeld`), or the app is
+    /// Whether the window's video is held paused: a cover holds it (`obscured`), or the app is
     /// not active (R-03, R-26). The window's `MediaVideo` gets it as `suspended`, so the hold goes
     /// through its `VideoShowing` (`setAppActive`), never the player: the showing keeps its play intent and its
     /// place in the pool's `PlaybackOwner`, plays again when the hold ends only if it meant to
@@ -306,9 +306,9 @@ final class FloaterOrchestrator: ObservableObject {
         dragFraction = nil
         muted = active.config.media.startMuted
         videoPlayRequested = active.config.media.autoplay
-        // A cover already up holds the video from its first frame (R-26C), when the campaign asks.
+        // A cover already up holds the video from its first frame (R-26C, AV-16): unconditionally,
+        // like a cover that arrives later (C-1).
         obscured = isObscuredAtStart()
-        coverHeld = obscured && active.config.behavior.pauseWhenObscured
         refreshVideoHeld()
         closing = false
         mediaEnded = false
@@ -765,7 +765,6 @@ final class FloaterOrchestrator: ObservableObject {
     func setObscured(_ value: Bool) {
         guard state != nil, !closing, obscured != value else { return }
         obscured = value
-        coverHeld = value
         if surface == .expanded {
             if value {
                 accumulateExpandedMs()
@@ -794,7 +793,7 @@ final class FloaterOrchestrator: ObservableObject {
     }
 
     private func refreshVideoHeld() {
-        let held = coverHeld || !appActive
+        let held = obscured || !appActive
         if videoHeld != held { videoHeld = held }
     }
 
@@ -884,7 +883,6 @@ final class FloaterOrchestrator: ObservableObject {
         surface = .collapsed
         dragFraction = nil
         obscured = false
-        coverHeld = false
         refreshVideoHeld()
         closing = false
         mediaEnded = false
@@ -971,7 +969,6 @@ final class FloaterOrchestrator: ObservableObject {
         awaitingMedia = false
         closing = false
         obscured = false
-        coverHeld = false
         // Host shutdown or a test reset: the next host starts from an active app.
         appActive = true
         refreshVideoHeld()

@@ -572,8 +572,13 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     func syncFloatersObscured() {
         let pipShowing = floaterOrchestrator.state != nil
         if pipShowing, hostCoverPoll == nil {
-            hostCoverPoll = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.syncFloatersObscured() }
+            hostCoverPoll = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] timer in
+                // The instance is gone: nothing is left to poll for, so the timer ends itself.
+                guard let self else {
+                    timer.invalidate()
+                    return
+                }
+                MainActor.assumeIsolated { self.syncFloatersObscured() }
             }
         } else if !pipShowing, let poll = hostCoverPoll {
             poll.invalidate()
@@ -626,16 +631,13 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             || Self.hostPresentationCovers(hostWindowForTesting ?? ViewControllerUtil.keyWindow())
     }
 
-    /// Whether a presented controller (other than one on its way out) sits over the
-    /// window's root: a host sheet, alert or modal, or a story layer. An expanded PiP
+    /// Whether a presented controller sits over the window's root: a host sheet, alert or
+    /// modal, or a story layer. One on its way out still counts: an interactive dismissal (a
+    /// `.pageSheet` the user is swiping down) can be cancelled and leave the screen up, so the PiP
+    /// plays again only once it is really gone, as the story layer does (R-30). An expanded PiP
     /// draws in the root's own overlay, never in a presentation, so it never counts.
     static func hostPresentationCovers(_ window: UIWindow?) -> Bool {
-        var presented = window?.rootViewController?.presentedViewController
-        while let current = presented {
-            if !current.isBeingDismissed { return true }
-            presented = current.presentedViewController
-        }
-        return false
+        window?.rootViewController?.presentedViewController != nil
     }
 
     /// How long `initialize()` may keep its caller waiting, measured from the call

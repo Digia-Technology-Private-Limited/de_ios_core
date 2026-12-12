@@ -79,6 +79,24 @@ struct SplashLifecyclePauseTests {
         #expect(player.pauses == 0 && player.plays == 0)
     }
 
+    // R-31: guards `|| playRequested` in `SplashLifecyclePause.resignActive`. Before its item is
+    // ready the player reads as not playing although it means to; a resign then must still hold it.
+    @Test("willResignActive before the item is ready holds a splash that means to play (R-31)")
+    func resignBeforeReadyHolds() {
+        let center = NotificationCenter()
+        let player = FakePlayer()
+        player.isPlaying = false
+        let sut = SplashLifecyclePause(player: player, center: center)
+        sut.notePlayRequested()
+        post(UIApplication.willResignActiveNotification, center)
+        #expect(player.pauses == 1, "the pause drops the wish to play, so readiness does not start it")
+        #expect(sut.pausedByResign)
+        post(UIApplication.didBecomeActiveNotification, center)
+        #expect(player.plays == 1, "plays once the app is active again")
+        #expect(player.isPlaying)
+        #expect(!sut.pausedByResign)
+    }
+
     @Test("stop removes the observers (closed splash)")
     func stopDetaches() {
         let center = NotificationCenter()

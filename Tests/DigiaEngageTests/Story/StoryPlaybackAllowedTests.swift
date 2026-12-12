@@ -218,6 +218,24 @@ struct StoryPlaybackAllowedTests {
         sheet.dismiss(animated: false)
     }
 
+    // MARK: The presence
+
+    // Guards the weak `StoryLayerPresence.open`: a layer freed without UIKit reporting it gone
+    // must not keep the host's inline media covered (`anyOpen`) forever.
+    @Test("a story layer freed without closing no longer counts as open")
+    func presenceForgetsFreedLayer() {
+        let presence = StoryLayerPresence.shared
+        presence.reset()
+        defer { presence.reset() }
+        autoreleasepool {
+            let layer = UIViewController()
+            presence.opened(layer)
+            #expect(presence.anyOpen)
+        }
+        presence.refresh()
+        #expect(!presence.anyOpen)
+    }
+
     // MARK: The floater
 
     @Test("the floater story holds behind a game and behind a nudge (obscured), and resumes", arguments: ["game", "nudge"])
