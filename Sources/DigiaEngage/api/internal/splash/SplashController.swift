@@ -179,6 +179,12 @@ final class SplashController {
         guard let config = parse(loaded) else {
             store.dropPointer(slot)
             logCleared("invalid")
+            // A test slot that cannot be read falls back to the chosen splash. Its pointer is gone, so this
+            // runs once.
+            if slot == .test {
+                launch(scene: scene)
+                return
+            }
             skip("no_cache")
             return
         }
