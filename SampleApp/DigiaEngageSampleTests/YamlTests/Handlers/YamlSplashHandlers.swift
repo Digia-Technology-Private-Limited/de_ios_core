@@ -622,6 +622,9 @@ func prepareSplashLaunch(_ world: YamlWorld) {
         return world.window?.bounds ?? scene.coordinateSpace.bounds
     }
     SplashOrientation.geometryRequestForTesting = { [weak splash] mask in splash?.orientationRequests.append(mask) }
+    // The app's declared orientations (Info.plist) are the launch's `hostOrientations`; none named reads the test
+    // host's own Info.plist.
+    SplashOrientation.declaredOrientationsForTesting = splash.hostOrientations.map { names in { orientationMask(names) } }
     // What `setAudioSession` queued: the host's category, set before the splash attaches.
     if let category = splash.pendingAudioSession {
         splash.pendingAudioSession = nil
@@ -679,6 +682,7 @@ func restoreSplashProcess(_ world: YamlWorld) {
     SDKInstance.shared.restoreSplashProcessForTesting()
     SplashOrientation.sceneBoundsForTesting = nil
     SplashOrientation.geometryRequestForTesting = nil
+    SplashOrientation.declaredOrientationsForTesting = nil
     let splash = world.splash
     for window in splash.openedWindows { window.isHidden = true }
     splash.openedWindows = []

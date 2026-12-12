@@ -190,6 +190,12 @@ final class SplashController {
             skip("no_cache")
             return
         }
+        // The splash is portrait only. An app that cannot be portrait is not forced there: no splash, and the
+        // cache stays, as for every skip the launch's environment causes.
+        if SplashOrientation.landscapeOnly(scene: scene) {
+            skip("landscape_only")
+            return
+        }
         if slot == .test {
             // Consumed when the show starts, so a crash cannot loop it.
             store.dropPointer(.test)

@@ -50,7 +50,7 @@ final class YamlSplashHostRoot: UIViewController {
     override var preferredStatusBarStyle: UIStatusBarStyle { style }
 }
 
-private func orientationMask(_ names: [String]) -> UIInterfaceOrientationMask {
+func orientationMask(_ names: [String]) -> UIInterfaceOrientationMask {
     var mask: UIInterfaceOrientationMask = []
     for name in names {
         switch name {
