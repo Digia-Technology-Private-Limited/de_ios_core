@@ -367,6 +367,7 @@ final class YamlWorld {
                 })
             }
         }
+        YamlImageStubLoader.resetRequestLog()
         ActionPlatform.current = platform.actionPlatform
         guard let client = sdk.networkClient as? URLSessionNetworkClient else {
             throw YamlTestFailure("unexpected network client",
