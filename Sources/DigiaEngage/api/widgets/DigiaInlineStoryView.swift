@@ -51,6 +51,7 @@ struct DigiaInlineStoryView: View {
             fallbackDurationMs: { [config] _ in config.defaultDuration }
         ) { openStory(at: $0, handover: $1) }
         .environment(\.digiaCampaignKey, payload.campaignKey)
+        .environment(\.digiaVideoPosters, config.videoPosters)
     }
 }
 

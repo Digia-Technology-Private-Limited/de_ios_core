@@ -291,6 +291,9 @@ struct InlineStoryConfig: Equatable {
     var muteButton: StoryOverlayButtonConfig = StoryOverlayButtonConfig()
     let items: [StoryItemConfig]
     var variableSchemas: [VariableSchema] = []
+    /// The posters the backend generated for this campaign's videos (`videoPosters`), set by
+    /// `CampaignModel.fromJson`; a video with no image of the creator's own shows its entry.
+    var videoPosters: VideoPosters = .empty
 
     static func fromJson(_ json: [String: Any]) -> InlineStoryConfig? {
         guard let slotKey = json.nonBlankString("slotKey") else { return nil }

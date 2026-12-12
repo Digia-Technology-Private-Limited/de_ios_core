@@ -743,6 +743,9 @@ struct SurveyConfigModel: Equatable {
     let timeDelayMs: Int
     let canvasSurvey: CanvasSurveyConfig?
     let variableSchemas: [VariableSchema]
+    /// The posters the backend generated for this campaign's videos (`videoPosters`), set by
+    /// `CampaignModel.fromJson`; a video with no image of the creator's own shows its entry.
+    var videoPosters: VideoPosters = .empty
 
     /// O(1) block lookup keyed by block id.
     var blocksById: [String: SurveyBlock] {

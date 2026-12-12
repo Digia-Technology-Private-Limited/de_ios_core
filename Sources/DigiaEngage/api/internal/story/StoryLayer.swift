@@ -365,6 +365,7 @@ final class StoryLayerCover: ObservableObject {
 struct StoryLayerEnvironment {
     let variables: VariableContext?
     let campaignKey: String?
+    let videoPosters: VideoPosters
     let interactions: CanvasInteractionReporter
     let lottieRuntime: CanvasLottieRuntime
     let mediaServices: MediaServices
@@ -373,6 +374,7 @@ struct StoryLayerEnvironment {
     init(_ values: EnvironmentValues) {
         variables = values.digiaVariables
         campaignKey = values.digiaCampaignKey
+        videoPosters = values.digiaVideoPosters
         interactions = values.canvasInteractions
         lottieRuntime = values.canvasLottieRuntime
         mediaServices = values.mediaServices
@@ -383,6 +385,7 @@ struct StoryLayerEnvironment {
         view
             .environment(\.digiaVariables, variables)
             .environment(\.digiaCampaignKey, campaignKey)
+            .environment(\.digiaVideoPosters, videoPosters)
             .environment(\.canvasInteractions, interactions)
             .environment(\.canvasLottieRuntime, lottieRuntime)
             .environment(\.mediaServices, mediaServices)

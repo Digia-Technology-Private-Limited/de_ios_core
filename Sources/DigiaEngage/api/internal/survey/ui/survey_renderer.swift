@@ -83,6 +83,7 @@ struct SurveyRenderer: View {
                     .id(state.token)
                     .environment(\.digiaVariables, state.variableContext)
                     .environment(\.digiaCampaignKey, state.payload.campaignKey)
+                    .environment(\.digiaVideoPosters, state.config.videoPosters)
             }
         }
         // Default every raw Text/TextField/TextEditor to the SDK-wide family.

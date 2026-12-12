@@ -37,6 +37,7 @@ struct FloaterOverlayView: View {
                 // The media's health reports carry this key; the expanded content sets it again
                 // for itself below.
                 .environment(\.digiaCampaignKey, state.payload.campaignKey)
+                .environment(\.digiaVideoPosters, state.config.videoPosters)
                 .id(state.token)
                 // Full-bleed in both states, and placed inside the real window insets below, as
                 // the story floater is. Respecting the container's safe area as well inset the
@@ -294,6 +295,7 @@ private struct FloaterSessionView: View {
                         onVideoLost: { orchestrator.windowVideoLost() }
                     )
                     .environment(\.digiaCampaignKey, state.campaign.campaignKey)
+                    .environment(\.digiaVideoPosters, state.config.videoPosters)
                     .allowsHitTesting(false)
                     .zIndex(0)
                     if expanded, config.expanded.scrimOpacity > 0 {
@@ -517,6 +519,7 @@ private struct FloaterExpandedContentView: View {
         }
         .environment(\.digiaVariables, state.variableContext)
         .environment(\.digiaCampaignKey, state.payload.campaignKey)
+        .environment(\.digiaVideoPosters, state.config.videoPosters)
     }
 
     /// Mirrors Android's `NudgeSurface(displayType = DIALOG, minHorizontalMargin = 0f)`

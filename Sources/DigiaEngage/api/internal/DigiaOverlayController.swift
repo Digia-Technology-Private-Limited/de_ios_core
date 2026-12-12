@@ -162,6 +162,7 @@ final class DigiaOverlayController: ObservableObject {
         let presented = storyLayer.present(fadeIn: true, onEscape: { [weak self] in self?.dismissStoryOverlay() }) {
             InlineStoryOverlayContent(state: state)
                 .environment(\.digiaCampaignKey, state.payload.campaignKey)
+                .environment(\.digiaVideoPosters, state.config.videoPosters)
         }
         guard presented else {
             storyLog.w(

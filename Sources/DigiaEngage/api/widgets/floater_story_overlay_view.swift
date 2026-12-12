@@ -344,6 +344,7 @@ private struct FloaterStorySessionView: View {
         )
         .environment(\.digiaVariables, state.variableContext)
         .environment(\.digiaCampaignKey, state.payload.campaignKey)
+        .environment(\.digiaVideoPosters, state.config.videoPosters)
     }
 
     /// The built-in ×, pinned top-right.
@@ -590,6 +591,7 @@ private struct FloaterStoryHeroLayer: View {
             )
             .environment(\.digiaVariables, state.variableContext)
             .environment(\.digiaCampaignKey, state.payload.campaignKey)
+            .environment(\.digiaVideoPosters, state.config.videoPosters)
             // Two vocabularies, and the split is by subject rather than by campaign type.
             //
             // `FloaterEvent` describes the *window's* life — it appeared, it was tapped, it was

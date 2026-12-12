@@ -1906,10 +1906,12 @@ private struct CanvasVideoRenderer: View {
     let muted: Bool
     let showControls: Bool
     let fit: String
+    /// The creator's own image for this video (`props.poster`), if any.
     var poster: VideoPoster? = nil
     let isDark: Bool
     @Environment(\.digiaVariables) private var variables
     @Environment(\.digiaCampaignKey) private var campaignKey
+    @Environment(\.digiaVideoPosters) private var videoPosters
     @Environment(\.digiaCanvasChildId) private var childId
     @Environment(\.digiaSplashPlayback) private var splashPlayback
     private var url: String {
@@ -1947,11 +1949,14 @@ private struct CanvasVideoRenderer: View {
             } else {
                 // A blank or unresolved URL goes to `MediaVideo` too: it reports `invalid_url` once and
                 // shows its failed box in the node's own box.
+                // The creator's image, else the poster generated for the URL being played (dark mode's
+                // `darkUrl` is keyed as it is), else `MediaVideo`'s BlurHash and backdrop.
+                let still = videoPosters.still(own: poster, forVideoUrl: url)
                 MediaVideo(
                     url: url,
                     fit: fit == "contain" ? .contain : .cover,
-                    thumbnailUrl: poster?.url,
-                    blurHash: poster?.blurHash,
+                    thumbnailUrl: still?.url,
+                    blurHash: still?.blurHash,
                     loop: loop,
                     muted: muted,
                     autoplay: autoplay,

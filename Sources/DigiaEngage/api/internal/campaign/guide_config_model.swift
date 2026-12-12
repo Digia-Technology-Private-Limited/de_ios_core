@@ -44,6 +44,9 @@ struct GuideConfigModel: Equatable {
     /// Dashboard-declared variable schemas; resolved against CEP trigger variables
     /// at render time via `buildVariableContext()`.
     let variableSchemas: [VariableSchema]
+    /// The posters the backend generated for this campaign's videos (`videoPosters`), set by
+    /// `CampaignModel.fromJson`; a video with no image of the creator's own shows its entry.
+    var videoPosters: VideoPosters = .empty
 
     var isAnchorless: Bool {
         !steps.isEmpty && steps.allSatisfy { $0.target.anchorlessTarget != nil }

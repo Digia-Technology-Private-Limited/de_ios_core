@@ -47,6 +47,7 @@ struct GuideOverlayView: View {
                     )
                     .environment(\.digiaVariables, state.variableContext)
                     .environment(\.digiaCampaignKey, state.payload.campaignKey)
+                    .environment(\.digiaVideoPosters, state.campaign.guideConfig?.videoPosters ?? .empty)
                     .id("\(state.token):\(state.stepIndex)")
                 case .notReady:
                     EmptyView()
