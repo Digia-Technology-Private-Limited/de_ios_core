@@ -64,6 +64,8 @@ final class YamlWorld {
     var activeSheetTransitionDelegate: AnyObject?
     /// Whether `launchGame` opened a game overlay.
     var yamlGameLaunched = false
+    /// Layer claim when `launchGame` sets `controller.activeGame` without root `.fullScreenCover`.
+    var yamlGameLayerToken: Int?
     var onPhone = false
     var onTablet = false
 
@@ -613,9 +615,13 @@ final class YamlWorld {
         activeSheetTransitionDelegate = nil
         if yamlGameLaunched {
             yamlGameLaunched = false
+            GamePresenter.dismiss(reason: "user")
             SDKInstance.shared.controller.setGameLoading(false)
             SDKInstance.shared.controller.dismissGame()
-            SDKInstance.shared.syncFloatersObscured()
+            if let token = yamlGameLayerToken {
+                GameLayerOwner.release(token)
+                yamlGameLayerToken = nil
+            }
         }
         if let window {
             window.endEditing(true)

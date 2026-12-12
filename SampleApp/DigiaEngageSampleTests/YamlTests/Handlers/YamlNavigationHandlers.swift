@@ -17,6 +17,13 @@ let yamlNavigationHandlers: [String: YamlHandler] = [
     "showHostDialog": showHostDialog,
     "cancelHostSheetSwipe": cancelHostSheetSwipe,
     "dismissHostDialog": dismissHostDialog,
+    "mountHostSiblingSlot": { world, _ in
+        throw YamlTestFailure(
+            "mountHostSiblingSlot is only supported on Flutter",
+            expected: "a Flutter host sibling slot outside the root Navigator",
+            actual: "iOS",
+            line: world.step.line)
+    },
     "mountNestedNavigator": { world, _ in
         throw YamlTestFailure(
             "mountNestedNavigator is only supported on Flutter",
@@ -245,7 +252,8 @@ private final class YamlCancelledDismissDelegate: NSObject,
     }
     presenter.present(vc, animated: false)
     world.hostDialogs.append(vc)
-    SDKInstance.shared.syncFloatersObscured()
+    // Let the SDK's real 0.2s hostCoverPoll timer / UIKit presentation observers tick naturally.
+    try? await Task.sleep(nanoseconds: 300_000_000)
     await world.settle()
 }
 
@@ -296,6 +304,7 @@ private final class YamlCancelledDismissDelegate: NSObject,
     let vc = world.hostDialogs.removeLast()
     vc.transitioningDelegate = nil
     vc.dismiss(animated: false)
-    SDKInstance.shared.syncFloatersObscured()
+    // Let the SDK's real 0.2s hostCoverPoll timer / UIKit dismissal observers tick naturally.
+    try? await Task.sleep(nanoseconds: 300_000_000)
     await world.settle()
 }

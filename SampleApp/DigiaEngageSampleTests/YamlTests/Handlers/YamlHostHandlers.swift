@@ -520,8 +520,40 @@ let yamlHostHandlers: [String: YamlHandler] = [
             line: world.step.line)
     }
     world.yamlGameLaunched = true
-    SDKInstance.shared.controller.setGameLoading(true)
-    SDKInstance.shared.syncFloatersObscured()
+    if phase == "opening" {
+        SDKInstance.shared.controller.setGameLoading(true)
+    } else {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("digia-yaml-game", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let entry = dir.appendingPathComponent("index.html")
+        if !FileManager.default.fileExists(atPath: entry.path) {
+            try? "<!doctype html><html><body>Game</body></html>".write(to: entry, atomically: true, encoding: .utf8)
+        }
+        let payload = CEPTriggerPayload(cepCampaignId: "yaml-game", campaignKey: "yaml_test_game", cepMetadata: [:])
+        let request = GameOpenRequest(
+            campaignKey: "yaml_test_game",
+            campaignId: "yaml_test_game_uid",
+            skinId: "yaml_skin",
+            skinVersion: 1,
+            chanceId: "yaml_chance",
+            testInvocationId: nil,
+            projectId: "local-mock",
+            userId: "yaml-user",
+            entryFile: entry,
+            bundleRoot: dir,
+            payload: payload,
+            entry: "direct")
+        guard let presentation = GamePresentation(request: request) else {
+            throw YamlTestFailure("launchGame failed to create GamePresentation", line: world.step.line)
+        }
+        // Claim the non-root GameLayerOwner layer so NudgeOverlayView's root .fullScreenCover
+        // neither demands a live WKWebView preload nor collides with an already-presented
+        // StoryLayerHostingController, while setting real `controller.activeGame` (`phase: open`).
+        world.yamlGameLayerToken = GameLayerOwner.claim(existingGame: nil)
+        SDKInstance.shared.controller.showGame(presentation)
+    }
+    // Let Combine observers & 0.2s hostCoverPoll run naturally.
+    try? await Task.sleep(nanoseconds: 300_000_000)
     await world.settle()
 }
 
@@ -534,9 +566,14 @@ let yamlHostHandlers: [String: YamlHandler] = [
             line: world.step.line)
     }
     world.yamlGameLaunched = false
+    GamePresenter.dismiss(reason: "user")
     SDKInstance.shared.controller.setGameLoading(false)
     SDKInstance.shared.controller.dismissGame()
-    SDKInstance.shared.syncFloatersObscured()
+    if let token = world.yamlGameLayerToken {
+        GameLayerOwner.release(token)
+        world.yamlGameLayerToken = nil
+    }
+    try? await Task.sleep(nanoseconds: 300_000_000)
     await world.settle()
 }
 
@@ -559,7 +596,7 @@ let yamlHostHandlers: [String: YamlHandler] = [
     if let nudgeConfig = model.nudgeConfig {
         SDKInstance.shared.controller.showNudge(
             DigiaNudgePresentation(config: nudgeConfig, payload: payload, variables: nil))
-        SDKInstance.shared.syncFloatersObscured()
+        try? await Task.sleep(nanoseconds: 300_000_000)
         await world.settle()
         return
     }
