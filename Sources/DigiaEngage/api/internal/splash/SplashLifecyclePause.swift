@@ -20,6 +20,10 @@ final class SplashLifecyclePause {
     nonisolated(unsafe) private var tokens: [NSObjectProtocol] = []
     private(set) var pausedByResign = false
     private var finished = false
+    /// The splash asked its player to play (`notePlayRequested`). The player plays only once its
+    /// item is ready, so until then it reads as not playing although it means to: a resign that
+    /// arrives first must still hold it, or it starts playing while the app is inactive (R-31).
+    private var playRequested = false
 
     init(player: SplashLifecyclePlayable, center: NotificationCenter = .default) {
         self.player = player
@@ -34,8 +38,16 @@ final class SplashLifecyclePause {
 
     private let center: NotificationCenter
 
+    /// The splash started its clip: from now on it means to play until it ends, fails or closes,
+    /// whether or not its item is ready yet.
+    func notePlayRequested() {
+        playRequested = true
+    }
+
     func resignActive() {
-        guard !finished, let player, player.isPlaying else { return }
+        guard !finished, !pausedByResign, let player, player.isPlaying || playRequested else { return }
+        // Also before the item is ready: the pause drops the player's wish to play, so it does not
+        // start when the item becomes ready while the app is inactive (R-31).
         player.pause()
         pausedByResign = true
     }

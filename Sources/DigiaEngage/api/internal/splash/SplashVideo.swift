@@ -52,6 +52,8 @@ struct SplashVideoSurface: UIViewRepresentable {
         context.coordinator.lifecycle = lifecycle
         context.coordinator.lifecycleRelay = relay
         player.play(url: url, loop: loop)
+        // It means to play from here, though it plays only once the item is ready (R-31).
+        lifecycle.notePlayRequested()
         return view
     }
 

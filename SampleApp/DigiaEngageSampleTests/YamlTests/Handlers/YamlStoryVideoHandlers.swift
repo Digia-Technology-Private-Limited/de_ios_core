@@ -616,13 +616,11 @@ private func pointOnScreen(_ point: String, in window: UIWindow) throws -> CGPoi
         player.play()
         await world.settle()
     case "fullscreen":
-        // Tap player view once to ensure AVKit playback controls are revealed, then
-        // locate and tap the real AVKit fullscreen button.
-        let frame = playerVC.view.convert(playerVC.view.bounds, to: window)
-        if !frame.isEmpty {
-            try? TouchSynthesizer.tap(at: CGPoint(x: frame.midX, y: frame.midY), in: window)
-            try? await Task.sleep(nanoseconds: 150_000_000)
-        }
+        // Locate and tap the real AVKit fullscreen button, revealing the playback
+        // controls first only when they are hidden. Never by a tap on the video's
+        // centre: AVKit toggles playback on a centre tap
+        // (`_togglePlaybackForCenterTapGesture`), which would pause the video
+        // before full screen is entered.
         func findFullscreenButton(in view: UIView) -> UIControl? {
             if let control = view as? UIControl, !control.isHidden, control.alpha > 0.01 {
                 let label = (control.accessibilityLabel ?? "").lowercased()
@@ -635,6 +633,14 @@ private func pointOnScreen(_ point: String, in window: UIWindow) throws -> CGPoi
                 if let found = findFullscreenButton(in: sub) { return found }
             }
             return nil
+        }
+        if findFullscreenButton(in: playerVC.view) == nil {
+            let frame = playerVC.view.convert(playerVC.view.bounds, to: window)
+            if !frame.isEmpty {
+                try? TouchSynthesizer.tap(
+                    at: CGPoint(x: frame.midX, y: frame.minY + frame.height * 0.15), in: window)
+                try? await Task.sleep(nanoseconds: 150_000_000)
+            }
         }
         if let btn = findFullscreenButton(in: playerVC.view) {
             let btnFrame = btn.convert(btn.bounds, to: window)

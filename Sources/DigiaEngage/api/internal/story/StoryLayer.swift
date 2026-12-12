@@ -77,12 +77,14 @@ final class StoryLayer {
         } else {
             presenter?.present(host, animated: false)
         }
+        StoryLayerPresence.shared.opened(host)
         return true
     }
 
     func dismiss() {
         guard let presented else { return }
         self.presented = nil
+        StoryLayerPresence.shared.closed(presented)
         if presented.parent != nil {
             presented.willMove(toParent: nil)
             presented.view.removeFromSuperview()
@@ -109,6 +111,8 @@ private struct StoryLayerRoot<Content: View>: View {
 
     var body: some View {
         content
+            // A video drawn inside the story is not paused by the story's own cover.
+            .mediaCoverExempt(.story)
             .environment(\.storyPlaybackAllowed, cover.playbackAllowed)
             .opacity(alpha)
             .onAppear {
@@ -156,29 +160,47 @@ private final class StoryLayerHostingController<Content: View>: UIHostingControl
         syncHostCover(disappearing: true)
     }
 
-    private func syncHostCover(disappearing: Bool = false) {
-        let covered = disappearing || isCoveredByPresentation
-        cover?.setHostCovered(covered)
-        if covered, coverPoll == nil {
-            // Retains this controller only until the cover goes, which the poll itself ends.
-            coverPoll = Timer.scheduledTimer(
-                timeInterval: 0.1, target: self, selector: #selector(pollHostCover),
-                userInfo: nil, repeats: true
-            )
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        // Gone for good (dismissed, by `StoryLayer` or by anyone else): no longer a story on screen.
+        if isBeingDismissed || isMovingFromParent || (presentingViewController == nil && parent == nil) {
+            StoryLayerPresence.shared.closed(self)
         }
     }
 
-    @objc private func pollHostCover() {
+    private func syncHostCover(disappearing: Bool = false) {
+        let covered = disappearing || isCoveredByPresentation
+        cover?.setHostCovered(covered)
+        if covered { startCoverPoll() }
+    }
+
+    /// Polls until the screen over this one is gone. The timer holds this controller weakly, so a
+    /// layer dismissed while it polls is freed, and the timer ends with it.
+    private func startCoverPoll() {
+        guard coverPoll == nil else { return }
+        coverPoll = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] timer in
+            guard let self else {
+                timer.invalidate()
+                return
+            }
+            MainActor.assumeIsolated { self.pollHostCover() }
+        }
+    }
+
+    private func pollHostCover() {
         guard !isCoveredByPresentation else { return }
         coverPoll?.invalidate()
         coverPoll = nil
+        // The layer itself went away (its story closed): nothing plays on in it.
+        guard viewIfLoaded?.window != nil else { return }
         cover?.setHostCovered(false)
     }
 
-    /// A screen other than one being dismissed sits over this one.
+    /// A screen sits over this one, including one the user is swiping down: an interactive
+    /// dismissal (`isBeingDismissed`) can still be cancelled and leave the screen up, so the story
+    /// plays on only once it is really gone (R-30).
     private var isCoveredByPresentation: Bool {
-        guard let presented = presentedViewController else { return false }
-        return !presented.isBeingDismissed
+        presentedViewController != nil
     }
 
     // The interactive "back" (left-edge swipe) and swipe-down dismissals are
@@ -209,6 +231,38 @@ private final class StoryLayerHostingController<Content: View>: UIHostingControl
 
     @objc private func escapePressed() {
         onEscape?()
+    }
+}
+
+/// The story layers on screen: every story viewer, also one a canvas opened (which keeps no state on
+/// the overlay controller), covers the host's inline media (`MediaCoverKind.story`,
+/// `SDKInstance.syncFloatersObscured`).
+@MainActor
+final class StoryLayerPresence: ObservableObject {
+    static let shared = StoryLayerPresence()
+
+    @Published private(set) var anyOpen = false
+    private var open = Set<ObjectIdentifier>()
+
+    func opened(_ layer: UIViewController) {
+        open.insert(ObjectIdentifier(layer))
+        refresh()
+    }
+
+    func closed(_ layer: UIViewController) {
+        open.remove(ObjectIdentifier(layer))
+        refresh()
+    }
+
+    /// Test reset: no layer is on screen.
+    func reset() {
+        open.removeAll()
+        refresh()
+    }
+
+    private func refresh() {
+        let any = !open.isEmpty
+        if anyOpen != any { anyOpen = any }
     }
 }
 

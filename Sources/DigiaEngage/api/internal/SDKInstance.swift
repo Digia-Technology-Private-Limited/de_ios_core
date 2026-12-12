@@ -379,6 +379,14 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     private var cancellables = Set<AnyCancellable>()
     /// Polls for a host-presented screen over the PiP while one shows (`syncFloatersObscured`).
     private var hostCoverPoll: Timer?
+    /// Whether a nudge, survey or guide was up, and a story viewer open, at the last
+    /// `syncFloatersObscured`: which one arrived last is the one on top (R-22).
+    private var blockingCoverWasUp = false
+    private var storyCoverWasUp = false
+    /// A nudge, survey or guide opened while a story viewer was open, so it is drawn over the
+    /// viewer: the viewer is no cover over the nudge's own videos (R-22). Cleared when either
+    /// closes, or when a story opens over the nudge (a rail inside it).
+    private var blockingAboveStory = false
     /// Test seam: the window whose presentations cover the PiP. `nil` (always, in a
     /// shipped app) uses the key window.
     weak var hostWindowForTesting: UIWindow?
@@ -486,6 +494,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
                 || self.guideOrchestrator.state != nil
         }
         floaterOrchestrator.isCoveredByBlockingCampaign = coveredByBlocking
+        floaterOrchestrator.isObscuredAtStart = { [weak self] in self?.pipCoverUp() ?? false }
         floaterStoryOrchestrator.isCoveredByBlockingCampaign = coveredByBlocking
         // A collapsed floater sits in an overlay above a nudge route, so nothing
         // hides it for us the way a pushed route would: mark it obscured while a
@@ -494,7 +503,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         // the "notified after the change" timing Flutter's ChangeNotifier gives.
         controller.objectWillChange
             .merge(with: surveyOrchestrator.objectWillChange, guideOrchestrator.objectWillChange,
-                   floaterOrchestrator.objectWillChange, floaterStoryOrchestrator.objectWillChange)
+                   floaterOrchestrator.objectWillChange, floaterStoryOrchestrator.objectWillChange,
+                   StoryLayerPresence.shared.objectWillChange)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in self?.syncFloatersObscured() }
             .store(in: &cancellables)
@@ -522,7 +532,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.floaterOrchestrator.setAppForegrounded(true)
+                // Not the PiP: the app is back in the foreground but still inactive, and the PiP
+                // plays again only once it is active (`didBecomeActiveNotification`, R-26B).
                 self?.floaterStoryOrchestrator.setAppForegrounded(true)
                 self?.coordinator.noteAppEnteredForeground()
                 self?.dwellTracker.resume()
@@ -568,26 +579,51 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             poll.invalidate()
             hostCoverPoll = nil
         }
-        let campaignCover = controller.activeNudge != nil || surveyOrchestrator.state != nil
-            || guideOrchestrator.state != nil || controller.gameOpen
-            || controller.activeStoryOverlay != nil
-        let pipCovered = campaignCover
-            || floaterStoryOrchestrator.storyOverlayActive
-            || (pipShowing && Self.hostPresentationCovers(hostWindowForTesting ?? ViewControllerUtil.keyWindow()))
+        let campaignCover = campaignCoverUp
+        let pipCovered = pipShowing && pipCoverUp()
         floaterOrchestrator.setObscured(pipCovered)
         // The story floater's own story viewer is not a cover over it.
         floaterStoryOrchestrator.setObscured(campaignCover)
         // Inline canvas, nudge and story rail videos pause under these (AV-17b).
         var mediaCovers = Set<MediaCoverKind>()
-        if controller.activeNudge != nil || surveyOrchestrator.state != nil || guideOrchestrator.state != nil {
-            mediaCovers.insert(.nudge)
+        let blockingUp = controller.activeNudge != nil || surveyOrchestrator.state != nil
+            || guideOrchestrator.state != nil
+        let storyUp = controller.activeStoryOverlay != nil || floaterStoryOrchestrator.storyOverlayActive
+            || StoryLayerPresence.shared.anyOpen
+        // The later of the two is on top: a nudge, survey or guide arriving over an open story
+        // viewer is not covered by it, while a story opened from a rail inside a nudge covers it.
+        if !blockingUp || !storyUp {
+            blockingAboveStory = false
+        } else if storyUp, !storyCoverWasUp {
+            blockingAboveStory = false
+        } else if blockingUp, !blockingCoverWasUp {
+            blockingAboveStory = true
         }
+        blockingCoverWasUp = blockingUp
+        storyCoverWasUp = storyUp
+        if blockingUp { mediaCovers.insert(.nudge) }
         if controller.gameOpen { mediaCovers.insert(.game) }
-        if controller.activeStoryOverlay != nil || floaterStoryOrchestrator.storyOverlayActive {
-            mediaCovers.insert(.story)
-        }
-        if pipShowing, floaterOrchestrator.surface == .expanded { mediaCovers.insert(.expandedPip) }
+        // A story viewer under a nudge, survey or guide covers inline content, which that surface
+        // covers too, but never the surface's own videos (R-22).
+        if storyUp, !blockingAboveStory { mediaCovers.insert(.story) }
+        // An expanded PiP that is itself covered (a nudge, survey or guide shown over it, a story,
+        // a game, a host screen) covers nothing: whatever is over it plays its own videos (R-29).
+        if pipShowing, floaterOrchestrator.surface == .expanded, !pipCovered { mediaCovers.insert(.expandedPip) }
         MediaCoverState.shared.set(mediaCovers)
+    }
+
+    /// A nudge, survey, guide, game (opening or open) or story viewer is up.
+    private var campaignCoverUp: Bool {
+        controller.activeNudge != nil || surveyOrchestrator.state != nil
+            || guideOrchestrator.state != nil || controller.gameOpen
+            || controller.activeStoryOverlay != nil
+    }
+
+    /// Whether something covers the PiP window: a campaign cover, the story floater's viewer, or
+    /// a screen the host presented.
+    private func pipCoverUp() -> Bool {
+        campaignCoverUp || floaterStoryOrchestrator.storyOverlayActive
+            || Self.hostPresentationCovers(hostWindowForTesting ?? ViewControllerUtil.keyWindow())
     }
 
     /// Whether a presented controller (other than one on its way out) sits over the
@@ -2735,6 +2771,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         AnchorRegistry.shared.resetForTesting()
         floaterOrchestrator.dispose()
         floaterStoryOrchestrator.dispose()
+        StoryLayerPresence.shared.reset()
         activeExternalGuide = nil
         events.clearImpressions()
         dwellTracker.clear()

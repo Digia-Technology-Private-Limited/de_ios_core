@@ -20,6 +20,9 @@ struct FloaterMediaView: View {
     /// Whether the video means to play (`FloaterOrchestrator.videoPlayRequested`): the content's
     /// autoplay, then the play/pause control. Nil: the content's autoplay.
     var videoPlayRequested: Bool? = nil
+    /// The video is held paused (`FloaterOrchestrator.videoHeld`: a cover over the window, or the
+    /// app not active). Held through the `MediaVideo`'s `VideoShowing`, never the player.
+    var videoHeld: Bool = false
     let muted: Bool
     let cover: Bool
     let resolvedUrl: String
@@ -28,6 +31,9 @@ struct FloaterMediaView: View {
     var lottieSource: LottieAnimationSource? = nil
     /// Another Digia video took the window's sound: the window shows itself muted.
     var onMutedByOther: () -> Void = {}
+    /// The video lost its player (decoder busy, or the pool took it) and is on its still
+    /// (`FloaterOrchestrator.windowVideoLost`).
+    var onVideoLost: () -> Void = {}
 
     var body: some View {
         switch media.kind {
@@ -41,6 +47,7 @@ struct FloaterMediaView: View {
                 muted: muted,
                 volume: media.volume,
                 autoplay: videoPlayRequested ?? media.autoplay,
+                suspended: videoHeld,
                 // The window owns the ground: its own background shows between ready and the first
                 // frame (no #1A1A1A backdrop, no spinner: OD-20) and letterboxes the video after
                 // it (the expanded background), as on `main`.
@@ -48,6 +55,7 @@ struct FloaterMediaView: View {
                 playerKey: videoPlayerKey,
                 poolPriority: .onScreen,
                 showAgain: videoShowAgain,
+                onLost: onVideoLost,
                 onMutedByOther: onMutedByOther
             )
         case .lottie:

@@ -170,12 +170,12 @@ final class SplashOrientation {
         }
         let lock = SplashOrientation(scene: scene, hostMask: mask, hostRoot: root)
         root?.setNeedsUpdateOfSupportedInterfaceOrientations()
-        scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) { _ in }
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) { @Sendable _ in }
         return lock
     }
 
     func restore() {
         hostRoot?.setNeedsUpdateOfSupportedInterfaceOrientations()
-        scene.requestGeometryUpdate(.iOS(interfaceOrientations: hostMask)) { _ in }
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: hostMask)) { @Sendable _ in }
     }
 }
