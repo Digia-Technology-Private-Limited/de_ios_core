@@ -501,6 +501,8 @@ private struct FloaterStoryHeroLayer: View {
     @ObservedObject var hero: FloaterStoryHeroModel
     let onAction: (CampaignCanvasActionRequest) -> Void
     @ObservedObject private var canvasTheme = CampaignCanvasTheme.shared
+    /// A game opened from the story pauses it underneath (AV-14).
+    @ObservedObject private var controller = SDKInstance.shared.controller
     @Environment(\.colorScheme) private var colorScheme
 
     /// This layer's own copy of the story phase, run from `hero`.
@@ -581,7 +583,10 @@ private struct FloaterStoryHeroLayer: View {
                 onAction: onAction,
                 onDismiss: { orchestrator.closeStory() },
                 showsOverlays: showsOverlays,
-                safeAreaInsets: safeAreaInsets
+                safeAreaInsets: safeAreaInsets,
+                // A game opened from the story's CTA, or a nudge, survey or guide over it: the
+                // story holds underneath and resumes where it stopped (#438, AV-14).
+                playbackAllowed: !controller.gameOpen && !orchestrator.obscured
             )
             .environment(\.digiaVariables, state.variableContext)
             .environment(\.digiaCampaignKey, state.payload.campaignKey)

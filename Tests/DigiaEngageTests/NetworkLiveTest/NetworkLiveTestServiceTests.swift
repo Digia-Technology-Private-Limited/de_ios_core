@@ -148,6 +148,8 @@ struct NetworkLiveTestServiceTests {
         service.setEnabled(true)
 
         NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        // The app is active again afterwards, so no later test starts in a backgrounded app.
+        defer { returnToForeground() }
         // Fails if: the background observer stops calling client.stop() — a backgrounded phone
         // keeps a lease the dashboard keeps offering tests to.
         #expect(await networkLiveTestWait { net.openStreams == 0 })
@@ -164,6 +166,8 @@ struct NetworkLiveTestServiceTests {
 
         NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
         NotificationCenter.default.post(name: UIApplication.willEnterForegroundNotification, object: nil)
+        // As iOS does, the app becomes active after it returns (once this test has checked).
+        defer { NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil) }
         await networkLiveTestDrain(0.1)
 
         // Fails if: the foreground observer drops its `self.isEnabled` check.

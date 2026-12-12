@@ -93,7 +93,18 @@ let mediaVideoBackdrop = Color(red: 0x1A / 255, green: 0x1A / 255, blue: 0x1A / 
 /// scrolled fully out of its window or out of a clipping ancestor (a host's ScrollView keeps an
 /// off-screen video mounted, so `onDisappear` never comes), or taken out of the window. Seen again,
 /// it plays on from the same place only if it was playing, as with `pausesInBackground`. Canvas and
-/// nudge video pass it.
+/// nudge video pass it. It also pauses while a Digia surface covers the video (a nudge, survey,
+/// guide, game, story viewer or the expanded PiP, `MediaCoverState`) unless the video is drawn
+/// inside that surface (`mediaCoverExempt`), and while a screen is presented over the video's
+/// controller (a host sheet, full-screen cover, alert or modal, AV-17b). When the cover leaves it
+/// plays on only if it was playing: a user's pause stays.
+///
+/// A video that mounts while it cannot run (covered, presented over, hidden, `suspended`) mounts
+/// paused and takes no playback: it would otherwise preempt the video on screen, which then stays
+/// paused for good (R-28). It starts, taking the playback as any autoplay does, once it can run.
+///
+/// AVKit's own full screen (`showControls`) is the video itself, not a cover: it neither pauses the
+/// video nor, when SwiftUI reports the inline view gone meanwhile, closes it (R-27).
 ///
 /// Callbacks (the same set on every stack): `onFirstFrame` once per opened URL (again after a
 /// handover to a new holder), `onEnded` when playback reaches the end and isn't looping,
@@ -119,6 +130,11 @@ struct MediaVideo: View {
     /// The level when not muted, 0...1 (the PIP's authored volume). Independent of `muted`.
     var volume: Float = 1
     var autoplay: Bool = true
+    /// The surface holds the video paused while it stays mounted (the PiP under a cover or while
+    /// the app is not active): applied as the showing's run state (`VideoShowing.setAppActive`), so
+    /// the play intent and the playback order survive the hold, and the video plays again when it
+    /// ends only if it meant to play.
+    var suspended: Bool = false
     var showControls: Bool = false
     var pausesInBackground: Bool = false
     var pausesWhenHidden: Bool = false
@@ -258,6 +274,12 @@ private struct MediaVideoContent: View {
     @State private var inactive = false
     /// The view cannot be seen though it is mounted (`pausesWhenHidden`).
     @State private var hidden = false
+    /// A screen is presented over the view's controller (`pausesWhenHidden`).
+    @State private var underPresented = false
+    @ObservedObject private var coverState = MediaCoverState.shared
+    @Environment(\.mediaCoverExempt) private var coverExempt
+    /// What the view keeps between its mount and its moments, outside the render (no redraw).
+    @StateObject private var mount = MediaVideoMount()
     /// The player's layer (or the controller) has a frame to draw. The OS drops it when the app
     /// goes to the background, and it is empty again for a moment after the app returns.
     @State private var layerReady = false
@@ -304,16 +326,66 @@ private struct MediaVideoContent: View {
         .clipped()
         .background {
             if video.pausesWhenHidden {
-                MediaVisibilityProbe { visible in
-                    hidden = !visible
-                    applyRunState()
+                ZStack {
+                    MediaVisibilityProbe { visible in
+                        hidden = !visible
+                        applyRunState()
+                    }
+                    MediaHostCoverProbe { covered in
+                        underPresented = covered
+                        applyRunState()
+                    }
                 }
             }
         }
-        .onAppear { showing.show(video.spec(url: video.url, key: video.playerKey)) }
-        .onDisappear { showing.close() }
+        .onChange(of: digiaCovered) { _ in applyRunState() }
+        // The new value comes in the argument: the closure may still see the old properties.
+        .onChange(of: video.suspended) {
+            mount.suspended = $0
+            applyRunState()
+        }
+        .onAppear {
+            mount.closeAfterFullScreen = false
+            mount.suspended = video.suspended
+            let spec = video.spec(url: video.url, key: video.playerKey)
+            // The author changed `autoplay` while the view was away: that is the intent now.
+            if spec.autoplay != mount.spec?.autoplay { mount.resumePlaying = false }
+            mount.spec = spec
+            // Mounted where it cannot run: paused, and the playback left to the video on screen
+            // until it can (R-28). The hold goes on first, so the showing opens paused.
+            mount.deferredAutoplay = (spec.autoplay || mount.resumePlaying) && !canRun
+            applyRunState()
+            showing.show(mount.effective(spec))
+        }
+        .onDisappear {
+            // Into AVKit's full screen: the video plays on there (R-27).
+            if mount.avkitFullScreen {
+                mount.closeAfterFullScreen = true
+                return
+            }
+            // A full-screen cover takes the view out of the window: a video that was playing
+            // plays again when the view comes back, also one the user started (R-35B).
+            mount.resumePlaying = mount.playingWhileRunnable
+            mount.deferredAutoplay = false
+            showing.close()
+        }
+        // What the showing did while it could run: a hold's pause (cover, hidden, inactive) is
+        // not the user's, so it is not heard.
+        .onReceive(showing.$state) { state in
+            guard canRun else { return }
+            switch state {
+            case .playing: mount.playingWhileRunnable = true
+            case .paused, .failed: mount.playingWhileRunnable = false
+            default: break
+            }
+        }
         // The new spec comes in the argument: the closure may still see the old properties.
-        .onChange(of: video.spec(url: video.url, key: video.playerKey)) { showing.show($0) }
+        .onChange(of: video.spec(url: video.url, key: video.playerKey)) {
+            // The author turned autoplay on or off: that is the intent now.
+            if $0.autoplay != mount.spec?.autoplay { mount.resumePlaying = false }
+            mount.spec = $0
+            showing.show(mount.effective($0))
+        }
         .onChange(of: video.showAgain) { _ in showing.userPlay() }
         .onReceive(MediaVideoTestFaults.fail) { kind in
             // Test-only: a playing video breaks the way the engine reports `kind`.
@@ -338,9 +410,41 @@ private struct MediaVideoContent: View {
     }
 
     /// The showing runs only while the app is active and the view can be seen: it pauses what
-    /// wants to play and later resumes only that (`VideoShowing.setAppActive`).
+    /// wants to play and later resumes only that (`VideoShowing.setAppActive`). A video that
+    /// mounted where it could not run starts now (R-28).
     private func applyRunState() {
-        showing.setAppActive(!inactive && !hidden)
+        let active = canRun
+        showing.setAppActive(active)
+        guard active, mount.deferredAutoplay, let spec = mount.spec else { return }
+        mount.deferredAutoplay = false
+        showing.show(mount.effective(spec))
+    }
+
+    /// The app is active, the view can be seen, nothing covers it and the surface does not hold it.
+    /// AVKit's full screen is the video itself: the inline view under it is neither covered nor
+    /// hidden meanwhile (R-27).
+    private var canRun: Bool {
+        let fullScreen = mount.avkitFullScreen
+        let obscured = video.pausesWhenHidden && ((underPresented && !fullScreen) || digiaCovered)
+        return !inactive && !(hidden && !fullScreen) && !obscured && !mount.suspended
+    }
+
+    /// AVKit's full screen began or ended (`MediaPlayerControllerView`). A view SwiftUI reported
+    /// gone while it was up, and that has not come back, closes now.
+    private func avkitFullScreenChanged(_ fullScreen: Bool) {
+        mount.avkitFullScreen = fullScreen
+        if !fullScreen, mount.closeAfterFullScreen {
+            mount.closeAfterFullScreen = false
+            mount.deferredAutoplay = false
+            showing.close()
+            return
+        }
+        applyRunState()
+    }
+
+    /// A Digia surface the video is not drawn inside covers it (`pausesWhenHidden`).
+    private var digiaCovered: Bool {
+        video.pausesWhenHidden && coverState.covered(exempt: coverExempt)
     }
 
     /// Keeps the latest closures, so a parent passing new ones for the same URL is heard. Only a
@@ -367,7 +471,10 @@ private struct MediaVideoContent: View {
     @ViewBuilder
     private func playerView(_ player: DigiaVideoPlayer) -> some View {
         if video.showControls {
-            MediaPlayerControllerView(player: player.avPlayer, gravity: video.fit.videoGravity) { ready in
+            MediaPlayerControllerView(
+                player: player.avPlayer, gravity: video.fit.videoGravity,
+                onFullScreen: { avkitFullScreenChanged($0) }
+            ) { ready in
                 layerReady = ready
                 if ready { showing.frameShown() }
             }
@@ -380,7 +487,41 @@ private struct MediaVideoContent: View {
     }
 }
 
-/// Tells whether its view can be seen: in a window, and not scrolled fully out of the window or out
+/// A `MediaVideo` node's own bookkeeping, kept by reference so a moment (an appear, a probe, an
+/// AVKit delegate call) reads what the one before it wrote, with no redraw.
+@MainActor
+final class MediaVideoMount: ObservableObject {
+    /// Mounted where it could not run with `autoplay` on: the showing was opened paused, and starts
+    /// once the view can run (R-28).
+    var deferredAutoplay = false
+    /// AVKit's native full screen is up (R-27).
+    var avkitFullScreen = false
+    /// The latest `MediaVideo.suspended` and spec: an `onChange` closure may still see the old
+    /// properties.
+    var suspended = false
+    var spec: VideoShowingSpec?
+    /// SwiftUI reported the view gone while AVKit's full screen was up: closed when full screen
+    /// ends, unless the view appeared again meanwhile.
+    var closeAfterFullScreen = false
+
+    /// The showing was playing the last time the view could run (a hold's pause is not counted).
+    var playingWhileRunnable = false
+    /// The view went (`onDisappear`) while its video played, the user's play included: it plays
+    /// again when the view comes back, whatever `autoplay` says, until the author changes
+    /// `autoplay` (R-35B). A user's pause before it went stays (#442).
+    var resumePlaying = false
+
+    /// The spec the showing is given: playing again after the view came back (`resumePlaying`),
+    /// and paused while a deferred autoplay waits.
+    func effective(_ spec: VideoShowingSpec) -> VideoShowingSpec {
+        var out = spec
+        if resumePlaying { out.autoplay = true }
+        if deferredAutoplay { out.autoplay = false }
+        return out
+    }
+}
+
+/// Tells whether its view can be seen (`MediaHostCoverProbe` reports a screen presented over it): in a window, and not scrolled fully out of the window or out
 /// of a clipping ancestor. Checked when an ancestor scroll view scrolls (KVO on `contentOffset`),
 /// when the view moves to or from a window, and on its layout; only a change is reported. No timer
 /// and no display link.
@@ -448,14 +589,50 @@ final class MediaVisibilityProbeView: UIView {
 
 /// `main`'s native controls (`AVPlayerViewController`, as canvas and nudge video drew them).
 /// Reports when the video is ready to display, which is the first frame, and when it is not again.
-private struct MediaPlayerControllerView: UIViewControllerRepresentable {
+struct MediaPlayerControllerView: UIViewControllerRepresentable {
     let player: AVPlayer
     let gravity: AVLayerVideoGravity
+    /// AVKit's native full screen began (`true`) or ended (`false`), once its transition settled.
+    var onFullScreen: (Bool) -> Void = { _ in }
     let onReadyForDisplay: (Bool) -> Void
 
-    final class Coordinator {
+    /// Hears AVKit's full screen through its delegate: the presented `AVFullScreenViewController`
+    /// is the video itself, not a screen over it (R-27).
+    @MainActor
+    final class Coordinator: NSObject, @preconcurrency AVPlayerViewControllerDelegate {
         var readyObserver: NSKeyValueObservation?
         weak var boundItem: AVPlayerItem?
+        var onFullScreen: (Bool) -> Void = { _ in }
+        /// AVKit's full screen is up: `onFullScreen(true)` was sent and its `false` is still owed.
+        /// Read by `dismantleUIViewController`, which pays it if the view goes first (C-5).
+        var inFullScreen = false
+
+        func playerViewController(
+            _ playerViewController: AVPlayerViewController,
+            willBeginFullScreenPresentationWithAnimationCoordinator coordinator: UIViewControllerTransitionCoordinator
+        ) {
+            inFullScreen = true
+            onFullScreen(true)
+            coordinator.animate(alongsideTransition: nil) { [weak self] context in
+                guard context.isCancelled, let self, self.inFullScreen else { return }
+                self.inFullScreen = false
+                self.onFullScreen(false)
+            }
+        }
+
+        func playerViewController(
+            _ playerViewController: AVPlayerViewController,
+            willEndFullScreenPresentationWithAnimationCoordinator coordinator: UIViewControllerTransitionCoordinator
+        ) {
+            coordinator.animate(alongsideTransition: nil) { [weak self] context in
+                guard !context.isCancelled, let self, self.inFullScreen else { return }
+                self.inFullScreen = false
+                // Taken now: the coordinator may be gone by the hop, and the `false` must still land.
+                let notify = self.onFullScreen
+                // A turn later: the inline view's own appear, if it comes back, lands first.
+                DispatchQueue.main.async { notify(false) }
+            }
+        }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -464,11 +641,13 @@ private struct MediaPlayerControllerView: UIViewControllerRepresentable {
         let controller = AVPlayerViewController()
         controller.view.backgroundColor = .black
         controller.showsPlaybackControls = true
+        controller.delegate = context.coordinator
         updateUIViewController(controller, context: context)
         return controller
     }
 
     func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
+        context.coordinator.onFullScreen = onFullScreen
         controller.videoGravity = gravity
         guard controller.player !== player || context.coordinator.boundItem !== player.currentItem else { return }
         context.coordinator.boundItem = player.currentItem
@@ -480,10 +659,23 @@ private struct MediaPlayerControllerView: UIViewControllerRepresentable {
         }
     }
 
+    /// Gone while AVKit's full screen was up (the view dismissed, or the showing lost its player to
+    /// eviction or a failure): full screen's end is reported here, as its delegate will not be
+    /// heard again. Otherwise `MediaVideoMount.avkitFullScreen` stays `true` and the showing a
+    /// disappeared view left open (`closeAfterFullScreen`) never closes, keeping its pool lease and
+    /// the playback from the videos below (C-5).
     static func dismantleUIViewController(_ controller: AVPlayerViewController, coordinator: Coordinator) {
+        controller.delegate = nil
         coordinator.readyObserver?.invalidate()
         coordinator.readyObserver = nil
         controller.player = nil
+        if coordinator.inFullScreen {
+            coordinator.inFullScreen = false
+            // A turn later, as in `willEnd`: out of SwiftUI's update, and after the view's own
+            // disappear, so a view that went sets `closeAfterFullScreen` before this lands.
+            let notify = coordinator.onFullScreen
+            DispatchQueue.main.async { notify(false) }
+        }
     }
 }
 

@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UIKit
 internal import DigiaVideoEngine
@@ -57,9 +58,11 @@ final class StoryLayer {
         let presenter = container == nil ? ViewControllerUtil.topViewController() : nil
         guard container != nil || presenter != nil else { return false }
 
+        let cover = StoryLayerCover()
         let host = StoryLayerHostingController(
-            rootView: StoryLayerRoot(fadeIn: fadeIn, content: content()),
-            onEscape: onEscape
+            rootView: StoryLayerRoot(fadeIn: fadeIn, cover: cover, content: content()),
+            onEscape: onEscape,
+            cover: cover
         )
         // Clear, so the floater's hero shows the app around it as it grows.
         host.view.backgroundColor = .clear
@@ -73,13 +76,21 @@ final class StoryLayer {
             host.didMove(toParent: container)
         } else {
             presenter?.present(host, animated: false)
+            // UIKit refused it (the presenter already presents, or is on its way out): it only
+            // logs, and the layer never shows, so it is not a story on screen.
+            guard host.presentingViewController != nil else {
+                presented = nil
+                return false
+            }
         }
+        StoryLayerPresence.shared.opened(host)
         return true
     }
 
     func dismiss() {
         guard let presented else { return }
         self.presented = nil
+        StoryLayerPresence.shared.closed(presented)
         if presented.parent != nil {
             presented.willMove(toParent: nil)
             presented.view.removeFromSuperview()
@@ -93,17 +104,22 @@ final class StoryLayer {
 /// Fades a rail's story in; the floater passes `fadeIn: false`, because its hero is the transition.
 private struct StoryLayerRoot<Content: View>: View {
     let fadeIn: Bool
+    @ObservedObject var cover: StoryLayerCover
     let content: Content
     @State private var alpha: Double
 
-    init(fadeIn: Bool, content: Content) {
+    init(fadeIn: Bool, cover: StoryLayerCover, content: Content) {
         self.fadeIn = fadeIn
+        self.cover = cover
         self.content = content
         _alpha = State(initialValue: fadeIn ? 0 : 1)
     }
 
     var body: some View {
         content
+            // A video drawn inside the story is not paused by the story's own cover.
+            .mediaCoverExempt(.story)
+            .environment(\.storyPlaybackAllowed, cover.playbackAllowed)
             .opacity(alpha)
             .onAppear {
                 guard fadeIn else { return }
@@ -119,15 +135,84 @@ protocol DigiaStoryLayerPresentation: UIViewController {}
 private final class StoryLayerHostingController<Content: View>: UIHostingController<Content>,
     DigiaStoryLayerPresentation {
     private let onEscape: (() -> Void)?
+    private let cover: StoryLayerCover?
+    /// Watches for a presented screen going away: UIKit tells the presenter nothing when a sheet
+    /// or alert it presents is dismissed.
+    private var coverPoll: Timer?
 
-    init(rootView: Content, onEscape: (() -> Void)?) {
+    init(rootView: Content, onEscape: (() -> Void)?, cover: StoryLayerCover) {
         self.onEscape = onEscape
+        self.cover = cover
         super.init(rootView: rootView)
     }
 
     @MainActor required dynamic init?(coder aDecoder: NSCoder) {
         onEscape = nil
+        cover = nil
         super.init(coder: aDecoder)
+    }
+
+    deinit {
+        // Freed without a disappear that said it closed: the presence holds it weakly, and
+        // re-reads once it is gone, so the story no longer counts as on screen.
+        Task { @MainActor in StoryLayerPresence.shared.refresh() }
+    }
+
+    // A screen the host (or a game) presents over the story: a modal, a SwiftUI sheet, an alert.
+    // Presented from this controller (it is the top one), so the story pauses at once.
+    override func present(
+        _ viewControllerToPresent: UIViewController, animated flag: Bool, completion: (() -> Void)? = nil
+    ) {
+        super.present(viewControllerToPresent, animated: flag, completion: completion)
+        syncHostCover()
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        syncHostCover(disappearing: true)
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        // Gone for good (dismissed, by `StoryLayer` or by anyone else): no longer a story on screen.
+        if isBeingDismissed || isMovingFromParent || (presentingViewController == nil && parent == nil) {
+            StoryLayerPresence.shared.closed(self)
+        }
+    }
+
+    private func syncHostCover(disappearing: Bool = false) {
+        let covered = disappearing || isCoveredByPresentation
+        cover?.setHostCovered(covered)
+        if covered { startCoverPoll() }
+    }
+
+    /// Polls until the screen over this one is gone. The timer holds this controller weakly, so a
+    /// layer dismissed while it polls is freed, and the timer ends with it.
+    private func startCoverPoll() {
+        guard coverPoll == nil else { return }
+        coverPoll = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] timer in
+            guard let self else {
+                timer.invalidate()
+                return
+            }
+            MainActor.assumeIsolated { self.pollHostCover() }
+        }
+    }
+
+    private func pollHostCover() {
+        guard !isCoveredByPresentation else { return }
+        coverPoll?.invalidate()
+        coverPoll = nil
+        // The layer itself went away (its story closed): nothing plays on in it.
+        guard viewIfLoaded?.window != nil else { return }
+        cover?.setHostCovered(false)
+    }
+
+    /// A screen sits over this one, including one the user is swiping down: an interactive
+    /// dismissal (`isBeingDismissed`) can still be cancelled and leave the screen up, so the story
+    /// plays on only once it is really gone (R-30).
+    private var isCoveredByPresentation: Bool {
+        presentedViewController != nil
     }
 
     // The interactive "back" (left-edge swipe) and swipe-down dismissals are
@@ -152,11 +237,123 @@ private final class StoryLayerHostingController<Content: View>: UIHostingControl
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        if !isCoveredByPresentation { cover?.setHostCovered(false) }
         becomeFirstResponder()
     }
 
     @objc private func escapePressed() {
         onEscape?()
+    }
+}
+
+/// The story layers on screen: every story viewer, also one a canvas opened (which keeps no state on
+/// the overlay controller), covers the host's inline media (`MediaCoverKind.story`,
+/// `SDKInstance.syncFloatersObscured`).
+@MainActor
+final class StoryLayerPresence: ObservableObject {
+    static let shared = StoryLayerPresence()
+
+    @Published private(set) var anyOpen = false
+    /// Held weakly: a layer freed without a disappear UIKit reported (its presenter torn down with
+    /// it) drops out on its own, and its `deinit` refreshes `anyOpen`, so it can never stay `true`.
+    private let open = NSHashTable<UIViewController>.weakObjects()
+
+    func opened(_ layer: UIViewController) {
+        open.add(layer)
+        refresh()
+    }
+
+    func closed(_ layer: UIViewController) {
+        open.remove(layer)
+        refresh()
+    }
+
+    /// Test reset: no layer is on screen.
+    func reset() {
+        open.removeAllObjects()
+        refresh()
+    }
+
+    /// Re-reads the layers still alive: called once a layer is freed.
+    func refresh() {
+        let any = !open.allObjects.isEmpty
+        if anyOpen != any { anyOpen = any }
+    }
+}
+
+/// Whether a covering occupant blocks playback, counted only from when the story opened: one that
+/// was already up when the story opened (a rail inside a nudge opens its story over that nudge)
+/// does not pause it, until it has gone once. Pure, so the rule is tested without a screen.
+struct StoryCoverBaseline: Equatable {
+    private var ignoringOpenOccupant: Bool
+
+    init(occupiedAtOpen: Bool) { ignoringOpenOccupant = occupiedAtOpen }
+
+    /// Whether `occupied` now covers the story.
+    mutating func covers(occupied: Bool) -> Bool {
+        if !occupied { ignoringOpenOccupant = false }
+        return occupied && !ignoringOpenOccupant
+    }
+}
+
+/// What covers one story layer (#438, AV-14): a game opening or open, a nudge, survey or guide
+/// arriving while the story is open, or a screen presented over the layer's controller. While any
+/// does, the viewer in the layer holds (`storyPlaybackAllowed`) and resumes where it stopped.
+@MainActor
+final class StoryLayerCover: ObservableObject {
+    @Published private(set) var playbackAllowed = true
+
+    private var hostCovered = false
+    private var gameBaseline: StoryCoverBaseline
+    private var blockingBaseline: StoryCoverBaseline
+    private var gameCovers = false
+    private var blockingCovers = false
+    private var watch: AnyCancellable?
+
+    /// `occupants` reads (game open, nudge/survey/guide up); `changes` fires before either changes.
+    init(
+        occupants: @escaping @MainActor () -> (game: Bool, blocking: Bool) = StoryLayerCover.sdkOccupants,
+        changes: AnyPublisher<Void, Never> = StoryLayerCover.sdkChanges()
+    ) {
+        let now = occupants()
+        gameBaseline = StoryCoverBaseline(occupiedAtOpen: now.game)
+        blockingBaseline = StoryCoverBaseline(occupiedAtOpen: now.blocking)
+        // `objectWillChange` fires before the value lands: read on the next main-queue turn.
+        watch = changes.receive(on: RunLoop.main).sink { [weak self] in
+            self?.syncOccupants(occupants())
+        }
+    }
+
+    func setHostCovered(_ covered: Bool) {
+        hostCovered = covered
+        update()
+    }
+
+    func syncOccupants(_ now: (game: Bool, blocking: Bool)) {
+        gameCovers = gameBaseline.covers(occupied: now.game)
+        blockingCovers = blockingBaseline.covers(occupied: now.blocking)
+        update()
+    }
+
+    private func update() {
+        let allowed = !hostCovered && !gameCovers && !blockingCovers
+        if playbackAllowed != allowed { playbackAllowed = allowed }
+    }
+
+    static func sdkOccupants() -> (game: Bool, blocking: Bool) {
+        let sdk = SDKInstance.shared
+        return (
+            sdk.controller.gameOpen,
+            sdk.controller.activeNudge != nil || sdk.surveyOrchestrator.state != nil
+                || sdk.guideOrchestrator.state != nil
+        )
+    }
+
+    static func sdkChanges() -> AnyPublisher<Void, Never> {
+        let sdk = SDKInstance.shared
+        return sdk.controller.objectWillChange
+            .merge(with: sdk.surveyOrchestrator.objectWillChange, sdk.guideOrchestrator.objectWillChange)
+            .eraseToAnyPublisher()
     }
 }
 

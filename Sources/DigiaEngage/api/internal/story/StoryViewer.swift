@@ -384,6 +384,10 @@ struct StoryViewerEntry {
     /// What a video page's letterbox shows after the first frame: black, but the inline story
     /// passes #1A1A1A as on `main` (OD-18).
     var videoGroundAfterFirstFrame: Color = .black
+    /// False while something covers the viewer (a game, a nudge, survey or guide, a screen the
+    /// host presented over it): the page holds exactly as under a finger — video paused, clock
+    /// frozen, no page advances and no analytics — and resumes where it stopped (#438, AV-14).
+    var playbackAllowed = true
 }
 
 // MARK: - Viewer
@@ -411,6 +415,8 @@ struct StoryViewer<Chrome: View>: View {
     @Environment(\.mediaServices) private var mediaServices
     @Environment(\.digiaCampaignKey) private var campaignKey
     @Environment(\.storySlowNetwork) private var slowOverride
+    /// The story layer's own cover signal (see `StoryLayerCover`); true outside a layer.
+    @Environment(\.storyPlaybackAllowed) private var layerPlaybackAllowed
 
     init(entry: StoryViewerEntry, @ViewBuilder chrome: @escaping (StoryViewerContext) -> Chrome) {
         self.entry = entry
@@ -437,7 +443,10 @@ struct StoryViewer<Chrome: View>: View {
         )
     }
 
-    private var running: Bool { applicationActive && !held }
+    private var running: Bool { applicationActive && !held && playbackAllowed }
+
+    /// Whether nothing covers the viewer: the entry point's own signal and the layer's.
+    private var playbackAllowed: Bool { entry.playbackAllowed && layerPlaybackAllowed }
 
     var body: some View {
         GeometryReader { proxy in
@@ -544,7 +553,7 @@ struct StoryViewer<Chrome: View>: View {
                     pageHoldsItsPlayer()
                 },
                 onEnded: {
-                    guard index == session.currentIndex else { return }
+                    guard index == session.currentIndex, playbackAllowed else { return }
                     navigate { session.videoEnded() }
                 },
                 onFailure: { giveUp(index, broken: brokenPages.contains(index)) },
@@ -710,6 +719,18 @@ struct StoryViewer<Chrome: View>: View {
 
     private func slowSource() -> any SlowNetworkSource {
         slowOverride ?? PathSlowNetworkSource.shared
+    }
+}
+
+private struct StoryPlaybackAllowedKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
+extension EnvironmentValues {
+    /// False while the story layer the viewer is drawn in is covered (see `StoryLayerCover`).
+    var storyPlaybackAllowed: Bool {
+        get { self[StoryPlaybackAllowedKey.self] }
+        set { self[StoryPlaybackAllowedKey.self] = newValue }
     }
 }
 

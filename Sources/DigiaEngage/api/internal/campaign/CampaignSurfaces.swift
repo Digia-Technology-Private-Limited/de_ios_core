@@ -236,6 +236,8 @@ final class PipSurface: CampaignSurface {
         let payload = request.payload
         let key = campaign.campaignKey
         let started = sdk.floaterOrchestrator.start(campaign, payload: payload, screenName: sdk.currentScreenForAnchorless)
+        // A cover already up holds the PiP from its first frame, not a main-queue turn later (R-26C).
+        if started { sdk.syncFloatersObscured() }
         let failure = sdk.floaterOrchestrator.lastStartFailureReason
         let failedBusy = sdk.floaterOrchestrator.lastStartFailedBusy
         var busyDetail: [String: Any] = [:]

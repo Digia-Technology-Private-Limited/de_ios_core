@@ -177,6 +177,11 @@ final class FloaterOrchestrator: ObservableObject {
     /// Bumped when a video whose player was taken is shown again: the window's `MediaVideo`
     /// borrows again then (`showAgain`).
     @Published private(set) var videoShowAgain = 0
+    /// Whether the window's video means to play: the content's autoplay, then the play/pause
+    /// control. The window's `MediaVideo` gets it as `autoplay`, so a pause or play goes through
+    /// its `VideoShowing` and the pool's `PlaybackOwner` (Scenario 3B): a pause lets the video it
+    /// preempted (an inline canvas) resume, a play takes the playback back.
+    @Published private(set) var videoPlayRequested = true
     /// The image `preloadImage` decoded, drawn by the window on its first frame. A second
     /// load through `WebImage` showed its black placeholder and could drop the update that
     /// swaps the image in, leaving the window black. `nil` for every other kind, and for an
@@ -185,10 +190,26 @@ final class FloaterOrchestrator: ObservableObject {
     private(set) var lottieSource: LottieAnimationSource?
 
     /// `true` while another campaign or a host modal covers the window. Playback
-    /// pauses (if configured) and visible-time accounting stops, but the floater is
+    /// pauses and visible-time accounting stops, but the floater is
     /// not dismissed. Driven by `SDKInstance.syncFloatersObscured`.
+    ///
+    /// The cover always holds the window's video (Scenario 3A, AV-16), whatever
+    /// `pauseWhenObscured` says: one that arrives over a showing, and one already up when the
+    /// showing started (C-1), so a PiP started under a cover starts paused and plays once the
+    /// cover leaves, unless the user paused it (#442).
     private var obscured = false
-    private var resumeAfterBackground = false
+    /// Whether the app is active (`setAppForegrounded`): resigned, backgrounded or back in the
+    /// foreground but not yet active all hold the video. App state, not the showing's, so it is
+    /// kept across showings: a PiP that starts while the app is inactive starts held.
+    private var appActive = true
+    /// Whether the window's video is held paused: a cover holds it (`obscured`), or the app is
+    /// not active (R-03, R-26). The window's `MediaVideo` gets it as `suspended`, so the hold goes
+    /// through its `VideoShowing` (`setAppActive`), never the player: the showing keeps its play intent and its
+    /// place in the pool's `PlaybackOwner`, plays again when the hold ends only if it meant to
+    /// play (a user's pause stays, #442), and a showing that mounts held never takes the playback
+    /// from the video on screen (R-26C). Both holds are separate, so a cover leaving while the app
+    /// is in the background (or only back in the foreground, still inactive) plays nothing.
+    @Published private(set) var videoHeld = false
     private var mediaEnded = false
     private var tokenCounter: Int64 = 0
     private var moveCount = 0
@@ -284,7 +305,11 @@ final class FloaterOrchestrator: ObservableObject {
         surface = startsExpanded ? .expanded : .collapsed
         dragFraction = nil
         muted = active.config.media.startMuted
-        obscured = false
+        videoPlayRequested = active.config.media.autoplay
+        // A cover already up holds the video from its first frame (R-26C, AV-16): unconditionally,
+        // like a cover that arrives later (C-1).
+        obscured = isObscuredAtStart()
+        refreshVideoHeld()
         closing = false
         mediaEnded = false
         moveCount = 0
@@ -485,6 +510,7 @@ final class FloaterOrchestrator: ObservableObject {
         observeLoss(pool: lost.pool, key: lost.key, url: lost.url)
         if !active.config.media.loop { observeEnd(of: p.avPlayer.currentItem, token: active.token) }
         observeRate(of: p)
+        videoPlayRequested = true
         videoShowAgain += 1
     }
 
@@ -516,8 +542,11 @@ final class FloaterOrchestrator: ObservableObject {
                 guard let self, self.state?.token == token else { return }
                 switch item.status {
                 case .readyToPlay:
+                    // Only reveals the window. Its `MediaVideo` plays the video (autoplay, through
+                    // its `VideoShowing` and the pool's `PlaybackOwner`), and holds it while a cover
+                    // is up or the app is inactive (`videoHeld`): a direct play here started a PiP
+                    // under a cover, or with the app inactive, and took no playback (R-26C).
                     self.markVisible(token: token)
-                    if config.media.autoplay { self.player?.play() }
                 case .failed:
                     let failure = videoFailure(of: item)
                     if failure == .decoderBusy, !self.replacedForBusy {
@@ -551,6 +580,26 @@ final class FloaterOrchestrator: ObservableObject {
         lostVideo = nil
         if let lease, let player { lease.pool.giveBack(key: lease.key, player: player, priority: .onScreen) }
         lease = nil
+    }
+
+    /// The window's video lost its player (`MediaVideo.onLost`: its decoder was busy, or the pool
+    /// took the player): the window is on its still. The orchestrator's own hold is given back as
+    /// when the pool takes it (`videoLost`), so nothing plays the player out of sight, and the
+    /// play control shows the video again (`showVideoAgainIfLost`) instead of pausing a player no
+    /// one shows (R-05).
+    func windowVideoLost() {
+        guard let active = state, !closing, lostVideo == nil, let lease, let player,
+              let url = mediaUsableURL(active.resolvedMediaUrl.trimmingCharacters(in: .whitespacesAndNewlines))
+        else { return }
+        log.d("Window video lost its player (key=\(lease.key))", campaign: active.campaign.campaignKey)
+        if let evictionObserver { lease.pool.removeEvictionObserver(evictionObserver, for: lease.key) }
+        evictionObserver = nil
+        playingCancellables.removeAll()
+        lease.pool.giveBack(key: lease.key, player: player, priority: .onScreen)
+        self.lease = nil
+        self.player = nil
+        isPlaying = false
+        lostVideo = (lease.pool, lease.key, url)
     }
 
     private var playingCancellables = Set<AnyCancellable>()
@@ -636,6 +685,10 @@ final class FloaterOrchestrator: ObservableObject {
         }
     }
 
+    /// Whether something covers the window right now (`SDKInstance.syncFloatersObscured`'s rule),
+    /// read once as a showing starts. Set by `SDKInstance`.
+    var isObscuredAtStart: () -> Bool = { false }
+
     /// Whether a nudge, survey or guide is on screen. A collapsed window can sit
     /// under one (surface rule) but must not open over it. Set by `SDKInstance`.
     var isCoveredByBlockingCampaign: () -> Bool = { false }
@@ -679,7 +732,16 @@ final class FloaterOrchestrator: ObservableObject {
             return
         }
         guard let player else { return }
-        if player.avPlayer.timeControlStatus != .paused { player.pause() } else { player.play() }
+        // Through the window's `MediaVideo`, never the player directly: a direct pause kept the
+        // playback (the inline video it preempted stayed paused) and a direct play took none (two
+        // Digia videos played at once).
+        if player.avPlayer.timeControlStatus != .paused {
+            videoPlayRequested = false
+        } else {
+            videoPlayRequested = true
+            // A user's play (`userPlay`): also takes the playback back from a later video.
+            videoShowAgain += 1
+        }
     }
 
     /// Records where the user left the window. Called once per drag release, not per
@@ -690,44 +752,49 @@ final class FloaterOrchestrator: ObservableObject {
         moveCount += 1
     }
 
-    /// Marks the window covered by a modal. Playback pauses (if configured); the
-    /// campaign lives.
+    /// Marks the window covered by another campaign or a host modal. Playback pauses
+    /// unconditionally (Scenario 3A, matching Flutter and Android): a video must never
+    /// keep playing under something the user is looking at, whatever
+    /// `pauseWhenObscured` says. A video that was playing plays again when the cover
+    /// leaves; one the user had paused stays paused (#442). The campaign lives.
+    ///
+    /// The pause is the window's `MediaVideo`'s (`videoHeld`): its `VideoShowing` keeps meaning to
+    /// play and keeps its place in the pool's `PlaybackOwner`, so a video that started over the
+    /// cover (a story page) and then ended hands the playback back to the PiP, not to the inline
+    /// video below it, and the cover leaving never plays both (R-03).
     func setObscured(_ value: Bool) {
-        guard let active = state, !closing, obscured != value else { return }
+        guard state != nil, !closing, obscured != value else { return }
         obscured = value
         if surface == .expanded {
             if value {
                 accumulateExpandedMs()
-            } else {
+            } else if appActive {
                 expandedStartedAtMs = expandedStartedAtMs ?? now()
             }
         }
-        // Only pause when the author asked for it. A campaign that opts out keeps
-        // playing behind the modal, so audio and progress continue uninterrupted.
-        guard active.config.behavior.pauseWhenObscured else { return }
-        if value {
-            player?.pause()
-        } else if active.config.media.autoplay {
-            player?.play()
-        }
+        refreshVideoHeld()
     }
 
-    /// Pause/resume across app lifecycle. Never restarts from zero.
+    /// Pause/resume across app lifecycle. Never restarts from zero. `false` on resign active and
+    /// on entering the background; `true` only once the app is active again
+    /// (`didBecomeActiveNotification`), never on `willEnterForeground`, where the app is still
+    /// inactive (R-26B). A cover still up keeps the video held (R-26A).
     func setAppForegrounded(_ foregrounded: Bool) {
-        guard state != nil else { return }
-        if !foregrounded {
-            if surface == .expanded { accumulateExpandedMs() }
-            // Only a video that was playing plays again on return; one the user paused stays paused.
-            resumeAfterBackground = resumeAfterBackground
-                || (player.map { $0.avPlayer.timeControlStatus != .paused } ?? false)
-            player?.pause()
-            return
+        guard appActive != foregrounded else { return }
+        appActive = foregrounded
+        if state != nil, !closing, surface == .expanded {
+            if !foregrounded {
+                accumulateExpandedMs()
+            } else if !obscured {
+                expandedStartedAtMs = expandedStartedAtMs ?? now()
+            }
         }
-        let resume = resumeAfterBackground
-        resumeAfterBackground = false
-        guard !obscured else { return }
-        if surface == .expanded { expandedStartedAtMs = expandedStartedAtMs ?? now() }
-        if resume { player?.play() }
+        refreshVideoHeld()
+    }
+
+    private func refreshVideoHeld() {
+        let held = obscured || !appActive
+        if videoHeld != held { videoHeld = held }
     }
 
     /// The corner the window is resting in, for the `last_position` property.
@@ -787,7 +854,11 @@ final class FloaterOrchestrator: ObservableObject {
         }
 
         closing = true
+        // Paused at once, as the dismissal begins (W8-02): the showing is over, so this teardown
+        // pause is no hold to resume from. And through the window's `MediaVideo`, as a pause from
+        // the control, so the video it preempted resumes now, not once the window has animated out.
         player?.pause()
+        videoPlayRequested = false
         exitTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(exit.durationMs) * 1_000_000)
             guard !Task.isCancelled else { return }
@@ -812,6 +883,7 @@ final class FloaterOrchestrator: ObservableObject {
         surface = .collapsed
         dragFraction = nil
         obscured = false
+        refreshVideoHeld()
         closing = false
         mediaEnded = false
         expandedMs = 0
@@ -897,6 +969,9 @@ final class FloaterOrchestrator: ObservableObject {
         awaitingMedia = false
         closing = false
         obscured = false
+        // Host shutdown or a test reset: the next host starts from an active app.
+        appActive = true
+        refreshVideoHeld()
         mediaEnded = false
         expandedMs = 0
         expandedStartedAtMs = nil

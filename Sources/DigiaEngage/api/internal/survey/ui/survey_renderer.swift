@@ -161,6 +161,7 @@ private struct SurveySession: View {
             }
             let guardedSheetContent = sheetContent
                 .interactiveDismissDisabled(true)
+                .mediaCoverExempt(.nudge)
                 .onAppear { reportVisible() }
             // `.presentationBackground` needs iOS 16.4; below that, the cover's
             // (opaque) default background is used as-is.

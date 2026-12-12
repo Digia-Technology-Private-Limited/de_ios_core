@@ -47,6 +47,61 @@ private struct VolumeHost: View {
 }
 
 @MainActor
+private final class ShownModel: ObservableObject {
+    @Published var shown = true
+}
+
+/// A video with native controls that the test takes away, as a nudge's dismissal does.
+private struct ControlsHost: View {
+    @ObservedObject var model: ShownModel
+    let url: String
+
+    var body: some View {
+        if model.shown {
+            MediaVideo(url: url, autoplay: true, showControls: true, playerKey: "fullscreen")
+        } else {
+            Color.clear
+        }
+    }
+}
+
+/// An AVKit full-screen transition that never settles: the test plays only its start, the way
+/// AVKit's delegate hears one; the completions are kept, never run.
+@MainActor
+final class PendingTransitionCoordinator: NSObject, UIViewControllerTransitionCoordinator {
+    private(set) var completions: [((any UIViewControllerTransitionCoordinatorContext) -> Void)?] = []
+    var isAnimated: Bool { false }
+    var presentationStyle: UIModalPresentationStyle { .fullScreen }
+    var initiallyInteractive: Bool { false }
+    var isInterruptible: Bool { false }
+    var isInteractive: Bool { false }
+    var isCancelled: Bool { false }
+    var transitionDuration: TimeInterval { 0 }
+    var percentComplete: CGFloat { 0 }
+    var completionVelocity: CGFloat { 1 }
+    var completionCurve: UIView.AnimationCurve { .linear }
+    var containerView: UIView { UIView() }
+    var targetTransform: CGAffineTransform { .identity }
+    func viewController(forKey key: UITransitionContextViewControllerKey) -> UIViewController? { nil }
+    func view(forKey key: UITransitionContextViewKey) -> UIView? { nil }
+    func animate(
+        alongsideTransition animation: ((any UIViewControllerTransitionCoordinatorContext) -> Void)?,
+        completion: ((any UIViewControllerTransitionCoordinatorContext) -> Void)?
+    ) -> Bool {
+        completions.append(completion)
+        return true
+    }
+    func animateAlongsideTransition(
+        in view: UIView?, animation: ((any UIViewControllerTransitionCoordinatorContext) -> Void)?,
+        completion: ((any UIViewControllerTransitionCoordinatorContext) -> Void)?
+    ) -> Bool {
+        completions.append(completion)
+        return true
+    }
+    func notifyWhenInteractionEnds(_ handler: @escaping (any UIViewControllerTransitionCoordinatorContext) -> Void) {}
+    func notifyWhenInteractionChanges(_ handler: @escaping (any UIViewControllerTransitionCoordinatorContext) -> Void) {}
+}
+
 private final class PlayModel: ObservableObject {
     @Published var autoplay = false
 }
@@ -332,6 +387,8 @@ struct MediaVideoComponentTests {
         defer { ComponentTestHost.unmount(window) }
         #expect(await waitUntilMedia { (pool.heldPlayer(for: "no-background")?.avPlayer.rate ?? 0) > 0 })
         NotificationCenter.default.post(name: UIApplication.willResignActiveNotification, object: nil)
+        // The app is active again afterwards, so no later test starts in a resigned app.
+        defer { NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil) }
         _ = await waitUntilMedia(timeout: 0.5) { pool.heldPlayer(for: "no-background")?.avPlayer.rate == 0 }
         #expect((pool.heldPlayer(for: "no-background")?.avPlayer.rate ?? 0) > 0)
     }
@@ -446,6 +503,55 @@ struct MediaVideoComponentTests {
         model.muted = false
         #expect(await waitUntilMedia { !player.avPlayer.isMuted })
         #expect(player.avPlayer.volume == 0.5, "audible at the authored level")
+    }
+
+    // C-5: guards the owed `onFullScreen(false)` in `MediaPlayerControllerView.dismantleUIViewController`.
+    // A view taken away while AVKit's full screen was up never hears its delegate again.
+    @Test("dismantling the controls view while in full screen reports full screen ended")
+    func dismantleInFullScreenReportsEnd() async {
+        var reported: [Bool] = []
+        let view = MediaPlayerControllerView(
+            player: AVPlayer(), gravity: .resizeAspect, onFullScreen: { reported.append($0) },
+            onReadyForDisplay: { _ in })
+        let coordinator = view.makeCoordinator()
+        coordinator.onFullScreen = view.onFullScreen
+        let controller = AVPlayerViewController()
+        controller.delegate = coordinator
+        coordinator.playerViewController(
+            controller, willBeginFullScreenPresentationWithAnimationCoordinator: PendingTransitionCoordinator())
+        #expect(reported == [true])
+
+        MediaPlayerControllerView.dismantleUIViewController(controller, coordinator: coordinator)
+        #expect(controller.delegate == nil)
+        #expect(await waitUntilMedia { reported == [true, false] })
+        #expect(!coordinator.inFullScreen)
+        _ = await waitUntilMedia(timeout: 0.2) { false }
+        #expect(reported == [true, false], "reported once")
+    }
+
+    // C-5: a video with controls dismissed while AVKit's full screen was up closes its showing:
+    // its pool lease goes, so the videos below get the playback back.
+    @Test("a video dismissed in AVKit full screen closes its showing")
+    func dismissedInFullScreenCloses() async throws {
+        install()
+        defer { MediaOrigin.end() }
+        let video = MediaOrigin.url("fullscreen.mp4")
+        MediaOrigin.set(.status(200, try testkitAsset("movie.mp4")), for: video)
+        let pool = MediaServices.current.videoPool
+        let model = ShownModel()
+
+        let window = MediaStage.mount(ControlsHost(model: model, url: video.absoluteString))
+        defer { ComponentTestHost.unmount(window) }
+        #expect(await waitUntilMedia { !Self.playerControllers(in: window.rootViewController).isEmpty })
+        #expect(await waitUntilMedia { pool.heldPlayer(for: "fullscreen") != nil })
+        let controller = try #require(Self.playerControllers(in: window.rootViewController).first)
+        let delegate = try #require(controller.delegate)
+        delegate.playerViewController?(
+            controller, willBeginFullScreenPresentationWithAnimationCoordinator: PendingTransitionCoordinator())
+
+        model.shown = false
+        #expect(await waitUntilMedia { pool.heldPlayer(for: "fullscreen") == nil },
+                "the showing closes and gives its player back")
     }
 
     /// The players the window's layers draw.

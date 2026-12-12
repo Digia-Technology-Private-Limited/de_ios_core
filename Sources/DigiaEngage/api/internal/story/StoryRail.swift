@@ -247,8 +247,19 @@ struct StoryRail: View {
     @State private var lastSettledVisibility: StoryRailVisibility?
     /// Bumped when the test-only playback flag flips, so the cards re-read it. Never in production.
     @State private var testPlaybackGeneration = 0
+    /// A screen is presented over the rail's controller (a host sheet, alert or modal, AV-17b).
+    @State private var underPresented = false
+    @ObservedObject private var coverState = MediaCoverState.shared
+    @Environment(\.mediaCoverExempt) private var coverExempt
     @Environment(\.digiaCampaignKey) private var campaignKey
     @Environment(\.mediaServices) private var services
+
+    /// The rail holds its cards while its own viewer is open, while a Digia surface it is not drawn
+    /// inside covers it (a nudge, survey, guide, game, story viewer or expanded PiP), or while a
+    /// screen is presented over it. When the last cover leaves, the rotation restarts.
+    private var covered: Bool {
+        overlayOpen || underPresented || coverState.covered(exempt: coverExempt)
+    }
 
     init(
         items: [StoryItemConfig],
@@ -299,6 +310,7 @@ struct StoryRail: View {
                         value: StoryRailGeometry(rail: CGRect(origin: .zero, size: proxy.size))
                     )
                 }
+                MediaHostCoverProbe { underPresented = $0 }
                 StoryViewportReader { viewport in
                     guard viewportBounds != viewport else { return }
                     viewportBounds = viewport
@@ -312,7 +324,7 @@ struct StoryRail: View {
         }
         .onAppear {
             playback = playback
-                .overlayChanged(visible: overlayOpen)
+                .overlayChanged(visible: covered)
                 .lifecycleChanged(active: UIApplication.shared.applicationState == .active)
             Task { @MainActor in
                 await Task.yield()
@@ -333,7 +345,7 @@ struct StoryRail: View {
             lastSettledVisibility = nil
             scheduleSettle(latestGeometry)
         }
-        .onChange(of: overlayOpen) { playback = playback.overlayChanged(visible: $0) }
+        .onChange(of: covered) { playback = playback.overlayChanged(visible: $0) }
         .onReceive(NotificationCenter.default.publisher(for: storyRailTestPlaybackChanged)) { _ in
             testPlaybackGeneration &+= 1
         }

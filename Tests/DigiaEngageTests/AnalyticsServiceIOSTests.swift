@@ -91,5 +91,8 @@ struct AnalyticsServiceIOSTests {
 /// background, it reports every later acceptance timeout in this process as `app_backgrounded`.
 @MainActor
 func returnToForeground() {
+    // As iOS does: back in the foreground, then active. A test that left the process resigned
+    // would hold every PiP started after it (the PiP plays only once the app is active, R-26B).
     NotificationCenter.default.post(name: UIApplication.willEnterForegroundNotification, object: nil)
+    NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
 }
