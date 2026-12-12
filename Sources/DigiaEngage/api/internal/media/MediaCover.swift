@@ -57,7 +57,9 @@ extension UIView {
     /// Whether a screen is presented over the view's controller: a host sheet, full-screen cover,
     /// alert or modal, or a Digia game or nudge cover. A view drawn inside the
     /// presented screen has that screen's controller, with nothing over it, so it is not covered.
-    /// A screen on its way out no longer counts, and neither does AVKit's own full screen
+    /// A screen on its way out still counts: an interactive dismissal (a `.pageSheet` the user is
+    /// swiping down) can be cancelled and leave the screen up, so the video plays again only once
+    /// it is really gone, as the story layer does (R-30). AVKit's own full screen does not count
     /// (`isAVKitFullScreen`): that is the video itself, not a screen over it (R-27). Nor does
     /// Digia's own story layer: it is a Digia cover (`MediaCoverState`'s `.story`), which knows
     /// whether a nudge, survey or guide opened over the story, and so is not under it (R-22).
@@ -74,8 +76,7 @@ extension UIView {
         while let current = controller {
             var presented = current.presentedViewController
             while let screen = presented {
-                if !screen.isBeingDismissed, !screen.isAVKitFullScreen,
-                   !(screen is DigiaStoryLayerPresentation) { return true }
+                if !screen.isAVKitFullScreen, !(screen is DigiaStoryLayerPresentation) { return true }
                 presented = screen.presentedViewController
             }
             controller = current.parent
@@ -125,8 +126,13 @@ final class MediaHostCoverProbeView: UIView {
         super.didMoveToWindow()
         stop()
         if window != nil {
-            poll = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.update() }
+            poll = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] timer in
+                // The probe is gone (freed without leaving its window): the timer ends itself.
+                guard let self else {
+                    timer.invalidate()
+                    return
+                }
+                MainActor.assumeIsolated { self.update() }
             }
         }
         update()

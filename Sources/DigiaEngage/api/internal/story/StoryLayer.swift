@@ -76,6 +76,12 @@ final class StoryLayer {
             host.didMove(toParent: container)
         } else {
             presenter?.present(host, animated: false)
+            // UIKit refused it (the presenter already presents, or is on its way out): it only
+            // logs, and the layer never shows, so it is not a story on screen.
+            guard host.presentingViewController != nil else {
+                presented = nil
+                return false
+            }
         }
         StoryLayerPresence.shared.opened(host)
         return true
@@ -144,6 +150,12 @@ private final class StoryLayerHostingController<Content: View>: UIHostingControl
         onEscape = nil
         cover = nil
         super.init(coder: aDecoder)
+    }
+
+    deinit {
+        // Freed without a disappear that said it closed: the presence holds it weakly, and
+        // re-reads once it is gone, so the story no longer counts as on screen.
+        Task { @MainActor in StoryLayerPresence.shared.refresh() }
     }
 
     // A screen the host (or a game) presents over the story: a modal, a SwiftUI sheet, an alert.
@@ -242,26 +254,29 @@ final class StoryLayerPresence: ObservableObject {
     static let shared = StoryLayerPresence()
 
     @Published private(set) var anyOpen = false
-    private var open = Set<ObjectIdentifier>()
+    /// Held weakly: a layer freed without a disappear UIKit reported (its presenter torn down with
+    /// it) drops out on its own, and its `deinit` refreshes `anyOpen`, so it can never stay `true`.
+    private let open = NSHashTable<UIViewController>.weakObjects()
 
     func opened(_ layer: UIViewController) {
-        open.insert(ObjectIdentifier(layer))
+        open.add(layer)
         refresh()
     }
 
     func closed(_ layer: UIViewController) {
-        open.remove(ObjectIdentifier(layer))
+        open.remove(layer)
         refresh()
     }
 
     /// Test reset: no layer is on screen.
     func reset() {
-        open.removeAll()
+        open.removeAllObjects()
         refresh()
     }
 
-    private func refresh() {
-        let any = !open.isEmpty
+    /// Re-reads the layers still alive: called once a layer is freed.
+    func refresh() {
+        let any = !open.allObjects.isEmpty
         if anyOpen != any { anyOpen = any }
     }
 }
