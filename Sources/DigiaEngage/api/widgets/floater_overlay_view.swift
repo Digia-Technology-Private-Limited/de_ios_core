@@ -283,13 +283,15 @@ private struct FloaterSessionView: View {
                         media: config.media,
                         videoPlayerKey: floaterVideoPlayerKey(state),
                         videoShowAgain: orchestrator.videoShowAgain,
-                videoPlayRequested: orchestrator.videoPlayRequested,
+                        videoPlayRequested: orchestrator.videoPlayRequested,
+                        videoHeld: orchestrator.videoHeld,
                         muted: orchestrator.muted,
                         cover: !expanded || config.expanded.cover,
                         resolvedUrl: state.resolvedMediaUrl,
                         lottieSource: orchestrator.lottieSource,
                         // Not a click: the mute chrome reports its own taps, this is not one.
-                        onMutedByOther: { orchestrator.setMuted(true) }
+                        onMutedByOther: { orchestrator.setMuted(true) },
+                        onVideoLost: { orchestrator.windowVideoLost() }
                     )
                     .environment(\.digiaCampaignKey, state.campaign.campaignKey)
                     .allowsHitTesting(false)

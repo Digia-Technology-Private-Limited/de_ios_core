@@ -332,6 +332,8 @@ struct MediaVideoComponentTests {
         defer { ComponentTestHost.unmount(window) }
         #expect(await waitUntilMedia { (pool.heldPlayer(for: "no-background")?.avPlayer.rate ?? 0) > 0 })
         NotificationCenter.default.post(name: UIApplication.willResignActiveNotification, object: nil)
+        // The app is active again afterwards, so no later test starts in a resigned app.
+        defer { NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil) }
         _ = await waitUntilMedia(timeout: 0.5) { pool.heldPlayer(for: "no-background")?.avPlayer.rate == 0 }
         #expect((pool.heldPlayer(for: "no-background")?.avPlayer.rate ?? 0) > 0)
     }

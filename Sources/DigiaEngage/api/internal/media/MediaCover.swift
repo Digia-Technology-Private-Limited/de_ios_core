@@ -55,9 +55,13 @@ extension View {
 
 extension UIView {
     /// Whether a screen is presented over the view's controller: a host sheet, full-screen cover,
-    /// alert or modal, or a Digia story layer, game or nudge cover. A view drawn inside the
+    /// alert or modal, or a Digia game or nudge cover. A view drawn inside the
     /// presented screen has that screen's controller, with nothing over it, so it is not covered.
-    /// A screen on its way out no longer counts.
+    /// A screen on its way out no longer counts, and neither does AVKit's own full screen
+    /// (`isAVKitFullScreen`): that is the video itself, not a screen over it (R-27). Nor does
+    /// Digia's own story layer: it is a Digia cover (`MediaCoverState`'s `.story`), which knows
+    /// whether a nudge, survey or guide opened over the story, and so is not under it (R-22).
+    /// A screen presented over the story layer still counts.
     var isUnderPresentedScreen: Bool {
         var responder: UIResponder? = next
         var controller: UIViewController?
@@ -70,12 +74,23 @@ extension UIView {
         while let current = controller {
             var presented = current.presentedViewController
             while let screen = presented {
-                if !screen.isBeingDismissed { return true }
+                if !screen.isBeingDismissed, !screen.isAVKitFullScreen,
+                   !(screen is DigiaStoryLayerPresentation) { return true }
                 presented = screen.presentedViewController
             }
             controller = current.parent
         }
         return false
+    }
+}
+
+extension UIViewController {
+    /// AVKit's native full screen: the `AVFullScreenViewController` an `AVPlayerViewController`
+    /// presents when its full-screen button is tapped (a private class, so known by name). The
+    /// video plays on in it (R-27). A player controller the host presents as a screen of its own
+    /// still covers.
+    var isAVKitFullScreen: Bool {
+        NSStringFromClass(type(of: self)).contains("AVFullScreenViewController")
     }
 }
 

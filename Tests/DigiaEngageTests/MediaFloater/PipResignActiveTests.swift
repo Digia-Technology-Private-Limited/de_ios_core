@@ -133,8 +133,6 @@ struct PipResignActiveTests {
 
     private func log(_ showing: Showing, _ event: String) {
         refresh(showing)
-        let t = showing.orchestrator.player?.avPlayer.currentTime().seconds ?? 0
-        print("[AV-09] \(event) | phase=\(showing.hud.phase) | app=\(showing.hud.appState) | pip=\(showing.hud.pip) | t=\(String(format: "%.2f", t))")
     }
 
     private func post(_ name: Notification.Name, _ state: String, _ showing: Showing) async throws {
