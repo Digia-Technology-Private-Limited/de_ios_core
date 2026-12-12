@@ -202,7 +202,7 @@ enum TimelineReason: String, CaseIterable, DiagnosticReason {
     case splashDownloadFailed = "splash_download_failed"
 
     /// A splash that would have shown did not: `why` is `no_cache`, `owner_mismatch`, `late_init`,
-    /// `no_host`, `os_unsupported` or `error`.
+    /// `no_host`, `os_unsupported`, `landscape_only` (a phone app that cannot be portrait) or `error`.
     case splashSkipped = "splash_skipped"
 
     /// The splash drew its first frame.
