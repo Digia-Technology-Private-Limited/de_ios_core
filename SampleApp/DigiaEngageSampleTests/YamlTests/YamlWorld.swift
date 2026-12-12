@@ -58,6 +58,14 @@ final class YamlWorld {
 
     /// A pushCover screen presented over the app, if one is up.
     var coverPresented: UIViewController?
+    /// Real host dialogs/sheets presented by `showHostDialog`.
+    var hostDialogs: [UIViewController] = []
+    /// Strong reference to an active interactive sheet transition delegate during `cancelHostSheetSwipe`.
+    var activeSheetTransitionDelegate: AnyObject?
+    /// Whether `launchGame` opened a game overlay.
+    var yamlGameLaunched = false
+    /// Layer claim when `launchGame` sets `controller.activeGame` without root `.fullScreenCover`.
+    var yamlGameLayerToken: Int?
     var onPhone = false
     var onTablet = false
 
@@ -130,6 +138,8 @@ final class YamlWorld {
 
     /// The app is in the background (`launchApp background` or `background`).
     var inBackground = false
+    /// The app resigned active (`setAppLifecycle: inactive` / `background`).
+    var resignedActive = false
 
     /// When the current install (the last `clearState` launch) began, on the
     /// real clock analytics stamps `occurred_at` with. The SQLite queues
@@ -177,6 +187,9 @@ final class YamlWorld {
             window = nil
         }
         sdk.resetForTesting()
+        if !isSplashTest, SplashController.shared.phase != .idle {
+            SplashController.shared.endForTesting()
+        }
         // The engine's video range cache downloads through its own ephemeral
         // session, which never sees the globally registered testkit protocol:
         // serve videos through a session that does, so a URL with no file
@@ -598,6 +611,18 @@ final class YamlWorld {
     /// fake persistent storage stays. The next `launchApp` without
     /// `clearState` is a relaunch over it.
     func stop() {
+        hostDialogs.removeAll()
+        activeSheetTransitionDelegate = nil
+        if yamlGameLaunched {
+            yamlGameLaunched = false
+            GamePresenter.dismiss(reason: "user")
+            SDKInstance.shared.controller.setGameLoading(false)
+            SDKInstance.shared.controller.dismissGame()
+            if let token = yamlGameLayerToken {
+                GameLayerOwner.release(token)
+                yamlGameLayerToken = nil
+            }
+        }
         if let window {
             window.endEditing(true)
             window.rootViewController?.dismiss(animated: false)
@@ -626,6 +651,11 @@ final class YamlWorld {
             inBackground = false
             NotificationCenter.default.post(
                 name: UIApplication.willEnterForegroundNotification, object: nil)
+        }
+        if resignedActive {
+            resignedActive = false
+            NotificationCenter.default.post(
+                name: UIApplication.didBecomeActiveNotification, object: nil)
         }
         let sdk = SDKInstance.shared
         sdk.waitClock = MonotonicClock.nowMs
@@ -658,6 +688,11 @@ final class YamlWorld {
         network.releaseAll()
         loopback?.stop()
         loopback = nil
+        if isSplashTest {
+            let splashStorage = UserDefaultsLocalStorage().scoped("splash")
+            splashStorage.removeObject(forKey: SplashStore.Slot.chosen.rawValue)
+            splashStorage.removeObject(forKey: SplashStore.Slot.test.rawValue)
+        }
         if sinkAttached {
             sinkAttached = false
             DigiaLogger.unregisterSink(logSink)

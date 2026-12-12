@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import UIKit
 @testable import DigiaEngage
 
@@ -17,6 +18,10 @@ let yamlHostHandlers: [String: YamlHandler] = [
     "swipeSlot": { try await swipeSlot($0, $1) },
     "holdSlot": { try await holdSlot($0, $1) },
     "repeat": repeatSteps,
+    "recreateHost": recreateHost,
+    "launchGame": launchGame,
+    "closeGame": closeGame,
+    "presentCampaignIgnoringMutex": presentCampaignIgnoringMutex,
     "triggerCampaign": { world, args in
         let key = args["campaignKey"] as? String ?? ""
         // Before launch (or after stopApp) there is no process yet: like any
@@ -484,4 +489,120 @@ let yamlHostHandlers: [String: YamlHandler] = [
             }
         }
     }
+}
+
+/// Tears down and remounts `DigiaHost` in the active window against the live SDK instance.
+@MainActor private func recreateHost(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    guard let window = world.window else {
+        throw YamlTestFailure(
+            "recreateHost: no host window",
+            expected: "launchApp before recreateHost",
+            line: world.step.line)
+    }
+    let host = UIHostingController(
+        rootView: DigiaHost { YamlHostHome(mounts: world.mounts) }
+            .environment(\.canvasLottieRuntime, CanvasLottieRuntime(playbackMode: .frozen(progress: 0.5)))
+            .transaction { $0.animation = nil; $0.disablesAnimations = true })
+    window.rootViewController = host
+    window.layoutIfNeeded()
+    await world.settle()
+}
+
+@MainActor private func launchGame(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    let phase = (args["phase"] as? String) ?? "open"
+    guard phase == "open" || phase == "opening" else {
+        throw YamlTestFailure(
+            "launchGame: unknown phase \"\(phase)\"",
+            expected: "open or opening",
+            actual: phase,
+            line: world.step.line)
+    }
+    world.yamlGameLaunched = true
+    if phase == "opening" {
+        SDKInstance.shared.controller.setGameLoading(true)
+    } else {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("digia-yaml-game", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let entry = dir.appendingPathComponent("index.html")
+        if !FileManager.default.fileExists(atPath: entry.path) {
+            try? "<!doctype html><html><body>Game</body></html>".write(to: entry, atomically: true, encoding: .utf8)
+        }
+        let payload = CEPTriggerPayload(cepCampaignId: "yaml-game", campaignKey: "yaml_test_game", cepMetadata: [:])
+        let request = GameOpenRequest(
+            campaignKey: "yaml_test_game",
+            campaignId: "yaml_test_game_uid",
+            skinId: "yaml_skin",
+            skinVersion: 1,
+            chanceId: "yaml_chance",
+            testInvocationId: nil,
+            projectId: "local-mock",
+            userId: "yaml-user",
+            entryFile: entry,
+            bundleRoot: dir,
+            payload: payload,
+            entry: "direct")
+        guard let presentation = GamePresentation(request: request) else {
+            throw YamlTestFailure("launchGame failed to create GamePresentation", line: world.step.line)
+        }
+        // Claim the non-root GameLayerOwner layer so NudgeOverlayView's root .fullScreenCover
+        // neither demands a live WKWebView preload nor collides with an already-presented
+        // StoryLayerHostingController, while setting real `controller.activeGame` (`phase: open`).
+        world.yamlGameLayerToken = GameLayerOwner.claim(existingGame: nil)
+        SDKInstance.shared.controller.showGame(presentation)
+    }
+    // Let Combine observers & 0.2s hostCoverPoll run naturally.
+    try? await Task.sleep(nanoseconds: 300_000_000)
+    await world.settle()
+}
+
+@MainActor private func closeGame(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    guard world.yamlGameLaunched else {
+        throw YamlTestFailure(
+            "no game to close",
+            expected: "launchGame before closeGame",
+            line: world.step.line)
+    }
+    world.yamlGameLaunched = false
+    GamePresenter.dismiss(reason: "user")
+    SDKInstance.shared.controller.setGameLoading(false)
+    SDKInstance.shared.controller.dismissGame()
+    if let token = world.yamlGameLayerToken {
+        GameLayerOwner.release(token)
+        world.yamlGameLayerToken = nil
+    }
+    try? await Task.sleep(nanoseconds: 300_000_000)
+    await world.settle()
+}
+
+/// Presents a served campaign directly through `SDKInstance.shared.controller`,
+/// bypassing `SurfaceRule`'s `floater_expanded` mutex (e.g. an action presenting
+/// a nudge while an expanded PiP is up).
+@MainActor private func presentCampaignIgnoringMutex(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    let key = args["campaignKey"] as? String ?? ""
+    guard let raw = world.campaigns.first(where: { ($0["campaignKey"] as? String) == key }) else {
+        throw YamlTestFailure(
+            "campaign \"\(key)\" not found in served campaigns",
+            expected: "mockApi getCampaigns containing \"\(key)\"",
+            line: world.step.line)
+    }
+    guard let model = try CampaignModel.fromJson(raw, devicePlatform: "ios") else {
+        throw YamlTestFailure("campaign \"\(key)\" failed to parse", line: world.step.line)
+    }
+    let payload = CEPTriggerPayload(cepCampaignId: "direct-\(key)", campaignKey: key, cepMetadata: [:])
+    if let nudgeConfig = model.nudgeConfig {
+        SDKInstance.shared.controller.showNudge(
+            DigiaNudgePresentation(config: nudgeConfig, payload: payload, variables: nil))
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        await world.settle()
+        return
+    }
+    throw YamlTestFailure(
+        "presentCampaignIgnoringMutex: unsupported campaign type for \"\(key)\"",
+        expected: "a nudge campaign",
+        actual: model.campaignType,
+        line: world.step.line)
 }
