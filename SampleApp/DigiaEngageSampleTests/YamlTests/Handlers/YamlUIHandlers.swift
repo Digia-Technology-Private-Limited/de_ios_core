@@ -27,6 +27,14 @@ let yamlUiHandlers: [String: YamlHandler] = [
     "assertGolden": assertGolden,
     "waitForAnimationToEnd": { world, _ in
         await world.settle()
+        // Splash tests only: the splash's fade out is an animation too.
+        if world.isSplashTest {
+            let deadline = Date().addingTimeInterval(5)
+            while SplashController.shared.phase == .leaving, Date() < deadline {
+                try? await Task.sleep(nanoseconds: 5_000_000)
+            }
+            await world.settle()
+        }
         ComponentTestHost.drainRunLoop(for: 0.03)
     },
     "takeScreenshot": takeScreenshot,
