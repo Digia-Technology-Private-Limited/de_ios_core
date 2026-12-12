@@ -245,6 +245,52 @@ extension YamlWorld {
     }
 }
 
+/// What `assertGolden` captures in a splash test: the phone host with the splash window
+/// over it, as a user sees the screen. The splash draws in its own window, so a capture
+/// of the host window alone would miss it.
+///
+/// The simulator's real screen is not the golden phone, and the splash window is made on
+/// the scene, so it takes the scene's frame and the device's own safe area. Here it takes
+/// the host's frame and the golden phone's insets (`GoldenScreen`), the way the host
+/// window is made, so every stack captures the same surface. Called only for splash tests.
+///
+/// A splash video plays for real, but `CALayer.render(in:)` draws no frame of an
+/// `AVPlayerLayer`, so the capture shows the poster the video sits on: frozen, whatever the
+/// playback position.
+@MainActor
+func splashGoldenImage(_ world: YamlWorld, host: UIWindow, settled: Bool) -> UIImage {
+    let windows = world.splashWindows.sorted { $0.windowLevel < $1.windowLevel }
+    for window in windows {
+        window.frame = host.frame
+        if let root = window.rootViewController { GoldenScreen.pinSafeArea(of: root) }
+        window.layoutIfNeeded()
+    }
+    func capture() -> UIImage {
+        let format = UIGraphicsImageRendererFormat()
+        format.preferredRange = .standard
+        // 1x, as `ComponentTestHost.renderImage`: a pixel in the PNG is a point.
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(bounds: host.bounds, format: format).image { context in
+            for window in [host] + windows {
+                (window.layer.presentation() ?? window.layer).render(in: context.cgContext)
+            }
+        }
+        return GoldenScreen.shadeSafeArea(of: image)
+    }
+    var image = capture()
+    guard settled else { return image }
+    var lastBytes = image.cgImage?.dataProvider?.data as Data?
+    for _ in 0..<20 {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        let next = capture()
+        let nextBytes = next.cgImage?.dataProvider?.data as Data?
+        if let lastBytes, let nextBytes, lastBytes == nextBytes { return next }
+        image = next
+        lastBytes = nextBytes
+    }
+    return image
+}
+
 /// A fake for the SDK's splash downloader: a working one that serves the Test
 /// Kit's media from disk, as the image stub does for the canvas (the SDK's own
 /// downloader uses a session no test URL protocol reaches).
