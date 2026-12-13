@@ -2,12 +2,26 @@
 
 All notable changes to Digia Engage (iOS) are documented in this file.
 
-## [Unreleased]
+## [4.7.0] - 2026-12-13
+
+### New Features
+
+- Added a launch splash, shown at cold start from the dashboard, with `Digia.splash.beginAppLoading(maxWait:)` and `Digia.splash.onDismissed` (iOS 17+).
+- Videos now play through a shared, cached video engine; the SDK now depends on `DigiaVideoEngine` 1.x.
+- Guide spotlight steps can pass taps through to your view or advance the guide.
 
 ### Improvements
 
-- A video that has shown its first frame and then waits for data shows a loading spinner over its last frame, also on the PiP window, story pages and rail tiles. Video with the native playback controls keeps AVKit's own indicator and draws no second one. Needs the shared video engine's stall handling (`VideoShowing` raises the spinner and no longer fails a video that loses its network after its first frame).
-- A video that cannot reach its network before its first frame no longer shows the "Video couldn't be loaded." box. It keeps its poster (or the dark ground), shows a loading spinner over it after 1 s, and plays on its own when the network is back, as a video past its first frame already did. A story page's authored thumbnail now sits under the spinner instead of over it. Only a bad file or URL (a 4xx, an unreadable video) still shows the box. An unreachable host looks the same as being offline, so it also shows the spinner; a story page, a rail card and the PiP window keep their own time limits. Needs the shared video engine's network wait before the first frame.
+- Videos load, stall and pause more smoothly, and pause behind overlays and when off screen.
+- Full-screen canvas nudges now fit inside the safe area instead of being cropped.
+- Breaking: view controllers with no restoration identifier or title are no longer reported as screens.
+- Breaking: a canvas timer with an unknown preset now drops the campaign.
+
+### Bug Fixes
+
+- Fixed several gamification issues, including locale, rotation and the floating entry after a user change.
+- A CTA that closes a nudge no longer fires twice on a double tap.
+- Survey "match ANY" branching rules now work.
 
 ## [4.6.1] - 2026-12-11
 
