@@ -109,46 +109,38 @@ struct DigiaEngageTests {
         #expect(campaign.targetScreenNames == ["Help", "Home"])
     }
 
+    // A nudge, not an inline campaign: inline skips the screen gate, its slot decides where it
+    // shows (08bf039e, spec §3.10 W4).
     @Test("campaign screen matching is case sensitive")
     func rejectsCampaignOnNonTargetedScreen() throws {
         SDKInstance.shared.resetForTesting()
-        let campaign = try #require(try CampaignModel.fromJson([
-            "id": "targeted-id",
-            "campaignKey": "help-inline",
-            "campaignType": "inline",
-            "targetScreenNames": ["names": ["Help"]],
-            "templateConfig": [
-                "templateType": "carousel",
-                "slotKey": "hero_banner",
-                "items": [["imageUrl": "https://example.com/a.png"]],
-            ],
-        ]))
+        let campaign = try #require(targetedNudgeCampaign())
         SDKInstance.shared.setCampaignsForTesting([campaign])
         SDKInstance.shared.setCurrentScreen("help")
 
         let recorder = PresentationRecorder(
             SDKInstance.shared.deliver(
                 CEPTriggerPayload(
-                    cepCampaignId: "ct-1", campaignKey: "help-inline", cepMetadata: [:])))
+                    cepCampaignId: "ct-1", campaignKey: campaign.campaignKey, cepMetadata: [:])))
 
         #expect(recorder.dropReason == .screenNotTargeted)
         #expect(recorder.isHoldReleased)
-        #expect(SDKInstance.shared.inlineController.getCampaign("hero_banner") == nil)
+        #expect(SDKInstance.shared.controller.activeNudge == nil)
     }
 
     @Test("targeted campaign is rejected when current screen is unset")
     func rejectsTargetedCampaignWhenScreenIsUnset() throws {
         SDKInstance.shared.resetForTesting()
-        let campaign = try #require(targetedInlineCampaign())
+        let campaign = try #require(targetedNudgeCampaign())
         SDKInstance.shared.setCampaignsForTesting([campaign])
 
         let recorder = PresentationRecorder(
             SDKInstance.shared.deliver(
                 CEPTriggerPayload(
-                    cepCampaignId: "ct-1", campaignKey: "help-inline", cepMetadata: [:])))
+                    cepCampaignId: "ct-1", campaignKey: campaign.campaignKey, cepMetadata: [:])))
 
         #expect(recorder.dropReason == .screenNotTargeted)
-        #expect(SDKInstance.shared.inlineController.getCampaign("hero_banner") == nil)
+        #expect(SDKInstance.shared.controller.activeNudge == nil)
     }
 
     @Test("latest trimmed screen name wins and navigation does not dismiss inline content")

@@ -83,4 +83,6 @@ extension Tag {
     @Tag static var gami: Self
     /// Page capture: view-tree walk, capture envelope, capture upload.
     @Tag static var capture: Self
+    /// Launch splash: selection, assets, window, lifecycle.
+    @Tag static var splash: Self
 }

@@ -125,8 +125,9 @@ struct CanvasVideoWaitBehaviourTests {
         try sdk.deliver(keyOf(main))
         try sdk.deliver(keyOf(top))
         try sdk.deliver(keyOf(side))
-        try await sdk.waitUntil("the side and card videos play", timeout: 5) {
-            playing(pool, key(0, of: "side_canvas_video")) && playing(pool, key(0))
+        // Held, not playing: the pool's `PlaybackOwner` lets one Digia video play at a time.
+        try await sdk.waitUntil("the side and card videos hold players", timeout: 5) {
+            pool.heldPlayer(for: key(0, of: "side_canvas_video")) != nil && pool.heldPlayer(for: key(0)) != nil
         }
         let replacing = key(0, of: "top_canvas_video")
 
