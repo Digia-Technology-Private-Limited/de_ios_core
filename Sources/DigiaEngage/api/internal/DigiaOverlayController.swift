@@ -159,18 +159,20 @@ final class DigiaOverlayController: ObservableObject {
             handover: handover
         )
         activeStoryOverlay = state
+        storyLayer.onEndedOutside = { [weak self] in self?.storyOverlayEnded() }
         let presented = storyLayer.present(fadeIn: true, onEscape: { [weak self] in self?.dismissStoryOverlay() }) {
             InlineStoryOverlayContent(state: state)
                 .environment(\.digiaCampaignKey, state.payload.campaignKey)
                 .environment(\.digiaVideoPosters, state.config.videoPosters)
         }
         guard presented else {
+            let cause = storyLayer.refusal ?? "no screen to present from"
             storyLog.w(
-                "Story not shown — no screen to present from",
+                "Story not shown — \(cause)",
                 campaign: payload.campaignKey,
                 stage: .render,
                 reason: TimelineReason.storyPresentFailed,
-                extras: ["cause": "no screen to present from"]
+                extras: ["cause": cause]
             )
             state.handover?.release()
             activeStoryOverlay = nil
@@ -188,6 +190,7 @@ final class DigiaOverlayController: ObservableObject {
 
     /// The story viewer was taken down outside the SDK; only the state is left to clear.
     func storyOverlayEnded() {
+        activeStoryOverlay?.handover?.release()
         activeStoryOverlay = nil
     }
 }

@@ -40,6 +40,10 @@ final class StoryLayer {
     private weak var presented: UIViewController?
 
     var isPresented: Bool { presented != nil }
+    /// Why the last `present` returned false, for the caller's health record; nil after one that began.
+    private(set) var refusal: String?
+    /// Called when the layer goes away without `dismiss`: the app dismissed it (or the screen under it).
+    var onEndedOutside: (() -> Void)?
 
     init() {}
 
@@ -54,9 +58,20 @@ final class StoryLayer {
         // Tear the old one down so it doesn't collide with the incoming present.
         dismiss()
 
+        refusal = nil
         let container = storyLayerContainerOverride
         let presenter = container == nil ? ViewControllerUtil.topViewController() : nil
-        guard container != nil || presenter != nil else { return false }
+        guard container != nil || presenter != nil else {
+            refusal = "no screen to present from"
+            return false
+        }
+        // UIKit defers a present from a controller still being presented or dismissed and runs it once
+        // the transition ends, after this has returned: the layer would then cover the app with
+        // nothing tracking it, and nothing would ever take it down.
+        if let presenter, presenter.isBeingPresented || presenter.isBeingDismissed {
+            refusal = "presenter_transitioning"
+            return false
+        }
 
         let cover = StoryLayerCover()
         let host = StoryLayerHostingController(
@@ -64,6 +79,11 @@ final class StoryLayer {
             onEscape: onEscape,
             cover: cover
         )
+        host.onGone = { [weak self, weak host] in
+            guard let self, let host, self.presented === host else { return }
+            self.presented = nil
+            self.onEndedOutside?()
+        }
         // Clear, so the floater's hero shows the app around it as it grows.
         host.view.backgroundColor = .clear
         host.modalPresentationStyle = .overFullScreen
@@ -80,6 +100,7 @@ final class StoryLayer {
             // logs, and the layer never shows, so it is not a story on screen.
             guard host.presentingViewController != nil else {
                 presented = nil
+                refusal = "no screen to present from"
                 return false
             }
         }
@@ -139,6 +160,8 @@ private final class StoryLayerHostingController<Content: View>: UIHostingControl
     /// Watches for a presented screen going away: UIKit tells the presenter nothing when a sheet
     /// or alert it presents is dismissed.
     private var coverPoll: Timer?
+    /// Told when this layer is gone for good; `StoryLayer` ignores it for a layer it dismissed itself.
+    var onGone: (() -> Void)?
 
     init(rootView: Content, onEscape: (() -> Void)?, cover: StoryLayerCover) {
         self.onEscape = onEscape
@@ -177,6 +200,7 @@ private final class StoryLayerHostingController<Content: View>: UIHostingControl
         // Gone for good (dismissed, by `StoryLayer` or by anyone else): no longer a story on screen.
         if isBeingDismissed || isMovingFromParent || (presentingViewController == nil && parent == nil) {
             StoryLayerPresence.shared.closed(self)
+            onGone?()
         }
     }
 

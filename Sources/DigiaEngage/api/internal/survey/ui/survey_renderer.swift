@@ -809,8 +809,17 @@ private struct SurveyBody: View {
             if timerCfg.enabled && timerCfg.timeLimitSeconds > 0 && remainingSecs == 0 {
                 remainingSecs = timerCfg.timeLimitSeconds
                 startTimer(paused: timerCfg.pauseOnNonTimerBlock && block.type.isContent)
+            } else if timerCfg.enabled && remainingSecs > 0 && timerTask == nil {
+                // Back after `onDisappear` stopped it: the countdown goes on from where it was.
+                startTimer(paused: timerCfg.pauseOnNonTimerBlock && (vm.currentBlock?.type.isContent == true))
             }
             scheduleAutoAdvanceIfNeeded()
+        }
+        // The timer task is not tied to the view: without this, a survey closed before its time ran
+        // out keeps ticking for the life of the process and later calls `onClose` for it.
+        .onDisappear {
+            timerTask?.cancel()
+            timerTask = nil
         }
         .onChange(of: vm.currentNodeId) { _ in
             let paused = timerCfg.pauseOnNonTimerBlock && (vm.currentBlock?.type.isContent == true)
