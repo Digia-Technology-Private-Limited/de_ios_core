@@ -33,6 +33,11 @@ packages:
   SDWebImageSVGCoder:
     url: https://github.com/SDWebImage/SDWebImageSVGCoder.git
     from: "1.8.0"
+  # The shared video engine, folded in statically like the others: the SDK imports it with
+  # `internal import`, so no engine type is in DigiaEngage's interface and hosts never import it.
+  DigiaVideoEngine:
+    url: https://github.com/Digia-Technology-Private-Limited/de-ios-media-cache.git
+    minorVersion: "1.0.0"
 
 settings:
   base:
@@ -70,5 +75,7 @@ targets:
         product: SDWebImageSwiftUI
       - package: SDWebImageSVGCoder
         product: SDWebImageSVGCoder
+      - package: DigiaVideoEngine
+        product: DigiaVideoEngine
     scheme:
       testTargets: []

@@ -461,6 +461,8 @@ private struct MediaVideoContent: View {
             let cause: String? = switch failure {
             case .invalidURL: "invalid_url"
             case let .player(cause): mediaFailureCause(videoFailure: cause)
+            // A failure kind added in a later engine has no health cause yet.
+            @unknown default: nil
             }
             if let cause { report(cause) }
             onFailureUnrecoverable?(cause != nil)

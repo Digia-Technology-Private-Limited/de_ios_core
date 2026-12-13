@@ -800,7 +800,7 @@ validate_swift_manifest_dry() {
 
 validate_artifacts() {
   local framework plist framework_version binary device_binary=""
-  local framework_count=0 sdwebimage_symbols lottie_symbols checksum
+  local framework_count=0 sdwebimage_symbols lottie_symbols engine_symbols checksum
 
   [ -d "$XCFRAMEWORK" ] || fail "Build completed without producing $XCFRAMEWORK."
   [ -s "$ZIP_PATH" ] || fail "Build completed without producing a non-empty $ZIP_PATH."
@@ -830,6 +830,8 @@ validate_artifacts() {
   lottie_symbols=$(grep -c 'Lottie' "$RUN_DIR/device-symbols.txt" || true)
   [ "$sdwebimage_symbols" -gt 0 ] || fail "The fat framework contains no visible SDWebImage symbols."
   [ "$lottie_symbols" -gt 0 ] || fail "The fat framework contains no visible Lottie symbols."
+  engine_symbols=$(grep -c 'DigiaVideoEngine' "$RUN_DIR/device-symbols.txt" || true)
+  [ "$engine_symbols" -gt 0 ] || fail "The fat framework contains no visible DigiaVideoEngine symbols."
 
   checksum=$(swift package compute-checksum "$ZIP_PATH")
   [[ "$checksum" =~ ^[0-9a-f]{64}$ ]] || fail "SwiftPM returned an invalid artifact checksum: '$checksum'."

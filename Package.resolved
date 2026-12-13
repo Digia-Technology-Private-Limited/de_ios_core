@@ -1,6 +1,15 @@
 {
-  "originHash" : "360d257126983602ce037c9d848a1b7fae508c3e887c967e766d154811e1b14f",
+  "originHash" : "ebe84852cd9c9e9c856eb4c8c45f5a83398415d058d2cde2656135350223a141",
   "pins" : [
+    {
+      "identity" : "de-ios-media-cache",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/Digia-Technology-Private-Limited/de-ios-media-cache.git",
+      "state" : {
+        "revision" : "c64fa3c47f890a64b03dae6f04bb0fc23b6ceec0",
+        "version" : "1.0.0"
+      }
+    },
     {
       "identity" : "lottie-spm",
       "kind" : "remoteSourceControl",
@@ -47,15 +56,6 @@
       }
     },
     {
-      "identity" : "swift-issue-reporting",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/pointfreeco/swift-issue-reporting",
-      "state" : {
-        "revision" : "b23bb4493c439d3e05152bc167014235ba3d47fc",
-        "version" : "2.1.2"
-      }
-    },
-    {
       "identity" : "swift-snapshot-testing",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/pointfreeco/swift-snapshot-testing.git",
@@ -71,6 +71,15 @@
       "state" : {
         "revision" : "050f1a346fbbac0ca2cfb15a95274f7bd1cf0ccf",
         "version" : "604.0.0"
+      }
+    },
+    {
+      "identity" : "xctest-dynamic-overlay",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/pointfreeco/xctest-dynamic-overlay",
+      "state" : {
+        "revision" : "d9308ad679143c26a30dec52daefe82f54af2b82",
+        "version" : "1.13.1"
       }
     }
   ],

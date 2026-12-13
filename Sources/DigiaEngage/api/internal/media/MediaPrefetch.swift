@@ -31,6 +31,9 @@ enum MediaPrefetch {
             }
         case .lottie:
             _ = await services.loadLottie(parsed)
+        // The fat build compiles the engine with library evolution: a kind added there warms nothing.
+        @unknown default:
+            break
         }
         return 0
     }

@@ -55,6 +55,8 @@ func mediaFailureCause(videoFailure: VideoFailure) -> String? {
     case let .http(status): (400..<500).contains(status) ? "http_4xx" : nil
     case .decode: "decode"
     case .network, .decoderBusy: nil
+    // A failure kind added in a later engine has no health cause yet.
+    @unknown default: nil
     }
 }
 
