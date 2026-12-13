@@ -298,6 +298,18 @@ private struct FloaterStorySessionView: View {
     /// during the collapse). No fade: the hero growing out of the window is the transition.
     private func presentStoryLayerIfNeeded() {
         guard !storyLayer.isPresented else { return }
+        // The app dismissed the layer (or the screen under it): the story is gone, so close it
+        // here too, or `storyOverlayActive` keeps `hasActiveOverlay` true and the host takes
+        // every touch.
+        storyLayer.onEndedOutside = { [orchestrator] in
+            storyOverlayRevealToken += 1
+            storyPhase = 0
+            hero.run(to: 0, duration: 0)
+            hero.overlaysVisible = false
+            viewerMounted = false
+            orchestrator.closeStory()
+            orchestrator.setStoryOverlayActive(false)
+        }
         storyLayer.present(fadeIn: false) {
             FloaterStoryHeroLayer(
                 state: state, orchestrator: orchestrator, hero: hero,

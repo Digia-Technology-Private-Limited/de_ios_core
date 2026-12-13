@@ -484,6 +484,34 @@ struct DigiaHostViewTests {
         #expect(!Digia.hasActiveOverlay)
     }
 
+    // Fails if: the story floater stops closing its story when the app dismisses its `StoryLayer`
+    // (`floater_story_overlay_view.swift` `onEndedOutside`): the app would be frozen behind a story that is gone.
+    @Test("a floater story dismissed by the app, not by the SDK, no longer counts as open")
+    func externallyDismissedFloaterStoryIsClosed() async throws {
+        let sdk = try await SdkHarness.start(loadCampaign("campaigns/floater/floater_story_window.json"))
+        defer { sdk.tearDown() }
+        let root = AppScreen()
+        let window = makeWindow(root: root, sdk)
+        Digia.attach(to: window)
+        ComponentTestHost.drainRunLoop(for: 0.5)
+        let shown = try sdk.deliver("test_floater_story")
+        try await sdk.waitUntil("the floater is on screen") { shown.state == .displaying }
+        let orchestrator = SDKInstance.shared.floaterStoryOrchestrator!
+        orchestrator.openStory()
+        try await sdk.waitUntil("the floater story is presented") { root.presentedViewController != nil }
+        #expect(Digia.hasActiveOverlay)
+
+        root.dismiss(animated: false)
+        try await sdk.settle(1.0)
+
+        #expect(root.presentedViewController == nil, "the story layer is still presented")
+        #expect(!orchestrator.storyOverlayActive, "storyOverlayActive stayed true after the layer was dismissed")
+        #expect(!orchestrator.storyOpen, "storyOpen stayed true after the layer was dismissed")
+        #expect(!Digia.hasActiveOverlay, "hasActiveOverlay stayed true: the host claims every touch")
+        try tapButton(root, in: window)
+        #expect(root.taps == 1, "the app's own button did not get the tap")
+    }
+
     // Fails if: an open story stops counting as Digia's own presentation that turns new nudges away
     // (`hostUnavailable`): the dialog would be drawn hidden behind the story and count an impression.
     @Test("with a story open, a new dialog is turned away as surface_busy")
