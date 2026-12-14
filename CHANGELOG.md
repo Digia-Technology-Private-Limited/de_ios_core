@@ -2,6 +2,12 @@
 
 All notable changes to Digia Engage (iOS) are documented in this file.
 
+## [Unreleased]
+
+### Bug Fixes
+
+- The privacy manifest now declares the system boot time API the SDK uses to time stories and videos (reason 35F9.1), so App Store uploads are not flagged with ITMS-91053.
+
 ## [4.7.0] - 2026-12-13
 
 ### New Features

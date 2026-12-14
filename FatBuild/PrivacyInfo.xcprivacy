@@ -8,6 +8,9 @@
   app calls setUserId; used for App Functionality and Analytics): device ID,
   user ID, campaign interactions, SDK health diagnostics and survey answers.
   UserDefaults (CA92.1): DigiaEngage's own app-local state.
+  SystemBootTime (35F9.1): ProcessInfo.systemUptime, read only to measure time
+  between events in the app (story page and rail timers, and the merged
+  DigiaVideoEngine's pool, cache and preload timing). Never sent off the device.
   Keep this file identical in Sources/DigiaEngage/Resources, SharedBuild and FatBuild.
 -->
 <plist version="1.0">
@@ -100,6 +103,14 @@
 			<key>NSPrivacyAccessedAPITypeReasons</key>
 			<array>
 				<string>CA92.1</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategorySystemBootTime</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>35F9.1</string>
 			</array>
 		</dict>
 	</array>
