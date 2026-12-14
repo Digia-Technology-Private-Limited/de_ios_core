@@ -61,7 +61,7 @@ final class StoryViewerSession: ObservableObject {
         reportsCompletionOnLoop: Bool,
         startMuted: Bool,
         reporter: StoryViewerReporter,
-        now: TimeInterval = ProcessInfo.processInfo.systemUptime,
+        now: TimeInterval = MonotonicClock.nowSeconds(),
         onDismiss: @escaping @MainActor () -> Void
     ) {
         self.stories = stories
@@ -127,7 +127,7 @@ final class StoryViewerSession: ObservableObject {
     }
 
     /// The page's time is up, its video ended, or the person tapped on.
-    func advance(now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+    func advance(now: TimeInterval = MonotonicClock.nowSeconds()) {
         guard !stories.isEmpty else {
             onDismiss()
             return
@@ -157,7 +157,7 @@ final class StoryViewerSession: ObservableObject {
 
     /// The video on the current page ran to its end: like `advance`, and showing the page again
     /// starts it from 0, never from its end.
-    func videoEnded(now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+    func videoEnded(now: TimeInterval = MonotonicClock.nowSeconds()) {
         endedIndices.insert(currentIndex)
         advance(now: now)
     }
@@ -219,7 +219,7 @@ struct StoryPageTimer: Equatable {
 
     /// The monotonic clock the viewer reads.
     static var clock: TimeInterval {
-        uptimeForTesting?() ?? ProcessInfo.processInfo.systemUptime
+        uptimeForTesting?() ?? MonotonicClock.nowSeconds()
     }
 }
 

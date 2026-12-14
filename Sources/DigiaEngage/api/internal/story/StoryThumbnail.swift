@@ -335,7 +335,7 @@ private struct StoryThumbnailVideo: View {
         let player = video.avPlayer
         driver = Task { @MainActor in
             var lastPosition = milliseconds(player.currentTime())
-            var lastProgressAt = ProcessInfo.processInfo.systemUptime
+            var lastProgressAt = MonotonicClock.nowSeconds()
             var bufferingSince: TimeInterval?
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: storyRailPollInterval)
@@ -349,11 +349,11 @@ private struct StoryThumbnailVideo: View {
                         retriedAtZero = true
                         startMs = 0
                         seek(video, to: 0, thenPlay: true)
-                        lastProgressAt = ProcessInfo.processInfo.systemUptime
+                        lastProgressAt = MonotonicClock.nowSeconds()
                         continue
                     }
                 }
-                let now = ProcessInfo.processInfo.systemUptime
+                let now = MonotonicClock.nowSeconds()
                 // Buffering is not a stall, but it does not hold the turn longer than the card's
                 // time: the engine's own give-up on a stall is not relied on.
                 if player.storyWaitingForData {
