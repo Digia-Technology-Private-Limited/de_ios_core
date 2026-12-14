@@ -2,6 +2,13 @@
 
 All notable changes to Digia Engage (iOS) are documented in this file.
 
+## [Unreleased]
+
+### Bug Fixes
+
+- Stories no longer read the system boot time (`ProcessInfo.systemUptime`), an API Apple requires apps to declare, so App Store uploads are not flagged.
+- Uses `DigiaVideoEngine` 1.0.2, which drops the same API.
+
 ## [4.7.0] - 2026-12-13
 
 ### New Features

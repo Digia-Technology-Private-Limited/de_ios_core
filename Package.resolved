@@ -6,8 +6,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/Digia-Technology-Private-Limited/de-ios-media-cache.git",
       "state" : {
-        "revision" : "c64fa3c47f890a64b03dae6f04bb0fc23b6ceec0",
-        "version" : "1.0.0"
+        "revision" : "f740e744d5ca19b92e7c3f610b1a2bbf75c39e73",
+        "version" : "1.0.2"
       }
     },
     {
