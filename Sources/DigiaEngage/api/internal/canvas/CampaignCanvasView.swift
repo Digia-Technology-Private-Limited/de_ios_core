@@ -83,12 +83,9 @@ struct CampaignCanvasView: View {
         if surface.isFullScreen {
             // On a large screen the whole authored canvas fits without cropping
             // (contain) at the dialog's cap, centred on its full-bleed
-            // background. The inset modes fit it inside the safe area on a
-            // phone too, so the system bars cut off nothing authored; a phone
-            // in `none` keeps covering the viewport. Mirrors Android's
+            // background; phones keep covering the viewport. Mirrors Android's
             // `fullScreenCanvasScale`.
-            let insetSafeArea = surface.safeAreaMode != .none
-            if largeScreen || insetSafeArea {
+            if largeScreen {
                 let viewportScale =
                     (runtimeViewportWidth ?? availableSize.width) / max(designWidth, 1)
                 return fullScreenCanvasScale(
@@ -97,8 +94,7 @@ struct CampaignCanvasView: View {
                     viewportScale: viewportScale,
                     availableWidth: availableSize.width,
                     availableHeight: availableSize.height,
-                    largeScreen: largeScreen,
-                    insetSafeArea: insetSafeArea
+                    largeScreen: true
                 )
             }
             // Fill the content viewport uniformly; its centered, clipped parent
