@@ -1,0 +1,181 @@
+import CoreGraphics
+import Foundation
+
+/// The decisions of one reels page that carry real rules (reels plan I6; port of Android `ReelsPageRules.kt`), kept out of
+/// the views so each can be tested without a screen.
+
+/// The label a failed reel shows over its poster (PRD §6, D5). The exact string both stacks use.
+let reelFailureLabel = "Video unavailable"
+
+/// A reel's poster: ``url`` to draw, ``blurHash`` to hold the place while it loads. Both nil: the dark background.
+struct ReelPoster: Equatable {
+    let url: String?
+    let blurHash: String?
+}
+
+/// Poster order (P10): the reel's own `posterUrl`, then the campaign's `videoPosters` entry for the link (resolved at
+/// parse), then the dark background. The BlurHash only ever comes with a poster image, never alone.
+func reelPoster(_ reel: Reel) -> ReelPoster {
+    func usable(_ value: String?) -> String? {
+        guard let value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return value
+    }
+    guard let url = usable(reel.posterUrl) ?? usable(reel.poster?.url) else { return ReelPoster(url: nil, blurHash: nil) }
+    return ReelPoster(url: url, blurHash: reel.poster?.blurHash)
+}
+
+/// The poster stays until the video draws its first frame (O5: no dark or blank frame when a reel becomes the page),
+/// and comes back when the reel fails.
+func reelPosterVisible(firstFrame: Bool, failed: Bool) -> Bool { !firstFrame || failed }
+
+/// Whether the chrome canvas already gives the person a way to close the player (P9): a visible `storyClose` widget, or
+/// a visible element whose actions hold `Action.dismiss` (aliases parse to the same action). A hidden `storyClose` does
+/// not count, and neither does an invisible tap region. With neither the SDK draws its own close.
+func chromeProvidesClose(_ chrome: CampaignCanvas?) -> Bool {
+    chrome?.children.contains { child in
+        guard case let .widget(_, _, widget) = child else { return false }
+        switch widget {
+        case let .storyClose(_, visible, _, _): return visible
+        case let .button(_, _, _, _, _, _, _, _, actions, _): return actions.contains(.dismiss)
+        case let .text(_, block, _): return block.spans.contains { $0.actions.contains(.dismiss) }
+        default: return false
+        }
+    } ?? false
+}
+
+/// Whether the chrome draws its own mute toggle (a visible `storyMute` widget); otherwise the SDK adds one.
+func chromeProvidesMute(_ chrome: CampaignCanvas?) -> Bool {
+    chrome?.children.contains { child in
+        if case let .widget(_, _, .storyMute(_, visible, _, _)) = child { return visible }
+        return false
+    } ?? false
+}
+
+/// Whether the page plays: the reel may play (`allowed`: it is the settled reel, the app is in front, nothing covers
+/// it) and no person is holding it still. A tap pauses and resumes; a long-press holds while the finger is down; a
+/// drag on the seek bar holds while it lasts. Because the drag is only one more hold, a reel the person had paused
+/// stays paused after the drag, and a playing one plays again (PRD §6).
+@MainActor
+final class ReelsPlayGate: ObservableObject {
+    @Published private(set) var tapPaused = false
+    @Published private(set) var held = false
+    @Published private(set) var scrubbing = false
+
+    func playing(allowed: Bool) -> Bool { allowed && !tapPaused && !held && !scrubbing }
+
+    func tap() { tapPaused.toggle() }
+
+    func hold(_ value: Bool) { if held != value { held = value } }
+
+    func scrub(_ value: Bool) { if scrubbing != value { scrubbing = value } }
+
+    /// The reel stopped being the one on screen: the next time it is moved to it plays.
+    func reset() {
+        if tapPaused { tapPaused = false }
+        hold(false)
+        scrub(false)
+    }
+}
+
+/// The seek bar shows (D11) only when the campaign has it on (`showSeekBar`, which defaults to on), the host allows it
+/// (the `inSlot` and rail previews hide it), the reel has drawn its first frame, the duration is known (a live stream
+/// has none: AVFoundation reports it as indefinite, which the engine reads as nil) and the reel has not failed.
+func seekBarVisible(
+    campaignOn: Bool, hostAllows: Bool, firstFrame: Bool, durationMs: Int64?, failed: Bool
+) -> Bool {
+    campaignOn && hostAllows && firstFrame && (durationMs ?? 0) > 0 && !failed
+}
+
+/// The smallest time between two seeks while a finger drags the bar (the release always seeks, exactly).
+let reelsSeekIntervalMs: Int64 = 100
+
+/// How far a finger must move along the bar before the touch is a drag (points); a touch that stays inside it is a tap.
+let reelsSeekTouchSlop: CGFloat = 8
+
+/// Whether a drag may seek again at `nowMs`, given when it last did; the first seek of a drag has no earlier one.
+func seekDue(lastSeekAtMs: Int64?, nowMs: Int64) -> Bool {
+    guard let lastSeekAtMs else { return true }
+    return nowMs - lastSeekAtMs >= reelsSeekIntervalMs
+}
+
+/// The part of the bar a touch at `x` (of `width`) points at, 0...1; a bar with no width reads 0.
+func seekFraction(x: CGFloat, width: CGFloat) -> CGFloat {
+    guard width > 0, x.isFinite, width.isFinite else { return 0 }
+    return min(max(x / width, 0), 1)
+}
+
+/// Where in the reel a `fraction` of the bar lands.
+func seekTargetMs(fraction: CGFloat, durationMs: Int64) -> Int64 {
+    guard durationMs > 0, fraction.isFinite else { return 0 }
+    let clamped = min(max(fraction, 0), 1)
+    return min(max(Int64(Double(clamped) * Double(durationMs)), 0), durationMs)
+}
+
+/// How far along the bar the playhead is, 0...1 (0 while the duration is unknown).
+func playedFraction(positionMs: Int64, durationMs: Int64?) -> CGFloat {
+    guard let durationMs, durationMs > 0 else { return 0 }
+    return min(max(CGFloat(positionMs) / CGFloat(durationMs), 0), 1)
+}
+
+/// One touch on the seek bar as a state machine (D11): **a pure tap does nothing**; touching shows the handle and
+/// dragging seeks. The drag starts once the finger has moved `reelsSeekTouchSlop` along the bar, seeks to the finger at
+/// most every ``reelsSeekIntervalMs`` and the release seeks exactly where it ended. Fed by the bar's touch view with
+/// the touch's x and the time; answers with what the page does.
+struct ReelsScrubTracker {
+    enum Event: Equatable {
+        /// The finger is on the bar (the handle shows) or left it.
+        case touch(Bool)
+        /// Seek to the part of the bar under the finger. `first` starts the hold (the reel pauses); `last` ends the drag.
+        case seek(fraction: CGFloat, first: Bool, last: Bool)
+        /// The touch is over: whatever it held is let go.
+        case end
+    }
+
+    private var downX: CGFloat?
+    private var dragging = false
+    private var lastSeekAtMs: Int64?
+
+    var isTouching: Bool { downX != nil }
+
+    mutating func down(x: CGFloat) -> [Event] {
+        downX = x
+        dragging = false
+        lastSeekAtMs = nil
+        return [.touch(true)]
+    }
+
+    mutating func move(x: CGFloat, width: CGFloat, nowMs: Int64) -> [Event] {
+        guard let downX else { return [] }
+        let fraction = seekFraction(x: x, width: width)
+        if !dragging {
+            guard abs(x - downX) >= reelsSeekTouchSlop else { return [] }
+            dragging = true
+            lastSeekAtMs = nowMs
+            return [.seek(fraction: fraction, first: true, last: false)]
+        }
+        guard seekDue(lastSeekAtMs: lastSeekAtMs, nowMs: nowMs) else { return [] }
+        lastSeekAtMs = nowMs
+        return [.seek(fraction: fraction, first: false, last: false)]
+    }
+
+    /// The release: exactly where the drag ended; no drag, no seek.
+    mutating func up(x: CGFloat, width: CGFloat) -> [Event] {
+        guard downX != nil else { return [] }
+        let wasDragging = dragging
+        reset()
+        return wasDragging ? [.seek(fraction: seekFraction(x: x, width: width), first: false, last: true), .end] : [.end]
+    }
+
+    /// The system took the touch: nothing is sought, everything held is let go.
+    mutating func cancel() -> [Event] {
+        guard downX != nil else { return [] }
+        reset()
+        return [.end]
+    }
+
+    private mutating func reset() {
+        downX = nil
+        dragging = false
+        lastSeekAtMs = nil
+    }
+}
