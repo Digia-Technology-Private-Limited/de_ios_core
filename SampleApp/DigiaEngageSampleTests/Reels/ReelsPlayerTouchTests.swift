@@ -52,6 +52,22 @@ struct ReelsPlayerTouchTests {
         #expect(player.isPlaying)
     }
 
+    // Fails if the release of a long press leaves the "long press fired" flag set, so the next tap is swallowed as if it were
+    // that release (P3i-r1-03, reviewer R-2).
+    @Test("a tap after a long press pauses the reel")
+    func tapAfterLongPressPauses() async throws {
+        let rig = try ReelsHostedRig()
+        defer { rig.tearDown() }
+        try #require(await rig.waitPlaying())
+        let player = try #require(rig.player())
+        let centre = CGPoint(x: rig.size.width / 2, y: rig.size.height / 2)
+
+        try TouchSynthesizer.press(at: centre, in: rig.window, for: 0.8)
+        try #require(await rig.wait { player.isPlaying }, "the release plays the reel on")
+        try TouchSynthesizer.tap(at: centre, in: rig.window)
+        #expect(await rig.wait { !player.isPlaying }, "and the next tap pauses it")
+    }
+
     // Fails if the bar stops pausing the reel while dragging, stops following the finger, lets the release land
     // elsewhere, leaves the reel held, or lets a diagonal drag move the pager.
     @Test("dragging the seek bar holds the reel, follows the finger, lands on release and never moves the pager")

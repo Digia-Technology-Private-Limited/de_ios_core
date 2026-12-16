@@ -168,7 +168,11 @@ struct ReelsVideoPage: View {
                     gate.hold(true)
                 },
                 onPressingChanged: { pressing in
-                    guard !pressing else { return }
+                    // Every touch starts clean: the release of a long press (or a pan that cancelled it) never reaches the tap.
+                    guard !pressing else {
+                        longPressFired = false
+                        return
+                    }
                     gate.hold(false)
                 })
     }
