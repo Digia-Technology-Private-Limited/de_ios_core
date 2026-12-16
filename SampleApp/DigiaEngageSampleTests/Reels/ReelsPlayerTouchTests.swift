@@ -94,6 +94,73 @@ struct ReelsPlayerTouchTests {
         #expect(Double(player.positionMs) < Double(player.durationMs ?? 0) * 0.5, "nor jump to where the tap was")
     }
 
+    // Fails if the playhead is read on a timer while the reel is paused (nothing should tick for nothing), is not read
+    // while it plays (the bar and the analytics need it), or a stop is not read once.
+    @Test("the playhead is polled while the reel plays and not while it is paused")
+    func progressPolledWhilePlaying() async throws {
+        let rig = try ReelsHostedRig()
+        defer { rig.tearDown() }
+        try #require(await rig.waitPlaying())
+
+        let before = rig.progress.count
+        await rig.pause(0.55)
+        #expect(rig.progress.count - before >= 3, "about ten reads a second while it plays")
+
+        try TouchSynthesizer.tap(at: CGPoint(x: rig.size.width / 2, y: rig.size.height / 2), in: rig.window)
+        let player = try #require(rig.player())
+        try #require(await rig.wait { !player.isPlaying })
+        await rig.pause(0.3)
+        let stopped = rig.progress.count
+        await rig.pause(0.6)
+        #expect(rig.progress.count == stopped, "nothing ticks while it is paused")
+        #expect(rig.progress.last?.position ?? 0 > 0, "and the stop was read")
+    }
+
+    // Fails if a scrub on a paused reel leaves the bar and the report at the position it was paused at (P3r2-02), or the
+    // release plays a reel the person had paused.
+    @Test("scrubbing a paused reel moves the bar's report and leaves it paused")
+    func scrubWhilePaused() async throws {
+        let rig = try ReelsHostedRig()
+        defer { rig.tearDown() }
+        try #require(await rig.waitPlaying())
+        let player = try #require(rig.player())
+        let duration = try #require(player.durationMs)
+        try TouchSynthesizer.tap(at: CGPoint(x: rig.size.width / 2, y: rig.size.height / 2), in: rig.window)
+        try #require(await rig.wait { !player.isPlaying })
+
+        let finger = try TouchSynthesizer.Finger(window: rig.window, start: rig.barPoint(0.1))
+        for step in 1 ... 6 {
+            try finger.move(to: CGPoint(x: rig.size.width * (0.1 + 0.1 * CGFloat(step)), y: rig.barPoint(0).y))
+            await rig.pause(0.12)
+        }
+        try finger.release()
+        await rig.pause(0.3)
+
+        let expected = Double(duration) * 0.7
+        #expect(abs(Double(rig.progress.last?.position ?? 0) - expected) < Double(duration) * 0.08, "the report follows the scrub")
+        #expect(!player.isPlaying, "a reel the person paused stays paused")
+    }
+
+    // Fails if the app going to the background no longer pauses the reel where it is, or coming back no longer plays it
+    // on from the same place (PRD §6).
+    @Test("the background pauses the reel and it plays on from the same place")
+    func backgroundPausesAndResumes() async throws {
+        let rig = try ReelsHostedRig()
+        defer { rig.tearDown() }
+        try #require(await rig.waitPlaying())
+        let player = try #require(rig.player())
+
+        NotificationCenter.default.post(name: UIApplication.willResignActiveNotification, object: nil)
+        try #require(await rig.wait { !player.isPlaying })
+        let held = player.positionMs
+        await rig.pause(0.5)
+        #expect(abs(player.positionMs - held) < 60, "paused where it is")
+
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        #expect(await rig.wait { player.isPlaying }, "plays on when the app is back")
+        #expect(player.positionMs >= held - 60, "from the same place")
+    }
+
     // Fails if a swipe on the page no longer moves the pager (the seek bar, the gesture layer or the chrome would be
     // taking its touches).
     @Test("a swipe up on the page moves to the next reel")
