@@ -2420,6 +2420,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
                     self?.floaterStoryOrchestrator.openStory(initialIndex: index)
                 }, openGame: { [weak self] in
                     self?.gamification.openGame(forPayload: state.payload)
+                }, openReels: { [weak self] index in
+                    self?.openReelsFromEntry(state.payload, index: index)
                 })
             )
         }
@@ -2428,6 +2430,18 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     // MARK: - Inline slot lifecycle
     //
     // Inline impressions fire at first render; dismissal fires at final removal.
+
+    /// `Action.openReels`: a tap on a reels campaign's entry (floater window or inline canvas) opens the
+    /// player at `index`, clamped to the campaign's reels (P7). Refused, not queued, under any blocking
+    /// occupant: wider than a story floater's open, which checks nudge, survey and guide only.
+    @discardableResult
+    func openReelsFromEntry(_ payload: CEPTriggerPayload, index: Int) -> Bool {
+        if surfaceOccupants().contains(where: { $0.kind.isBlocking }) {
+            log.d("Reels not opened — a blocking surface is on screen", campaign: payload.campaignKey)
+            return false
+        }
+        return reelsSurface.openPlayer(payload, requestedIndex: index)
+    }
 
     /// Resolves the campaign for `payload`: a live test's transient entry if
     /// present, else the real store. Every campaign-by-payload lookup should go

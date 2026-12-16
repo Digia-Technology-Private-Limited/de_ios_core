@@ -196,6 +196,9 @@ struct DigiaInlineCanvasView: View {
                     openGame: {
                         SDKInstance.shared.gamification.openGame(
                             forPayload: payload, reportClick: !request.isPrimary)
+                    },
+                    openReels: { index in
+                        SDKInstance.shared.openReelsFromEntry(payload, index: index)
                     }
                 )
             )
