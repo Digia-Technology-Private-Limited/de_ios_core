@@ -6,6 +6,10 @@ import Testing
 
 /// The reels plan driven through the real engine driver and a real pool (reels plan I5): which pages may mount a
 /// player and when, and the session negative cache. Port of Android `ReelsPlayerPoolTest` / `ReelsPlayerPlanTest`.
+///
+/// Nested in `RenderedUITests` with the other suites that install `MediaOrigin`: it swaps the process-wide URL protocol
+/// and media services, and `MediaOrigin.end()` would pull the origin from under a media test running beside it (P3i-r1-05).
+extension RenderedUITests {
 @MainActor
 @Suite("Reels plan", .serialized, .tags(.integration, .media))
 struct ReelsPlanTests {
@@ -89,4 +93,5 @@ struct ReelsPlanTests {
         #expect(await waitUntilMedia { plan.published == [2, 3, 4] }, "no first frame needed: the reel gave up")
         #expect(pool.heldKeys == keys(2, 4), "nothing is held for the known-bad link")
     }
+}
 }
