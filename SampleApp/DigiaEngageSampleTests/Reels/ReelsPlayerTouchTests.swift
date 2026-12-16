@@ -203,7 +203,10 @@ struct ReelsPlayerTouchTests {
         let inset = rig.insets
         // The overlay rests on the strip above the bottom safe-area edge: its button is the bottom 10% of the canvas.
         let bottom = rig.size.height - inset.bottom - reelsSeekBarTouchHeight
-        let point = CGPoint(x: rig.size.width / 2, y: bottom - 4)
+        // The button is the bottom 12% of a 360 x 640 canvas drawn at the screen's width. Its TOP edge is where the strip's
+        // reserve shows: without the reserve the button would sit 28 pt lower and this point would be above it.
+        let buttonHeight = 0.12 * 640 * (rig.size.width / 360)
+        let point = CGPoint(x: rig.size.width / 2, y: bottom - buttonHeight + 6)
 
         try TouchSynthesizer.tap(at: point, in: rig.window)
         #expect(rig.dismissals == [.ctaAction], "the call to action ran its dismiss")
