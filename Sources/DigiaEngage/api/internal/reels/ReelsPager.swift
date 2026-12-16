@@ -5,7 +5,9 @@ import UIKit
 /// The reels pager (reels plan I5; S2 re-run, P0-06): a `UICollectionView` with paging, ONE CELL PER REEL AND ONE REUSE
 /// IDENTIFIER PER REEL INDEX, so a cell is never reused across reels and a reel's page view lives as long as the
 /// player (that is what kept the views alive in the measurements: 0 opens during a drag, 0 rebuilds of the settled
-/// view). A drag or a fling past half moves one page, and the first and last page bounce.
+/// view). The views of the settled page, its neighbours and every page holding a player are built before a drag and
+/// parked under the collection view until it asks for their cell (P3i-r1-01). A drag or a fling past half moves one
+/// page, and the first and last page bounce.
 ///
 /// What a page mounts follows the settled page, never the page the pager passes: only when the pager has come to rest
 /// does it tell the model (``ReelsPlayerModel/pagerSettled(_:)``), and the mounts, ranks and `playing` input move
@@ -54,6 +56,9 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
     private var hosts: [Int: UIHostingController<AnyView>] = [:]
     private var pinnedSize: CGSize = .zero
     private var moves: AnyCancellable?
+    private var mounts: AnyCancellable?
+    /// Where a page's view waits, in the window under the collection view, until the collection view asks for its cell.
+    private let parking = UIView()
     /// Test seam: false moves the offset without animation and settles at once (an animation needs a running display link).
     var animatesMoves = true
 
@@ -73,6 +78,9 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .black
+        parking.frame = view.bounds
+        parking.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(parking)
         let layout = UICollectionViewFlowLayout()
         layout.scrollDirection = .vertical
         layout.minimumLineSpacing = 0
@@ -95,6 +103,7 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
         }
         view.addSubview(collection)
         collectionView = collection
+        mounts = model.state.$mounted.receive(on: RunLoop.main).sink { [weak self] _ in self?.prepareHosts() }
         moves = model.session.$moveRequest.compactMap { $0 }.receive(on: RunLoop.main).sink { [weak self] target in
             guard let self else { return }
             model.session.moveTaken()
@@ -127,6 +136,32 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
         layout.invalidateLayout()
         collectionView.layoutIfNeeded()
         scroll(to: model.session.index, animated: false)
+        prepareHosts()
+    }
+
+    /// Builds the page views for the settled page, its neighbours and every page that holds a player BEFORE a drag, so
+    /// the swipe finds them standing: a page built at touch-down would open its video, attach its layer and draw its
+    /// first frame while the pager moves (the S2 condition: 0 opens during a drag). A page view then lives as long as the
+    /// player; the collection view only moves it into its cell (``collectionView(_:cellForItemAt:)``).
+    private func prepareHosts() {
+        guard pinnedSize.width > 0 else { return }
+        let settled = model.session.index
+        for page in Set([settled - 1, settled, settled + 1]).union(model.state.mounted) where model.reels.indices.contains(page) {
+            _ = host(for: page)
+        }
+    }
+
+    private func host(for index: Int) -> UIHostingController<AnyView> {
+        if let existing = hosts[index] { return existing }
+        let host = UIHostingController(rootView: pageView(index))
+        host.view.backgroundColor = .clear
+        addChild(host)
+        host.view.frame = CGRect(origin: .zero, size: pinnedSize)
+        host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        parking.addSubview(host.view)
+        host.didMove(toParent: self)
+        hosts[index] = host
+        return host
     }
 
     private func scroll(to page: Int, animated: Bool) {
@@ -149,15 +184,10 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
     func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
         let index = indexPath.item
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: Self.cellIdentifier(index), for: indexPath)
-        if hosts[index] == nil {
-            let host = UIHostingController(rootView: pageView(index))
-            host.view.backgroundColor = .clear
-            addChild(host)
+        let host = host(for: index)
+        if host.view.superview !== cell.contentView {
             host.view.frame = cell.contentView.bounds
-            host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             cell.contentView.addSubview(host.view)
-            host.didMove(toParent: self)
-            hosts[index] = host
         }
         return cell
     }

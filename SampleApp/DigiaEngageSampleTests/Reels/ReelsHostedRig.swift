@@ -17,6 +17,8 @@ final class ReelsHostedRig {
     /// With `recordsPage`: the `failure_kind` of every failure (nil: the engine gave none) and the first-frame events.
     var failures: [String?] = []
     var firstFrames: [Bool] = []
+    /// With `recordsPage`: every first-frame event with its page and whether the pager was moving when it fired.
+    var pageEvents: [(page: Int, shown: Bool, moving: Bool)] = []
     let urls: [String]
     let folder: URL
 
@@ -54,6 +56,7 @@ final class ReelsHostedRig {
                 let recorded = ReelsPageCallbacks(
                     onFirstFrame: { [weak self] shown in
                         self?.firstFrames.append(shown)
+                        self?.pageEvents.append((input.index, shown, self?.pagerIsMoving ?? false))
                         callbacks.onFirstFrame(shown)
                     },
                     onEnded: callbacks.onEnded,
@@ -103,21 +106,36 @@ final class ReelsHostedRig {
             y: size.height - insets.bottom - reelsSeekBarTouchHeight / 2)
     }
 
-    /// The safe area the player keeps to: the pager's own (the window's `safeAreaInsets` is not the hosted controller's).
-    var insets: UIEdgeInsets {
-        func find(_ view: UIView) -> UICollectionView? {
-            if let found = view as? UICollectionView { return found }
+    /// The pager's scroll view (the collection view or the paging scroll view), found in the window.
+    var pager: UIScrollView? {
+        func find(_ view: UIView) -> UIScrollView? {
+            if let found = view as? UIScrollView, found.isPagingEnabled { return found }
             return view.subviews.lazy.compactMap(find).first
         }
-        return find(window)?.safeAreaInsets ?? window.safeAreaInsets
+        return find(window)
     }
 
-    var pagerOffset: CGFloat? {
-        func find(_ view: UIView) -> UICollectionView? {
-            if let found = view as? UICollectionView { return found }
-            return view.subviews.lazy.compactMap(find).first
+    /// The safe area the player keeps to: the pager's own (the window's `safeAreaInsets` is not the hosted controller's).
+    var insets: UIEdgeInsets { pager?.safeAreaInsets ?? window.safeAreaInsets }
+
+    var pagerOffset: CGFloat? { pager.map(\.contentOffset.y) }
+
+    /// A finger is dragging the pager, it decelerates, or its offset is between two pages.
+    var pagerIsMoving: Bool {
+        guard let pager, pager.bounds.height > 0 else { return false }
+        let offset = pager.contentOffset.y
+        return pager.isDragging || pager.isDecelerating
+            || abs(offset - (offset / pager.bounds.height).rounded() * pager.bounds.height) > 0.5
+    }
+
+    /// The video layer of the pool player of reel `index`, wherever it is in the window (nil: no page shows it).
+    func layer(of index: Int) -> AVPlayerLayer? {
+        guard let held = player(index) else { return nil }
+        func find(_ layer: CALayer) -> AVPlayerLayer? {
+            if let found = layer as? AVPlayerLayer, found.player === held.avPlayer { return found }
+            return layer.sublayers?.lazy.compactMap(find).first
         }
-        return find(window).map(\.contentOffset.y)
+        return find(window.layer)
     }
 
     /// Waits by suspending, not by spinning the run loop: the plan's tasks run on the main actor, which a spinning

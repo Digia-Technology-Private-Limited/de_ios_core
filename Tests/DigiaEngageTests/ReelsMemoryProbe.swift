@@ -11,7 +11,9 @@ import UIKit
 /// (`TEST_RUNNER_DIGIA_REELS_MEMORY=1 xcodebuild test -only-testing:DigiaEngageTests/ReelsMemoryProbe ...`), prints
 /// `[REELS-MEM]` lines and asserts only the S2 counts. It plays the real pager, plan and pool with a local video and one
 /// full-size poster and overlay image per reel, swipes through every reel and back, and logs `phys_footprint` and
-/// `os_proc_available_memory()` before, during and after, for 5 reels and for 20.
+/// `os_proc_available_memory()` before, during and after, for 5 reels and for 20, on the real ``ReelsVideoPage`` and on the
+/// minimal ``DefaultReelsPage``. Every settle must make ONE layer-identity check (the page that comes in had a layer before
+/// the swipe, and the same one after it): a settle with no check would pass without proving anything (P3i-r1-01).
 extension RenderedUITests {
 @MainActor
 @Suite("Reels memory probe", .serialized, .tags(.component, .slow))
@@ -69,6 +71,8 @@ struct ReelsMemoryProbe {
         var settles = 0
         var layerIdentityChanges = 0
         var layerChecks = 0
+        /// Settles whose page had no layer at rest before the swipe: its view was not up before the drag.
+        var noLayerBeforeSwipe = 0
         var pageViewsMade: [Int: Int] = [:]
         var rapidPeakHeld = 0
         /// Pool changes while moving during the dwelling swipes (the rapid ones are reported apart: the plan's work for the
@@ -76,17 +80,17 @@ struct ReelsMemoryProbe {
         var slowDragHeldChanges = 0
     }
 
-    private func layers(in view: UIView) -> [AVPlayerLayer] {
-        var found: [AVPlayerLayer] = []
-        func walk(_ layer: CALayer) {
-            if let player = layer as? AVPlayerLayer { found.append(player) }
-            layer.sublayers?.forEach(walk)
+    /// The video layer attached to `player`, wherever it is in the window (nil: no page shows it).
+    private func layer(of player: DigiaVideoPlayer?, in window: UIWindow) -> AVPlayerLayer? {
+        guard let player else { return nil }
+        func find(_ layer: CALayer) -> AVPlayerLayer? {
+            if let found = layer as? AVPlayerLayer, found.player === player.avPlayer { return found }
+            return layer.sublayers?.lazy.compactMap(find).first
         }
-        walk(view.layer)
-        return found
+        return find(window.layer)
     }
 
-    private func run(reelCount: Int) async throws -> Pass {
+    private func run(reelCount: Int, realPage: Bool) async throws -> Pass {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("reels-mem-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -106,21 +110,27 @@ struct ReelsMemoryProbe {
 
         var pass = Pass()
         try? await Task.sleep(nanoseconds: 1_500_000_000) // let the files' write buffers go
-        pass.samples.append(sample("\(reelCount) reels · before"))
+        let label = "\(reelCount) reels, \(realPage ? "real page" : "stand-in page")"
+        pass.samples.append(sample("\(label) · before"))
         let model = ReelsPlayerModel(reels: reels, startIndex: 0, config: ReelsPlayerConfig(startMuted: true, endBehavior: .loop))
         let tally = Tally()
         let controller = ReelsPagerViewController(
             model: model, namespace: "mem\(reelCount)", environment: StoryLayerEnvironment(EnvironmentValues()),
             content: { [tally] input, callbacks in
-                AnyView(
+                let overlayImage = { (index: Int) in
+                    AnyView(Image(uiImage: UIImage(contentsOfFile: overlayPaths[index]) ?? UIImage()).resizable().scaledToFit().opacity(0.4))
+                }
+                return AnyView(
                     ZStack {
-                        DefaultReelsPage(
-                            input: input, callbacks: callbacks,
-                            overlay: { reel in
-                                let index = Int(reel.id.dropFirst()) ?? 0
-                                return AnyView(
-                                    Image(uiImage: UIImage(contentsOfFile: overlayPaths[index]) ?? UIImage()).resizable().scaledToFit().opacity(0.4))
-                            })
+                        if realPage {
+                            ReelsVideoPage(
+                                input: input, callbacks: callbacks, env: ReelsPageEnv(showSeekBar: true, onAction: { _, _ in }))
+                            if !input.releasesHeavy { overlayImage(input.index) }
+                        } else {
+                            DefaultReelsPage(
+                                input: input, callbacks: callbacks,
+                                overlay: { reel in overlayImage(Int(reel.id.dropFirst()) ?? 0) })
+                        }
                         PageProbe(page: input.index) { tally.made[input.index, default: 0] += 1 }
                     })
             })
@@ -151,15 +161,14 @@ struct ReelsMemoryProbe {
 
         _ = await waitUntilMedia(timeout: 8) { model.state.firstFrames.contains(0) }
         try? await Task.sleep(nanoseconds: 700_000_000) // the plan's neighbour work follows the first frame
-        pass.samples.append(sample("\(reelCount) reels · settled on reel 0"))
+        pass.samples.append(sample("\(label) · settled on reel 0"))
 
         /// Moves the pager the way a drag does (offset steps about every 8 ms, then a rest), because an animated
         /// scroll needs a display link the test host does not run.
         func settleOn(_ page: Int, dwell: Bool = true) async {
             let collection = controller.collectionView!
-            let cellBefore = collection.cellForItem(at: IndexPath(item: page, section: 0))
-            let before = cellBefore.map { layers(in: $0.contentView).map(ObjectIdentifier.init) }
-            let heldBefore = pool.heldKeys.contains(reelsPoolKey(namespace: "mem\(reelCount)", index: page))
+            let player = { pool.heldPlayer(for: reelsPoolKey(namespace: "mem\(reelCount)", index: page)) }
+            let before = layer(of: player(), in: window).map(ObjectIdentifier.init)
             let from = collection.contentOffset.y
             let to = CGFloat(page) * collection.bounds.height
             for step in 1 ... 30 {
@@ -172,21 +181,22 @@ struct ReelsMemoryProbe {
             // The plan's neighbour work follows the first frame; the S2 protocol dwells 800 ms before the next swipe.
             try? await Task.sleep(nanoseconds: 700_000_000)
             pass.settles += 1
-            // A neighbour that held a player before the swipe keeps the same layer after it (no rebuild, no re-attach).
-            if heldBefore, let before, !before.isEmpty,
-               let cell = collection.cellForItem(at: IndexPath(item: page, section: 0)) {
-                pass.layerChecks += 1
-                if layers(in: cell.contentView).map(ObjectIdentifier.init) != before { pass.layerIdentityChanges += 1 }
+            // The page that comes in had its layer up before the swipe and has the same one after it (no rebuild, no re-attach).
+            pass.layerChecks += 1
+            guard let before else {
+                pass.noLayerBeforeSwipe += 1
+                return
             }
+            if layer(of: player(), in: window).map(ObjectIdentifier.init) != before { pass.layerIdentityChanges += 1 }
         }
 
         for page in 1 ..< reelCount {
             await settleOn(page)
-            if page == reelCount / 2 { pass.samples.append(sample("\(reelCount) reels · during, at reel \(page)")) }
+            if page == reelCount / 2 { pass.samples.append(sample("\(label) · during, at reel \(page)")) }
         }
-        pass.samples.append(sample("\(reelCount) reels · at the last reel"))
+        pass.samples.append(sample("\(label) · at the last reel"))
         for page in stride(from: reelCount - 2, through: 0, by: -1) { await settleOn(page) }
-        pass.samples.append(sample("\(reelCount) reels · back on reel 0"))
+        pass.samples.append(sample("\(label) · back on reel 0"))
         // Rapid swipes (one every ~0.27 s, no wait for a first frame): the pool must stay inside its limit.
         pass.slowDragHeldChanges = pass.dragTimeHeldChanges
         var peak = 0
@@ -196,10 +206,10 @@ struct ReelsMemoryProbe {
         }
         _ = await waitUntilMedia(timeout: 3) { model.state.firstFrames.contains(model.session.index) }
         pass.rapidPeakHeld = max(peak, pool.heldKeys.count)
-        pass.samples.append(sample("\(reelCount) reels · after 12 rapid swipes"))
+        pass.samples.append(sample("\(label) · after 12 rapid swipes"))
         pass.pageViewsMade = tally.made
-        print("[REELS-MEM] \(reelCount) reels · settles=\(pass.settles) heldKeysChangedWhileMoving(slow swipes)=\(pass.slowDragHeldChanges) (rapid swipes, total)=\(pass.dragTimeHeldChanges) "
-            + "layerChecks=\(pass.layerChecks) rapidPeakHeld=\(pass.rapidPeakHeld) layerIdentityChanges=\(pass.layerIdentityChanges) "
+        print("[REELS-MEM] \(label) · settles=\(pass.settles) heldKeysChangedWhileMoving(slow swipes)=\(pass.slowDragHeldChanges) (rapid swipes, total)=\(pass.dragTimeHeldChanges) "
+            + "layerChecks=\(pass.layerChecks) noLayerBeforeSwipe=\(pass.noLayerBeforeSwipe) rapidPeakHeld=\(pass.rapidPeakHeld) layerIdentityChanges=\(pass.layerIdentityChanges) "
             + "pageViewsMade=\(pass.pageViewsMade.sorted { $0.key < $1.key }.map { "\($0.key):\($0.value)" }.joined(separator: ","))")
         return pass
     }
@@ -222,11 +232,15 @@ struct ReelsMemoryProbe {
     @Test("5 reels against 20: the footprint stays flat, and a swipe opens and rebuilds nothing", .enabled(if: ReelsMemoryProbe.enabled))
     func footprintIsFlatWithReelCount() async throws {
         MediaServices.reset()
-        let small = try await run(reelCount: 5)
-        let large = try await run(reelCount: 20)
-        for pass in [small, large] {
+        var passes: [Pass] = []
+        for realPage in [true, false] {
+            for count in [5, 20] { passes.append(try await run(reelCount: count, realPage: realPage)) }
+        }
+        for pass in passes {
             #expect(pass.slowDragHeldChanges == 0, "no player is opened or dropped while the pager moves")
             #expect(pass.rapidPeakHeld <= 3, "rapid swipes never hold more than page and its two neighbours")
+            #expect(pass.layerChecks == pass.settles, "every settle made its one layer-identity check")
+            #expect(pass.noLayerBeforeSwipe == 0, "the page that comes in had its layer before the drag")
             #expect(pass.layerIdentityChanges == 0, "a neighbour's layer is the same object after the swipe")
             #expect(pass.pageViewsMade.values.allSatisfy { $0 == 1 }, "every page view is made once")
         }
