@@ -138,6 +138,8 @@ struct ReelsConfigTests {
 
         // `0` is a number, not a boolean: it must not switch the seek bar off.
         #expect(try reelsConfig(try parse(extra: ",\"player\":{\"showSeekBar\":0}")).player.showSeekBar == true)
+        // The same for `startMuted`: `0` must not unmute the player (the default, muted, stays).
+        #expect(try reelsConfig(try parse(extra: ",\"player\":{\"startMuted\":0}")).player.startMuted == true)
         #expect(try reelsConfig(try parse(extra: ",\"player\":{\"endBehavior\":\"advance\"}")).player.endBehavior == .advance)
         #expect(try reelsConfig(try parse(extra: ",\"player\":{\"showSeekBar\":false}")).player.showSeekBar == false)
     }
