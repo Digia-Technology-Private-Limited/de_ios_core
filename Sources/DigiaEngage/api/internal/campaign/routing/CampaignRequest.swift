@@ -72,7 +72,16 @@ extension CampaignModel {
             case .floating: return .floaterCollapsed
             case .unknown: return nil
             }
-        case .unsupported, .splash: return nil
+        case .reels(let cfg):
+            // direct opens the blocking player; floating and inline claim the entry's own surface
+            // (the player opens later, from the entry, and is refused then if a blocker is up).
+            switch cfg.entry {
+            case .direct: return .reels
+            case .floating: return .floaterCollapsed
+            case .inSlot(let slotKey): return .inline(slot: slotKey)
+            case .inlineCanvas(let card): return .inline(slot: card.slotKey)
+            }
+        case .unsupported, .splash, .invalidConfig: return nil
         }
     }
 }

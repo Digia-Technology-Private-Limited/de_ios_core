@@ -314,7 +314,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     /// occupants in, and which of two blockers in one column is reported.
     lazy var surfaces: [any CampaignSurface] = [
         nudgeSurface, surveySurface, guideSurface, pipSurface, floaterStorySurface, inlineSurface,
-        gamificationSurface,
+        gamificationSurface, reelsSurface,
     ]
     lazy var nudgeSurface = NudgeCampaignSurface(self)
     lazy var surveySurface = SurveySurface(self)
@@ -323,6 +323,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     lazy var floaterStorySurface = FloaterStorySurface(self)
     lazy var inlineSurface = InlineSurface(self)
     lazy var gamificationSurface = GamificationSurface(self)
+    lazy var reelsSurface = ReelsSurface(self)
     /// The one open path for every game: direct, entry and rewards.
     lazy var gameSurface = GameSurface(self)
 
@@ -1355,7 +1356,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             return campaign.floaterStoryConfig != nil ? "story_floater" : "pip"
         case .inline, .banner, .inlineCanvas, .story: return nil
         case .gamification: return "gamification"
-        case .unsupported, .splash: return nil
+        case .unsupported, .splash, .reels, .invalidConfig: return nil
         }
     }
 
@@ -1805,7 +1806,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             case .nudge: nudgeSurface.end(occupant, reason: .cancelled)
             case .survey: surveySurface.end(occupant, reason: .cancelled)
             case .guide: guideSurface.end(occupant, reason: .cancelled)
-            case .floaterExpanded, .floaterCollapsed, .inline, .gamification: continue
+            case .floaterExpanded, .floaterCollapsed, .inline, .gamification, .reels: continue
             }
         }
     }
@@ -2034,6 +2035,12 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             return pipSurface.start(request)
         case .gamification:
             return gamificationSurface.start(request)
+        // An unreadable reels campaign is final; a readable one is routed by its entry (the surface
+        // rule already ran) and, until the player exists, dropped by the surface.
+        case .reels:
+            return reelsSurface.start(request)
+        case .invalidConfig(let reason):
+            return request.invalidConfig(reason, cause: "invalid_reels")
         case .unsupported(let config):
             return dropUnsupported(request, reason: config.reason)
         case .splash:
@@ -2121,7 +2128,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         case .guide, .floater, .floaterStory,
              .nudge, .survey, .inline, .banner, .inlineCanvas, .story, .gamification:
             supportsLiveTest = true
-        case .unsupported: supportsLiveTest = false
+        // Reels live test arrives with the player (I7).
+        case .unsupported, .reels, .invalidConfig: supportsLiveTest = false
         case .splash: supportsLiveTest = false
         }
         guard supportsLiveTest else {
