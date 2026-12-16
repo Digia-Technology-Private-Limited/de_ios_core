@@ -25,7 +25,7 @@ final class ReelsHostedRig {
     init(
         count: Int = 3, config: ReelsPlayerConfig = ReelsPlayerConfig(), chrome: CampaignCanvas? = nil,
         overlay: CampaignCanvas? = nil, urls override: [String]? = nil, posterUrl: String? = nil,
-        recordsPage: Bool = false
+        recordsPage: Bool = false, rightToLeft: Bool = false
     ) throws {
         let workspace = try #require(FixtureLoader.workspaceURL())
         let movie = workspace.appendingPathComponent("testkit/mock-server/assets/movie.mp4")
@@ -71,7 +71,8 @@ final class ReelsHostedRig {
             }
         }
         let player = ReelsPlayer(reels: reels, startIndex: 0, config: config, chrome: chrome, host: host, content: content)
-        let controller = UIHostingController(rootView: player)
+        let controller = UIHostingController(
+            rootView: AnyView(player.environment(\.layoutDirection, rightToLeft ? .rightToLeft : .leftToRight)))
         controller.view.backgroundColor = .black
         window.rootViewController = controller
         window.makeKeyAndVisible()

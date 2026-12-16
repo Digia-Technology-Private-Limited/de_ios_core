@@ -67,5 +67,114 @@ struct ReelsPageLayoutTests {
         try TouchSynthesizer.tap(at: CGPoint(x: right - 20, y: y), in: rig.window)
         #expect(rig.dismissals == [.ctaAction], "a tap on it does")
     }
+
+    /// Whether the screen shows the poster's colour at `point` (the failure label dims it, so a ratio, not a value).
+    private func showsPoster(_ rig: ReelsHostedRig, at point: CGPoint) -> Bool {
+        let pixel = Self.pixel(rig.snapshot(), at: point)
+        return pixel.r > 100 && pixel.r > pixel.g * 2
+    }
+
+    // Fails if the poster goes as soon as the video mounts (an empty frame would show until its first frame draws: the page
+    // would blink, P10), or stays after the first frame drew (the video would be hidden under it).
+    @Test("the poster is held until the video draws its first frame, and gone after it")
+    func posterHeldUntilTheFirstFrame() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("reels-poster-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let poster = try Self.poster(width: 540, height: 960, in: folder)
+        let middle = CGPoint(x: 20, y: 400)
+
+        let held = try ReelsHostedRig(urls: [Self.never], posterUrl: poster)
+        await held.pause(1.5)
+        #expect(showsPoster(held, at: middle), "a video that has drawn nothing yet shows the poster")
+        held.tearDown()
+
+        let rig = try ReelsHostedRig(posterUrl: poster)
+        defer { rig.tearDown() }
+        try #require(await rig.waitPlaying())
+        await rig.pause(0.3)
+        #expect(!showsPoster(rig, at: middle), "once it drew, the video shows")
+    }
+
+    // Fails if a page that is left stays where it was played to (a swipe back would show its old frame and play on from
+    // it, P0r3, reviewer R-4).
+    @Test("a reel that is left goes back to the start")
+    func leavingAPageRestartsIt() async throws {
+        let rig = try ReelsHostedRig()
+        defer { rig.tearDown() }
+        try #require(await rig.waitPlaying())
+        let first = try #require(rig.player(0))
+        try #require(await rig.wait { first.positionMs > 600 }, "reel 0 plays on")
+
+        try TouchSynthesizer.drag(
+            from: CGPoint(x: rig.size.width / 2, y: rig.size.height * 0.7), by: CGVector(dx: 0, dy: -rig.size.height * 0.5),
+            in: rig.window, duration: 0.3)
+        try #require(await rig.wait { rig.pagerOffset.map { abs($0 - rig.size.height) < 1 } ?? false }, "rests on reel 1")
+        #expect(await rig.wait { first.positionMs < 100 && !first.isPlaying }, "reel 0 waits at its start")
+    }
+
+    private static func chromeWithOwnClose() throws -> CampaignCanvas {
+        let canvas = "{\"version\":2,\"canvasWidth\":360,\"canvasHeight\":640,\"children\":[{\"kind\":\"widget\",\"id\":\"c\","
+            + "\"rect\":{\"x\":0.85,\"y\":0.02,\"width\":0.12,\"height\":0.06},\"widget\":"
+            + "{\"type\":\"digia/storyClose\",\"props\":{\"visible\":true}}}]}"
+        let json = "{\"id\":\"c1\",\"campaignKey\":\"k1\",\"campaignType\":\"reels\",\"templateConfig\":{\"templateType\":\"reels\","
+            + "\"entry\":{\"kind\":\"direct\"},\"reels\":[{\"id\":\"a\",\"videoUrl\":\"https://cdn.test/a.mp4\"}],\"chrome\":\(canvas)}}"
+        let object = try #require(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        guard case let .reels(config) = try #require(try CampaignModel.fromJson(object)).config else {
+            throw CancellationError()
+        }
+        return try #require(config.chrome)
+    }
+
+    // Fails if the SDK's own mute follows the layout direction: beside a marketer's close at the top right it would land
+    // under it in a right-to-left language (P3r1-12, P3r2-04), or the marketer's close stops being where its canvas puts it.
+    @Test("a chrome with its own close keeps the SDK's mute at the top left, in left-to-right and right-to-left", arguments: [false, true])
+    func muteStaysBesideTheMarketersClose(rightToLeft: Bool) async throws {
+        let rig = try ReelsHostedRig(
+            config: ReelsPlayerConfig(startMuted: false), chrome: try Self.chromeWithOwnClose(), rightToLeft: rightToLeft)
+        defer { rig.tearDown() }
+        try #require(await rig.waitPlaying())
+        let player = try #require(rig.player())
+        let top = rig.insets.top + 8 + 18
+
+        try TouchSynthesizer.tap(at: CGPoint(x: 8 + 18, y: top), in: rig.window)
+        #expect(await rig.wait { player.avPlayer.isMuted }, "the SDK's mute is at the top left")
+        try TouchSynthesizer.tap(at: CGPoint(x: rig.size.width * 0.91, y: rig.insets.top + 0.05 * 640 * rig.size.width / 360), in: rig.window)
+        #expect(rig.dismissals == [.userClose], "and the marketer's close is where its canvas puts it")
+    }
+
+    // Fails if a reel that failed no longer shows its poster and the label, or goes on by itself (a failed reel waits for the
+    // person, PRD §6).
+    @Test("a reel that fails shows its poster and the label, and does not skip")
+    func failureShowsPosterAndLabel() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("reels-poster-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let poster = try Self.poster(width: 540, height: 960, in: folder)
+        let rig = try ReelsHostedRig(posterUrl: poster, recordsPage: true)
+        defer { rig.tearDown() }
+        try #require(await rig.waitPlaying())
+        // The engine's own fault seam: the playing video breaks as its player would report it.
+        MediaVideoTestFaults.fail.send(.decode)
+        try #require(await rig.wait { !rig.failures.isEmpty }, "the video fails")
+        await rig.pause(1.5)
+        #expect(showsPoster(rig, at: CGPoint(x: 20, y: 400)), "the poster shows")
+        // The label is a dark capsule in the middle of the dimmed poster (a plain solid poster: only the label darkens it).
+        let image = rig.snapshot()
+        func mean(_ rect: CGRect) -> Double {
+            var sum = 0, count = 0
+            for x in stride(from: rect.minX, to: rect.maxX, by: 6) {
+                for y in stride(from: rect.minY, to: rect.maxY, by: 4) {
+                    sum += Self.pixel(image, at: CGPoint(x: x, y: y)).r
+                    count += 1
+                }
+            }
+            return Double(sum) / Double(max(count, 1))
+        }
+        let centre = rig.size.width / 2
+        let withLabel = mean(CGRect(x: centre - 50, y: rig.size.height / 2 - 8, width: 100, height: 16))
+        let beside = mean(CGRect(x: 10, y: rig.size.height / 2 - 8, width: 100, height: 16))
+        #expect(withLabel < beside * 0.7, "with the label over it (\(withLabel) against \(beside))")
+        #expect(rig.pagerOffset == 0, "and the player stays on the reel that failed")
+        #expect(rig.dismissals.isEmpty)
+    }
 }
 }
