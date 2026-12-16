@@ -25,6 +25,8 @@ struct ReelsPageInput {
     /// poster and no overlay content (``ReelsWindow/releasesHeavyContent(_:anchor:)``). Never true for a page that
     /// mounts a player.
     let releasesHeavy: Bool
+    /// The device's safe area, where the overlay and the chrome may draw (the player reads it once, above the pager).
+    var safeInsets = EdgeInsets()
 }
 
 /// What a page reports to the player (port of Android `ReelsPageCallbacks`).
@@ -38,9 +40,14 @@ struct ReelsPageCallbacks {
     let onFailed: (_ kind: String?) -> Void
     /// The engine took this page's sound away.
     let onMutedByOther: () -> Void
+    /// Playhead and length of the page's video, for the accumulators (I9): polled every ``reelsProgressPollMs`` while the
+    /// settled reel plays, read once at each stop (pause, cover, background) and once when the first frame draws, and
+    /// reported once at every seek (a scrub move, its release, VoiceOver's adjust), also while paused; nil duration
+    /// when unknown, and for a live stream.
+    var onProgress: (_ positionMs: Int64, _ durationMs: Int64?) -> Void = { _, _ in }
 }
 
-/// Draws one reel page. The player's page is built by I6; ``DefaultReelsPage`` is the minimal one the pager uses until then.
+/// Draws one reel page. The player's default is ``ReelsVideoPage``; ``DefaultReelsPage`` is the minimal page the pager tests use.
 typealias ReelsPageContent = @MainActor (ReelsPageInput, ReelsPageCallbacks) -> AnyView
 
 /// The pool key of reel `index` in the campaign `namespace`; the plan and the page borrow under the same key.
@@ -50,7 +57,7 @@ func reelsPoolKey(namespace: String?, index: Int) -> String {
 }
 
 /// The minimal page: the dark ground or the reel's poster and, on a page that holds a player, the video; an
-/// optional `overlay` slot over it. Enough to exercise the pager; I6 replaces it with the real page.
+/// optional `overlay` slot over it. Enough to exercise the pager; the player draws ``ReelsVideoPage``.
 ///
 /// A page that ``ReelsPageInput/releasesHeavy`` draws the ground alone: no poster, no overlay.
 struct DefaultReelsPage: View {

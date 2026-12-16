@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import SwiftUI
 internal import DigiaVideoEngine
 
 /// What the pages read besides the session: which pages may mount a player, the page the heavy-content window
@@ -12,6 +13,8 @@ final class ReelsPlayerState: ObservableObject {
     /// centre while the pager moves, so a fling loads the posters it brings in and releases those left behind.
     @Published fileprivate(set) var anchor: Int
     @Published fileprivate(set) var playbackAllowed = true
+    /// The device's safe area, measured by the player above the pager and handed to every page.
+    @Published fileprivate(set) var safeInsets = EdgeInsets()
     /// Each page's first-frame state, reported by the page and read at every settle (not remembered from an event
     /// that fired while the page was a neighbour), or the plan keeps waiting on a frame that already drew.
     fileprivate(set) var firstFrames: Set<Int> = []
@@ -26,9 +29,15 @@ final class ReelsPlayerModel: ObservableObject {
     let reels: [Reel]
     let session: ReelsSession
     let state: ReelsPlayerState
+    /// The campaign's `player.showSeekBar`, which the host may hide further (previews).
+    let showSeekBar: Bool
     private let lowClass: Bool
     private var plan: ReelsPlan?
     private var lastDriven: DriveKey?
+    private let host: ReelsPlayerHost
+    private var closed = false
+    private var variables: VariableContext?
+    private var campaignKey: String?
 
     private struct DriveKey: Equatable {
         let settled: Int
@@ -36,9 +45,14 @@ final class ReelsPlayerModel: ObservableObject {
         let gaveUp: Bool
     }
 
-    init(reels: [Reel], startIndex: Int, config: ReelsPlayerConfig, lowClass: Bool = ReelsWindow.isLowClass) {
+    init(
+        reels: [Reel], startIndex: Int, config: ReelsPlayerConfig, lowClass: Bool = ReelsWindow.isLowClass,
+        host: ReelsPlayerHost = ReelsPlayerHost()
+    ) {
         self.reels = reels
         self.lowClass = lowClass
+        self.host = host
+        showSeekBar = config.showSeekBar
         session = ReelsSession(count: reels.count, startIndex: startIndex, config: config)
         state = ReelsPlayerState(anchor: session.index)
     }
@@ -54,6 +68,44 @@ final class ReelsPlayerModel: ObservableObject {
         drive()
     }
 
+    /// What an action needs that the view reads from its environment.
+    func setContext(variables: VariableContext?, campaignKey: String?) {
+        self.variables = variables
+        self.campaignKey = campaignKey
+    }
+
+    /// Ends the player, once: a back, a close, `Action.dismiss` and an overlay's dismiss may all arrive for one open.
+    func close(_ reason: DismissReason) {
+        guard !closed else { return }
+        closed = true
+        host.onDismiss(reason)
+    }
+
+    /// One path for every overlay and chrome tap: the hook sees the click, then the actions run with the player's own
+    /// dismiss, next and previous (`openUrl`, share and the rest leave the player open, PRD §5).
+    func runPageAction(_ page: Int, _ request: CampaignCanvasActionRequest, fromChrome: Bool) {
+        host.onAction(page, request)
+        let executor = LocalActionExecutor(
+            // An overlay button that closes the player is a call to action taken; the chrome's own close is a close.
+            dismiss: { [weak self] in self?.close(fromChrome ? .userClose : .ctaAction) },
+            next: { [weak self] in
+                guard let self else { return }
+                session.requestMove(session.index + 1)
+            },
+            previous: { [weak self] in
+                guard let self else { return }
+                session.requestMove(session.index - 1)
+            })
+        host.runActions(request.actions, executor, variables, campaignKey)
+    }
+
+    /// The seam the player's pages are built from.
+    var pageEnv: ReelsPageEnv {
+        ReelsPageEnv(showSeekBar: showSeekBar, onAction: { [weak self] page, request in
+            self?.runPageAction(page, request, fromChrome: false)
+        })
+    }
+
     /// Gives every hold back (the player closed).
     func stop() {
         plan?.cancel()
@@ -62,6 +114,10 @@ final class ReelsPlayerModel: ObservableObject {
 
     func setPlaybackAllowed(_ allowed: Bool) {
         if state.playbackAllowed != allowed { state.playbackAllowed = allowed }
+    }
+
+    func setSafeInsets(_ insets: EdgeInsets) {
+        if state.safeInsets != insets { state.safeInsets = insets }
     }
 
     /// The page nearest the middle of the viewport changed (the pager is moving, or has landed).
@@ -113,7 +169,8 @@ final class ReelsPlayerModel: ObservableObject {
                 session.reelFailed(page)
                 if page == session.index { drive() }
             },
-            onMutedByOther: { [weak self] in self?.session.mutedByOther(page) })
+            onMutedByOther: { [weak self] in self?.session.mutedByOther(page) },
+            onProgress: { [weak self] position, duration in self?.host.onProgress(page, position, duration) })
     }
 
     /// The input of the page at `page` from the current state.
@@ -126,6 +183,27 @@ final class ReelsPlayerModel: ObservableObject {
             rank: ReelsWindow.rank(for: page, settled: settled), isSettled: page == settled,
             playing: page == settled && state.playbackAllowed, muted: session.muted, loop: session.loops(page),
             playerKey: reelsPoolKey(namespace: namespace, index: page),
-            releasesHeavy: !mounts && ReelsWindow.releasesHeavyContent(page, anchor: state.anchor))
+            releasesHeavy: !mounts && ReelsWindow.releasesHeavyContent(page, anchor: state.anchor),
+            safeInsets: state.safeInsets)
+    }
+}
+
+/// What the player's host (the entry that opened it) gives it (reels plan I6; Android passes the same as parameters of
+/// `ReelsPlayer`). Every field has a default, so a player with no host still draws and plays.
+struct ReelsPlayerHost {
+    /// Why the person closed the player: a back, the SDK's close or a close the chrome places, or an overlay element's dismiss.
+    var onDismiss: (DismissReason) -> Void = { _ in }
+    /// Playhead and length of a page's video (the I9 accumulators).
+    var onProgress: (_ page: Int, _ positionMs: Int64, _ durationMs: Int64?) -> Void = { _, _, _ in }
+    /// Sees every overlay and chrome click before its actions run (the I9 click hook); `page` is the settled one for the chrome.
+    var onAction: (_ page: Int, _ request: CampaignCanvasActionRequest) -> Void = { _, _ in }
+    /// Runs the actions of a click. The default is the SDK's action flow; a test passes its own.
+    var runActions: @MainActor (
+        _ actions: [EngageAction], _ executor: LocalActionExecutor, _ variables: VariableContext?, _ campaignKey: String?
+    ) -> Void = { actions, executor, variables, campaignKey in
+        Task { @MainActor in
+            await SDKInstance.shared.executeActionFlow(
+                actions, variables: variables, campaignKey: campaignKey, localActionExecutor: executor)
+        }
     }
 }

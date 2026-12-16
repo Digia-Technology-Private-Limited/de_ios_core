@@ -1,0 +1,80 @@
+import SwiftUI
+
+/// The look of the SDK's own close and mute: white icon on a soft dark disc.
+private let reelsChromeButton = StoryOverlayButtonConfig(
+    visible: true, iconColor: "#FFFFFF", backgroundColor: "#59000000", size: 36)
+
+/// The chrome drawn once over every reel (reels plan I6, P9; port of Android `ReelsChromeLayer`): the marketer's chrome
+/// canvas, and the SDK's own close and mute for whatever it lacks. The canvas's `storyClose` and `storyMute` widgets
+/// work through the story viewer's environment, so a placed close closes the player and a placed mute flips the
+/// session's mute. Without a visible close widget or a visible `Action.dismiss` element (``chromeProvidesClose(_:)``)
+/// the SDK draws its close at the top right (physical, also in right-to-left), so the person can always leave. The
+/// mute goes beside it (top left when the chrome brought its own close, so the two never overlap, O20).
+///
+struct ReelsChromeLayer: View {
+    let chrome: CampaignCanvas?
+    @ObservedObject var session: ReelsSession
+    /// Where the safe area is: the chrome lives inside it.
+    @ObservedObject var state: ReelsPlayerState
+    let isDark: Bool
+    let onClose: @MainActor () -> Void
+    let onAction: (CampaignCanvasActionRequest) -> Void
+
+    var body: some View {
+        let defaultClose = !chromeProvidesClose(chrome)
+        let defaultMute = !chromeProvidesMute(chrome)
+        let insets = state.safeInsets
+        let toggleMute: @MainActor () -> Void = { session.chooseMuted(!session.muted) }
+        GeometryReader { proxy in
+            let width = max(proxy.size.width - insets.leading - insets.trailing, 0)
+            ZStack(alignment: .topLeading) {
+                if let chrome, width > 0 {
+                    let scale = chrome.width > 0 ? width / chrome.width : 1
+                    ScaledCanvasStage(
+                        canvas: chrome, width: width, height: max(chrome.height * scale, 0), cornerRadius: 0,
+                        isDark: isDark, onAction: onAction,
+                        // Transparent: the reel shows through.
+                        showBackground: false)
+                }
+                if defaultClose {
+                    HStack(spacing: 8) {
+                        Spacer(minLength: 0)
+                        if defaultMute { muteButton(toggleMute) }
+                        closeButton
+                    }
+                    .padding(8)
+                    .frame(width: width)
+                } else if defaultMute {
+                    HStack(spacing: 8) {
+                        muteButton(toggleMute)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(8)
+                    .frame(width: width)
+                }
+            }
+            .frame(width: width, alignment: .topLeading)
+            .padding(.top, insets.top)
+            .padding(.leading, insets.leading)
+            // The SDK's own buttons sit at physical corners, and so does the canvas (its coordinates are physical).
+            .environment(\.layoutDirection, .leftToRight)
+        }
+        .environment(
+            \.canvasStoryViewer,
+            CanvasStoryViewerState(index: session.index, pageCount: session.count, progress: 0, muted: session.muted)
+        )
+        .environment(\.canvasStoryClose, CanvasStoryCallback(run: { MainActor.assumeIsolated { onClose() } }))
+        .environment(\.canvasStoryToggleMute, CanvasStoryCallback(run: { MainActor.assumeIsolated { toggleMute() } }))
+    }
+
+    private var closeButton: some View {
+        StoryChromeButton(
+            config: reelsChromeButton, systemImage: "xmark", accessibilityLabel: "Close reels", action: onClose)
+    }
+
+    private func muteButton(_ toggle: @escaping @MainActor () -> Void) -> some View {
+        StoryChromeButton(
+            config: reelsChromeButton, systemImage: session.muted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+            accessibilityLabel: session.muted ? "Unmute reels" : "Mute reels", action: toggle)
+    }
+}

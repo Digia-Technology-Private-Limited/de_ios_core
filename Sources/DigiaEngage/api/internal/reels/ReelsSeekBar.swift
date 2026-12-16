@@ -1,0 +1,166 @@
+import SwiftUI
+import UIKit
+
+/// The height of the seek bar's touch strip, above the bottom safe area; the overlay leaves it free (P3r1-02).
+let reelsSeekBarTouchHeight: CGFloat = 28
+
+/// What the seek bar draws and a page reports into the player, kept apart from the page so a 10 Hz playhead redraws
+/// the bar alone (P3r1-11): the page holds it in `@State` and never observes it.
+@MainActor
+final class ReelsProgress: ObservableObject {
+    /// The playhead, as last read (or as just sought to).
+    @Published var positionMs: Int64 = 0
+    /// Where the finger is on the bar (0...1) while a drag holds the reel; nil otherwise.
+    @Published var scrubFraction: CGFloat?
+    /// A finger is on the bar: the handle shows.
+    @Published var touching = false
+}
+
+/// The thin bar at the bottom of the page (D11): the played part, and a handle while it is touched. Touching it shows the
+/// handle and dragging seeks; **a tap that does not move does nothing** (``ReelsScrubTracker``). The gesture is consumed
+/// whole and the pager's pan is held off for its length, so the pager never sees it, even when it drifts vertically.
+/// The strip is ``reelsSeekBarTouchHeight`` tall, sits on the bottom safe-area edge, and the overlay is laid out above it,
+/// so it never covers a call to action. It runs left to right whatever the layout direction (a video's timeline does, and
+/// the touch maps the same way as the fill), and says its progress to VoiceOver, which can adjust it.
+struct ReelsSeekBar: View {
+    @ObservedObject var progress: ReelsProgress
+    let durationMs: Int64?
+    /// What the touch view reports; the page applies it.
+    let onEvents: ([ReelsScrubTracker.Event]) -> Void
+    /// VoiceOver's increment/decrement: seek to this part of the reel, as a first-and-last seek.
+    let onAdjust: (CGFloat) -> Void
+
+    private var fraction: CGFloat {
+        progress.scrubFraction ?? playedFraction(positionMs: progress.positionMs, durationMs: durationMs)
+    }
+
+    var body: some View {
+        let track: CGFloat = progress.touching ? 4 : 2
+        let handle: CGFloat = 12
+        ZStack(alignment: .bottomLeading) {
+            GeometryReader { proxy in
+                ZStack(alignment: .leading) {
+                    Rectangle().fill(Color.white.opacity(0.3)).frame(height: track)
+                    Rectangle().fill(Color.white).frame(width: proxy.size.width * fraction, height: track)
+                    if progress.touching {
+                        Circle().fill(Color.white).frame(width: handle, height: handle)
+                            .offset(x: proxy.size.width * fraction - handle / 2)
+                            .accessibilityIdentifier("ReelSeekHandle")
+                    }
+                }
+                .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottomLeading)
+                // The handle is centred on the track.
+                .offset(y: progress.touching ? (handle - track) / 2 : 0)
+            }
+            .allowsHitTesting(false)
+            ReelsSeekTouchLayer(onEvents: onEvents)
+        }
+        .frame(height: reelsSeekBarTouchHeight)
+        .environment(\.layoutDirection, .leftToRight)
+        .accessibilityElement(children: .ignore)
+        .accessibilityIdentifier("ReelSeekBar")
+        .accessibilityLabel("Video progress")
+        .accessibilityValue("\(Int((fraction * 100).rounded())) percent")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: onAdjust(min(fraction + 0.1, 1))
+            case .decrement: onAdjust(max(fraction - 0.1, 0))
+            @unknown default: break
+            }
+        }
+    }
+}
+
+/// The bar's touches, read in UIKit so the gesture is the bar's alone: while a finger is on it the pager's pan is held
+/// off (a scroll view's pan would otherwise take a touch that drifts vertically and cancel the bar's).
+private struct ReelsSeekTouchLayer: UIViewRepresentable {
+    let onEvents: ([ReelsScrubTracker.Event]) -> Void
+
+    func makeUIView(context: Context) -> ReelsSeekTouchView {
+        let view = ReelsSeekTouchView()
+        view.onEvents = onEvents
+        return view
+    }
+
+    func updateUIView(_ view: ReelsSeekTouchView, context: Context) {
+        view.onEvents = onEvents
+    }
+}
+
+final class ReelsSeekTouchView: UIView {
+    var onEvents: (([ReelsScrubTracker.Event]) -> Void)?
+    private var tracker = ReelsScrubTracker()
+    private var tracked: UITouch?
+    private var pausedPans: [UIPanGestureRecognizer] = []
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isMultipleTouchEnabled = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { return nil }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard tracked == nil, let touch = touches.first else { return }
+        tracked = touch
+        holdPagerStill()
+        deliver(tracker.down(x: touch.location(in: self).x))
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let touch = tracked, touches.contains(touch) else { return }
+        deliver(tracker.move(x: touch.location(in: self).x, width: bounds.width, nowMs: Self.millis(touch.timestamp)))
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let touch = tracked, touches.contains(touch) else { return }
+        let events = tracker.up(x: touch.location(in: self).x, width: bounds.width)
+        finish()
+        deliver(events)
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let touch = tracked, touches.contains(touch) else { return }
+        let events = tracker.cancel()
+        finish()
+        deliver(events)
+    }
+
+    override func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        // The bar left the screen with a finger on it: the pager gets its pan back, and the page its hold.
+        if newWindow == nil, tracked != nil {
+            let events = tracker.cancel()
+            finish()
+            deliver(events)
+        }
+    }
+
+    private func finish() {
+        tracked = nil
+        for pan in pausedPans { pan.isEnabled = true }
+        pausedPans = []
+    }
+
+    private func holdPagerStill() {
+        var ancestor = superview
+        while let view = ancestor {
+            if let scroll = view as? UIScrollView, scroll.panGestureRecognizer.isEnabled {
+                scroll.panGestureRecognizer.isEnabled = false
+                pausedPans.append(scroll.panGestureRecognizer)
+            }
+            ancestor = view.superview
+        }
+    }
+
+    private func deliver(_ events: [ReelsScrubTracker.Event]) {
+        guard !events.isEmpty else { return }
+        onEvents?(events)
+    }
+
+    private static func millis(_ timestamp: TimeInterval) -> Int64 {
+        timestamp.isFinite ? Int64(timestamp * 1000) : 0
+    }
+}

@@ -82,6 +82,9 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
         collection.isPagingEnabled = true
         collection.alwaysBounceVertical = true
         collection.showsVerticalScrollIndicator = false
+        // A page's own touches (the seek bar's, an overlay button's) reach it at once; the scroll view would hold them back
+        // for 150 ms, and a drag that starts on the seek bar would reach the pager's pan first.
+        collection.delaysContentTouches = false
         // Pages rest exactly on their position: no safe-area inset moves the content.
         collection.contentInsetAdjustmentBehavior = .never
         collection.dataSource = self
@@ -100,8 +103,21 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
         }
     }
 
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        publishSafeArea()
+    }
+
+    /// The safe area of this full-screen view is the device's: the overlay and the chrome keep to it (the pages draw
+    /// edge to edge, ``ReelsPageHost``).
+    private func publishSafeArea() {
+        let insets = view.safeAreaInsets
+        model.setSafeInsets(EdgeInsets(top: insets.top, leading: insets.left, bottom: insets.bottom, trailing: insets.right))
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        publishSafeArea()
         let size = collectionView.bounds.size
         guard size.width > 0, size.height > 0, size != pinnedSize,
               let layout = collectionView.collectionViewLayout as? UICollectionViewFlowLayout else { return }
@@ -147,9 +163,10 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
     }
 
     private func pageView(_ index: Int) -> AnyView {
+        // Edge to edge: a hosted SwiftUI page keeps to the safe area otherwise, and a reel would draw inside the notch's bars.
         AnyView(environment.apply(to: ReelsPageHost(
             page: index, namespace: namespace, model: model, session: model.session, state: model.state,
-            content: content)))
+            content: content).ignoresSafeArea()))
     }
 
     // MARK: Settling
