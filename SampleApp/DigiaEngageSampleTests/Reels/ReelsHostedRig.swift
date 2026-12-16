@@ -43,22 +43,22 @@ final class ReelsHostedRig {
         window = UIWindow(windowScene: scene)
         window.frame = scene.screen.bounds
         var host = ReelsPlayerHost()
-        host.onProgress = { [unowned self] page, position, duration in progress.append((page, position, duration)) }
-        host.onAction = { [unowned self] page, _ in actions.append(page) }
-        host.onDismiss = { [unowned self] reason in dismissals.append(reason) }
+        host.onProgress = { [weak self] page, position, duration in self?.progress.append((page, position, duration)) }
+        host.onAction = { [weak self] page, _ in self?.actions.append(page) }
+        host.onDismiss = { [weak self] reason in self?.dismissals.append(reason) }
         host.runActions = { actions, executor, _, _ in actions.forEach { _ = executor.execute($0) } }
         var content: ReelsPageContent?
         if recordsPage {
             // The real page, with its reports kept: a probe that needs to see a failure or a first frame.
-            content = { [unowned self] input, callbacks in
+            content = { [weak self] input, callbacks in
                 let recorded = ReelsPageCallbacks(
-                    onFirstFrame: { [unowned self] shown in
-                        firstFrames.append(shown)
+                    onFirstFrame: { [weak self] shown in
+                        self?.firstFrames.append(shown)
                         callbacks.onFirstFrame(shown)
                     },
                     onEnded: callbacks.onEnded,
-                    onFailed: { [unowned self] kind in
-                        failures.append(kind)
+                    onFailed: { [weak self] kind in
+                        self?.failures.append(kind)
                         callbacks.onFailed(kind)
                     },
                     onMutedByOther: callbacks.onMutedByOther, onProgress: callbacks.onProgress)
