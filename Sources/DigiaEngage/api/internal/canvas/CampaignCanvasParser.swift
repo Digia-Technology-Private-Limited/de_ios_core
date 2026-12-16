@@ -15,12 +15,59 @@ private extension CampaignTimerUnit {
 
 struct CampaignCanvasParser {
     let designTokens: DesignTokenCatalog
-    init(designTokens: DesignTokenCatalog = .empty) { self.designTokens = designTokens }
+    /// True for a canvas drawn over a reel: it may not open another entry point, so `Action.showStory`,
+    /// `Action.openGame` and `Action.openReels` are left out and logged (reels plan §2.2, PRD §5), and
+    /// the `digia/canvasStory` widget is skipped as an unsupported one.
+    let ignoreEntryActions: Bool
+    /// True only for the inline canvas card of a reels campaign: the one place `digia/reelsRail`
+    /// means something. Everywhere else it stays an unsupported widget (skipped and reported).
+    let allowReelsRail: Bool
+    init(
+        designTokens: DesignTokenCatalog = .empty,
+        ignoreEntryActions: Bool = false,
+        allowReelsRail: Bool = false
+    ) {
+        self.designTokens = designTokens
+        self.ignoreEntryActions = ignoreEntryActions
+        self.allowReelsRail = allowReelsRail
+    }
+
+    /// The actions of one `onClick`, without the entry actions when this canvas may not open an entry point.
+    private func parseActions(_ onClick: [String: Any]?) -> [EngageAction] {
+        let actions = EngageActionParser().parse(onClick)
+        guard ignoreEntryActions else { return actions }
+        return actions.filter { action in
+            let wireType: String
+            switch action {
+            case .showStory: wireType = "Action.showStory"
+            case .openGame: wireType = "Action.openGame"
+            case .openReels: wireType = "Action.openReels"
+            default: return true
+            }
+            log.w(
+                "Action ignored in the reels player (type=\(wireType))",
+                campaign: CampaignParseScope.current?.campaignKey,
+                stage: .parse,
+                reason: TimelineReason.unsupportedActionType,
+                extras: ["action_type": wireType]
+            )
+            return false
+        }
+    }
 
     /// Optional: a carousel with no readable slides, or a story with no readable
     /// pages or chrome, has nothing to draw. Dropping the widget is the right
     /// failure — the campaign renders without it rather than as a broken strip.
     private var widgetParsers: [String: (CampaignCanvasBox, [String: Any]) throws -> CampaignCanvasWidget?] {
+        var parsers = baseWidgetParsers
+        // A canvas drawn over a reel may not open another entry point: its story rail is skipped
+        // (as an unsupported widget) like its entry actions.
+        if ignoreEntryActions { parsers["digia/canvasStory"] = nil }
+        if allowReelsRail && !ignoreEntryActions { parsers["digia/reelsRail"] = parseReelsRail }
+        return parsers
+    }
+
+    private var baseWidgetParsers: [String: (CampaignCanvasBox, [String: Any]) throws -> CampaignCanvasWidget?] {
         [
             "digia/text": parseText,
             "digia/image": parseImage,
@@ -150,6 +197,27 @@ struct CampaignCanvasParser {
         )
     }
 
+    // The story rail's defaults, with a 9:16 card (reels plan §2.1).
+    static let reelsRailAspectRatio = 0.5625
+    static let reelsRailSpacing = 12.0
+    static let reelsRailCornerRadius = 12.0
+
+    /// The reels rail on an inline `canvas` card. It carries no reel list: the host hands the
+    /// campaign's reels to its renderer. Always readable, so a card never drops over it; each prop
+    /// falls back to its default.
+    private func parseReelsRail(_ box: CampaignCanvasBox, _ props: [String: Any]) throws -> CampaignCanvasWidget? {
+        let ratio = propertyNumber(props["cardAspectRatio"]) ?? Self.reelsRailAspectRatio
+        let spacing = propertyNumber(props["cardSpacing"]) ?? Self.reelsRailSpacing
+        let radius = propertyNumber(props["cardCornerRadius"]) ?? Self.reelsRailCornerRadius
+        return .reelsRail(
+            box: box,
+            showRail: isJSONBool(props["showRail"]) ? isJSONTrue(props["showRail"]) : true,
+            cardAspectRatio: CGFloat(ratio > 0 ? ratio : Self.reelsRailAspectRatio),
+            cardSpacing: CGFloat(spacing >= 0 ? spacing : Self.reelsRailSpacing),
+            cardCornerRadius: CGFloat(radius >= 0 ? radius : Self.reelsRailCornerRadius)
+        )
+    }
+
     private func parseStoryProgress(_ box: CampaignCanvasBox, _ props: [String: Any]) throws -> CampaignCanvasWidget? {
         .storyProgress(
             box: box,
@@ -199,7 +267,7 @@ struct CampaignCanvasParser {
             let id = child["id"] as? String ?? ""
             switch child["kind"] as? String {
             case "tapRegion":
-                let actions = EngageActionParser().parse(child["onClick"] as? [String: Any])
+                let actions = parseActions(child["onClick"] as? [String: Any])
                 let isPrimary = child["isPrimary"] as? Bool ?? false
                 if isPrimary || !actions.isEmpty { children.append(.tapRegion(id: id, rect: rect, actions: actions, isPrimary: isPrimary)) }
             case "widget":
@@ -451,7 +519,7 @@ struct CampaignCanvasParser {
             decorationColor: try designTokens.resolveColor(firstPresent(span["decorationColor"], style["decorationColor"])),
             decorationThickness: propertyNumber(firstPresent(span["decorationThickness"], style["decorationThickness"]))
                 .map { min(max(CGFloat($0), 1), 8) },
-            actions: EngageActionParser().parse(span["onClick"] as? [String: Any]),
+            actions: parseActions(span["onClick"] as? [String: Any]),
             decorationOffset: propertyNumber(span["decorationOffset"]).flatMap { $0.isFinite ? CGFloat(min(16, max(-16, $0))) : nil }
         )
     }
@@ -514,7 +582,7 @@ struct CampaignCanvasParser {
             isPrimary: props["isPrimary"] as? Bool ?? false,
             isDestructive: props["isDestructive"] as? Bool ?? false,
             applyDestructiveStyling: props["applyDestructiveStyling"] as? Bool ?? true,
-            actions: EngageActionParser().parse(props["onClick"] as? [String: Any]),
+            actions: parseActions(props["onClick"] as? [String: Any]),
             confirm: CampaignCanvasConfirmDialog(
                 title: confirm.keys.contains("title") ? confirm["title"] as? String : nil,
                 message: confirm.keys.contains("message") ? confirm["message"] as? String : nil,
@@ -676,6 +744,10 @@ struct CampaignCanvasParser {
     private func propertyNumber(_ raw: Any?) -> Double? {
         guard let value = designNumber(unwrapLiteral(raw)), value.isFinite else { return nil }
         return value
+    }
+    private func isJSONBool(_ raw: Any?) -> Bool {
+        guard let number = raw as? NSNumber else { return false }
+        return CFGetTypeID(number) == CFBooleanGetTypeID()
     }
     private func isJSONTrue(_ raw: Any?) -> Bool {
         guard let number = raw as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return false }

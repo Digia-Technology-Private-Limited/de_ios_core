@@ -425,7 +425,7 @@ final class GamePresentation: Identifiable, ObservableObject {
         case .share: return "share"
         case .customKV: return "customKV"
         case .requestReview: return "requestReview"
-        case .dismiss, .next, .previous, .openGame, .showStory: return nil
+        case .dismiss, .next, .previous, .openGame, .showStory, .openReels: return nil
         }
     }
 

@@ -760,6 +760,10 @@ enum CampaignCanvasRendererRegistry {
             return AnyView(
                 CanvasStoryRailRenderer(widget: widget, isDark: dark, onAction: onAction))
         },
+        // Draws nothing until I8 (the rail needs the reels player and the host's reel list); registered
+        // now so a reels card that carries the widget renders, and the registry never meets a widget it
+        // has no renderer for.
+        "reelsRail": { _, _, _ in AnyView(EmptyView()) },
         "storyProgress": { widget, dark, _ in
             guard
                 case .storyProgress(_, let active, let track, let barHeight, let radius, let gap) =
@@ -810,6 +814,7 @@ enum CampaignCanvasRendererRegistry {
         case .divider: key = "divider"
         case .carousel: key = "carousel"
         case .story: key = "story"
+        case .reelsRail: key = "reelsRail"
         case .storyProgress: key = "storyProgress"
         case .storyClose: key = "storyClose"
         case .storyMute: key = "storyMute"
@@ -837,6 +842,7 @@ enum CampaignCanvasRendererRegistry {
         case .divider: key = "divider"
         case .carousel: key = "carousel"
         case .story: key = "story"
+        case .reelsRail: key = "reelsRail"
         case .storyProgress: key = "storyProgress"
         case .storyClose: key = "storyClose"
         case .storyMute: key = "storyMute"

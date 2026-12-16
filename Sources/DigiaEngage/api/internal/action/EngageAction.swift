@@ -24,6 +24,13 @@ enum EngageAction: Equatable {
     /// Handled by the canvas host, like `showStory`: only it knows which
     /// campaign the canvas belongs to. Anywhere else it is a no-op.
     case openGame
+    /// Open the reels player of the reels campaign whose entry canvas carries this action, at this
+    /// 0-based index, as authored: out of range is clamped when it runs (P7), so a negative one is kept.
+    ///
+    /// Handled by the entry host (floater window, inline canvas), which is the only thing that knows
+    /// which campaign it belongs to, so the executor ignores it. Ignored in a reel's overlay, in the
+    /// player's chrome and in a game.
+    case openReels(Int)
 
     var analyticsType: String {
         switch self {
@@ -38,6 +45,7 @@ enum EngageAction: Equatable {
         case .requestReview: "request_review"
         case .showStory: "show_story"
         case .openGame: "open_game"
+        case .openReels: "open_reels"
         }
     }
 
@@ -142,6 +150,10 @@ struct EngageActionParser {
             let index = (raw as? NSNumber)?.intValue ?? Int("\(raw ?? "")") ?? 0
             return .showStory(max(0, index))
         case "Action.openGame": return .openGame
+        case "Action.openReels":
+            // Unlike showStory, a negative index is kept: it is clamped when it runs, and logged (P7).
+            let raw = data["index"] ?? step["index"]
+            return .openReels((raw as? NSNumber)?.intValue ?? Int("\(raw ?? "")") ?? 0)
         case "Action.customKV":
             guard let action = Self.customKV(from: data["payload"] as? [String: Any]) else {
                 return unsupported(type)

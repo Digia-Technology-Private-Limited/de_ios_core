@@ -240,6 +240,14 @@ enum CampaignCanvasWidget: Equatable, Sendable {
         /// close button and a mute button, on a transparent layer.
         chrome: CampaignCanvas
     )
+    /// The reels rail on an inline `canvas` card of a reels campaign (`digia/reelsRail`). Unlike
+    /// `story` it carries no pages: the host hands the campaign's reels to its renderer.
+    case reelsRail(
+        box: CampaignCanvasBox,
+        /// False draws nothing for the reels; an `Action.openReels` element opens them instead.
+        showRail: Bool,
+        cardAspectRatio: CGFloat, cardSpacing: CGFloat, cardCornerRadius: CGFloat
+    )
     /// The viewer's progress strip — one element whose rect is the whole strip,
     /// divided by the story count at render time. No visibility flag: the strip
     /// is how a viewer knows where they are.
@@ -273,6 +281,7 @@ enum CampaignCanvasWidget: Equatable, Sendable {
              .divider(let box, _, _, _, _, _, _),
              .carousel(let box, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _),
              .story(let box, _, _, _, _, _, _, _, _),
+             .reelsRail(let box, _, _, _, _),
              .storyProgress(let box, _, _, _, _, _),
              .storyClose(let box, _, _, _),
              .storyMute(let box, _, _, _): box
@@ -306,6 +315,7 @@ enum CampaignCanvasChild: Equatable, Identifiable, Sendable {
         // the pointer rather than pass it to whatever sits beneath them.
         case .widget(_, _, .carousel): true
         case .widget(_, _, .story(_, _, _, _, _, let showRail, _, _, _)): showRail
+        case .widget(_, _, .reelsRail(_, let showRail, _, _, _)): showRail
         case .widget(_, _, .storyClose(_, let visible, _, _)): visible
         case .widget(_, _, .storyMute(_, let visible, _, _)): visible
         case .widget(_, _, .timer): false
