@@ -106,6 +106,20 @@ private final class PlayModel: ObservableObject {
     @Published var autoplay = false
 }
 
+@MainActor
+private final class RankModel: ObservableObject {
+    @Published var priority: PoolPriority = .viewerNext
+}
+
+private struct RankHost: View {
+    @ObservedObject var model: RankModel
+    let url: String
+
+    var body: some View {
+        MediaVideo(url: url, playerKey: "rank", poolPriority: model.priority)
+    }
+}
+
 private struct AutoplayHost: View {
     @ObservedObject var model: PlayModel
     let url: String
@@ -373,6 +387,31 @@ struct MediaVideoComponentTests {
         #expect(await waitUntilMedia { player.avPlayer.rate > 0 })
         model.autoplay = false
         #expect(await waitUntilMedia { player.avPlayer.rate == 0 })
+    }
+
+    // Guards `priority: poolPriority` in `MediaVideo.spec`: a reel the pager moves from next to the
+    // settled page changes only the rank of its hold, and keeps its player and its request.
+    @Test("a rank change moves the hold, not the player")
+    func rankChangeMovesTheHold() async throws {
+        install()
+        defer { MediaOrigin.end() }
+        let video = MediaOrigin.url("rank.mp4")
+        MediaOrigin.set(.status(200, try testkitAsset("movie.mp4")), for: video)
+        let pool = MediaServices.current.videoPool
+        let model = RankModel()
+
+        let window = MediaStage.mount(RankHost(model: model, url: video.absoluteString))
+        defer { ComponentTestHost.unmount(window) }
+        #expect(await waitUntilMedia { pool.heldPlayer(for: "rank")?.avPlayer.currentItem?.status == .readyToPlay })
+        let player = try #require(pool.heldPlayer(for: "rank"))
+        #expect(pool.priority(of: "rank") == .viewerNext)
+        let requests = MediaOrigin.requests(for: video).count
+
+        model.priority = .viewerPage
+        #expect(await waitUntilMedia { pool.priority(of: "rank") == .viewerPage }, "the hold moved to the new rank")
+        _ = await waitUntilMedia(timeout: 0.3) { false }
+        #expect(pool.heldPlayer(for: "rank") === player, "the same player, not a new borrow")
+        #expect(MediaOrigin.requests(for: video).count == requests, "no second request")
     }
 
     @Test("a video that does not opt in keeps playing in the background")
