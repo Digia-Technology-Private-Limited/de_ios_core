@@ -1,0 +1,106 @@
+import SwiftUI
+internal import DigiaVideoEngine
+
+/// What the pager tells one page (the page contract I6 fills in; port of Android `ReelsPageInput`). Every field
+/// follows the *settled* reel, never the one being passed.
+struct ReelsPageInput {
+    let reel: Reel
+    let index: Int
+    let count: Int
+    /// Whether this page holds a real player (a page the plan holds a player for, the settled one included; see
+    /// ``ReelsWindow/mountsPlayer(_:mounted:)``); otherwise it shows its poster only.
+    let mountsPlayer: Bool
+    /// The pool rank the page's player must hold; changing it re-ranks the live showing in place (no remount).
+    let rank: PoolPriority
+    /// This page is the reel on screen.
+    let isSettled: Bool
+    /// The page may play now: it is the settled reel and nothing covers the player.
+    let playing: Bool
+    let muted: Bool
+    /// The reel replays itself at its end (`loop`, or the last reel under `advance`).
+    let loop: Bool
+    /// The pool key the player is borrowed under.
+    let playerKey: String
+    /// The reel is more than two away from the page on screen: draw a lightweight placeholder, keep no decoded
+    /// poster and no overlay content (``ReelsWindow/releasesHeavyContent(_:anchor:)``). Never true for a page that
+    /// mounts a player.
+    let releasesHeavy: Bool
+}
+
+/// What a page reports to the player (port of Android `ReelsPageCallbacks`).
+struct ReelsPageCallbacks {
+    /// The page's first-frame state: true once its video drew a frame, false when it lost it or the page unmounted.
+    /// Read at every settle by the plan, never remembered from an event.
+    let onFirstFrame: (_ shown: Bool) -> Void
+    /// A reel that does not loop reached its end.
+    let onEnded: () -> Void
+    /// The video failed for good; `kind` is the P5 `failure_kind` value, nil when the engine gives none.
+    let onFailed: (_ kind: String?) -> Void
+    /// The engine took this page's sound away.
+    let onMutedByOther: () -> Void
+}
+
+/// Draws one reel page. The player's page is built by I6; ``DefaultReelsPage`` is the minimal one the pager uses until then.
+typealias ReelsPageContent = @MainActor (ReelsPageInput, ReelsPageCallbacks) -> AnyView
+
+/// The pool key of reel `index` in the campaign `namespace`; the plan and the page borrow under the same key.
+func reelsPoolKey(namespace: String?, index: Int) -> String {
+    guard let namespace, !namespace.isEmpty else { return "reel-\(index)" }
+    return "\(namespace)/reel-\(index)"
+}
+
+/// The minimal page: the dark ground or the reel's poster and, on a page that holds a player, the video; an
+/// optional `overlay` slot over it. Enough to exercise the pager; I6 replaces it with the real page.
+///
+/// A page that ``ReelsPageInput/releasesHeavy`` draws the ground alone: no poster, no overlay.
+struct DefaultReelsPage: View {
+    let input: ReelsPageInput
+    let callbacks: ReelsPageCallbacks
+    var overlay: ((Reel) -> AnyView)?
+
+    @Environment(\.mediaServices) private var services
+    @State private var failure = FailureKindBox()
+
+    var body: some View {
+        let poster = input.reel.posterUrl ?? input.reel.poster?.url
+        ZStack {
+            mediaVideoBackdrop
+            if input.mountsPlayer {
+                MediaVideo(
+                    url: input.reel.videoUrl,
+                    thumbnailUrl: poster,
+                    blurHash: input.reel.poster?.blurHash,
+                    loop: input.loop,
+                    muted: input.muted,
+                    autoplay: input.playing,
+                    playerKey: input.playerKey,
+                    poolPriority: input.rank,
+                    onFirstFrame: { callbacks.onFirstFrame(true) },
+                    onLost: { callbacks.onFirstFrame(false) },
+                    onEnded: callbacks.onEnded,
+                    onFailure: { [failure] in callbacks.onFailed(failure.kind) },
+                    onFailureKind: { [failure] in failure.kind = $0 },
+                    usesNegativeCache: true,
+                    onMutedByOther: callbacks.onMutedByOther
+                )
+                .onDisappear { callbacks.onFirstFrame(false) }
+            } else if !input.releasesHeavy, let poster {
+                MediaImage(url: poster, fit: .cover)
+            }
+            if !input.releasesHeavy, let overlay { overlay(input.reel) }
+        }
+        .onChange(of: input.isSettled) { settled in
+            // A reel starts from 0 each time it is moved to: when a page stops being the settled one its held
+            // player (the neighbour hold keeps the playhead) goes back to 0 while it is paused, so a swipe back
+            // lands on frame 0 with nothing to jump.
+            guard !settled, let player = services.videoPool.heldPlayer(for: input.playerKey),
+                  player.positionMs > 0 else { return }
+            player.seek(toMillis: 0)
+        }
+    }
+}
+
+/// The `failure_kind` of the last failure, handed from `onFailureKind` to `onFailure` (called in that order).
+final class FailureKindBox {
+    var kind: String?
+}

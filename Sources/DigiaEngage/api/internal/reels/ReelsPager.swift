@@ -1,0 +1,182 @@
+import Combine
+import SwiftUI
+import UIKit
+
+/// The reels pager (reels plan I5; S2 re-run, P0-06): a `UICollectionView` with paging, ONE CELL PER REEL AND ONE REUSE
+/// IDENTIFIER PER REEL INDEX, so a cell is never reused across reels and a reel's page view lives as long as the
+/// player (that is what kept the views alive in the measurements: 0 opens during a drag, 0 rebuilds of the settled
+/// view). A drag or a fling past half moves one page, and the first and last page bounce.
+///
+/// What a page mounts follows the settled page, never the page the pager passes: only when the pager has come to rest
+/// does it tell the model (``ReelsPlayerModel/pagerSettled(_:)``), and the mounts, ranks and `playing` input move
+/// together. Pages more than two away from the page on screen release their heavy content (poster, overlay): the
+/// page view stays, a placeholder is all it draws ``ReelsWindow/releasesHeavyContent(_:anchor:)``.
+struct ReelsPager: UIViewControllerRepresentable {
+    let model: ReelsPlayerModel
+    let namespace: String?
+    let environment: StoryLayerEnvironment
+    let content: ReelsPageContent
+
+    func makeUIViewController(context: Context) -> ReelsPagerViewController {
+        ReelsPagerViewController(model: model, namespace: namespace, environment: environment, content: content)
+    }
+
+    func updateUIViewController(_ controller: ReelsPagerViewController, context: Context) {}
+}
+
+/// One reel's page: its input follows the session and the player state.
+private struct ReelsPageHost: View {
+    let page: Int
+    let namespace: String?
+    let model: ReelsPlayerModel
+    @ObservedObject var session: ReelsSession
+    @ObservedObject var state: ReelsPlayerState
+    let content: ReelsPageContent
+
+    var body: some View {
+        if let input = model.input(for: page, namespace: namespace) {
+            content(input, model.callbacks(for: page))
+        } else {
+            Color.black
+        }
+    }
+}
+
+final class ReelsPagerCell: UICollectionViewCell {}
+
+@MainActor
+final class ReelsPagerViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate {
+    private let model: ReelsPlayerModel
+    private let namespace: String?
+    private let environment: StoryLayerEnvironment
+    private let content: ReelsPageContent
+    private(set) var collectionView: UICollectionView!
+    private var hosts: [Int: UIHostingController<AnyView>] = [:]
+    private var pinnedSize: CGSize = .zero
+    private var moves: AnyCancellable?
+    /// Test seam: false moves the offset without animation and settles at once (an animation needs a running display link).
+    var animatesMoves = true
+
+    init(model: ReelsPlayerModel, namespace: String?, environment: StoryLayerEnvironment, content: @escaping ReelsPageContent) {
+        self.model = model
+        self.namespace = namespace
+        self.environment = environment
+        self.content = content
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { return nil }
+
+    static func cellIdentifier(_ index: Int) -> String { "reels-cell-\(index)" }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+        let layout = UICollectionViewFlowLayout()
+        layout.scrollDirection = .vertical
+        layout.minimumLineSpacing = 0
+        layout.minimumInteritemSpacing = 0
+        let collection = UICollectionView(frame: view.bounds, collectionViewLayout: layout)
+        collection.backgroundColor = .black
+        collection.isPagingEnabled = true
+        collection.alwaysBounceVertical = true
+        collection.showsVerticalScrollIndicator = false
+        // Pages rest exactly on their position: no safe-area inset moves the content.
+        collection.contentInsetAdjustmentBehavior = .never
+        collection.dataSource = self
+        collection.delegate = self
+        collection.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        for index in 0 ..< model.reels.count {
+            collection.register(ReelsPagerCell.self, forCellWithReuseIdentifier: Self.cellIdentifier(index))
+        }
+        view.addSubview(collection)
+        collectionView = collection
+        moves = model.session.$moveRequest.compactMap { $0 }.receive(on: RunLoop.main).sink { [weak self] target in
+            guard let self else { return }
+            model.session.moveTaken()
+            scroll(to: target, animated: animatesMoves)
+            if !animatesMoves { settleIfAtRest() }
+        }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let size = collectionView.bounds.size
+        guard size.width > 0, size.height > 0, size != pinnedSize,
+              let layout = collectionView.collectionViewLayout as? UICollectionViewFlowLayout else { return }
+        // First layout and any size change (rotation, a scene resize): the pager stays on the settled page.
+        pinnedSize = size
+        layout.itemSize = size
+        layout.invalidateLayout()
+        collectionView.layoutIfNeeded()
+        scroll(to: model.session.index, animated: false)
+    }
+
+    private func scroll(to page: Int, animated: Bool) {
+        guard model.reels.indices.contains(page) else { return }
+        collectionView.setContentOffset(CGPoint(x: 0, y: CGFloat(page) * pinnedHeight), animated: animated)
+    }
+
+    private var pinnedHeight: CGFloat { max(pinnedSize.height, 1) }
+
+    private func page(atOffset offset: CGFloat) -> Int {
+        min(max(Int((offset / pinnedHeight).rounded()), 0), max(model.reels.count - 1, 0))
+    }
+
+    // MARK: Data source
+
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
+        model.reels.count
+    }
+
+    func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
+        let index = indexPath.item
+        let cell = collectionView.dequeueReusableCell(withReuseIdentifier: Self.cellIdentifier(index), for: indexPath)
+        if hosts[index] == nil {
+            let host = UIHostingController(rootView: pageView(index))
+            host.view.backgroundColor = .clear
+            addChild(host)
+            host.view.frame = cell.contentView.bounds
+            host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            cell.contentView.addSubview(host.view)
+            host.didMove(toParent: self)
+            hosts[index] = host
+        }
+        return cell
+    }
+
+    private func pageView(_ index: Int) -> AnyView {
+        AnyView(environment.apply(to: ReelsPageHost(
+            page: index, namespace: namespace, model: model, session: model.session, state: model.state,
+            content: content)))
+    }
+
+    // MARK: Settling
+
+    /// Tells the model the pager rested, unless the offset is not on a page of the current size: a layout change
+    /// (rotation, a scene resize) passes through offsets that are nobody's page, and those are not a rest.
+    private func settleIfAtRest() {
+        let offset = collectionView.contentOffset.y
+        let page = page(atOffset: offset)
+        guard collectionView.bounds.size == pinnedSize, abs(offset - CGFloat(page) * pinnedHeight) < 1 else { return }
+        model.pagerSettled(page)
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard pinnedSize.height > 0 else { return }
+        model.setAnchor(page(atOffset: scrollView.contentOffset.y))
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        settleIfAtRest()
+    }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { settleIfAtRest() }
+    }
+
+    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        settleIfAtRest()
+    }
+}
