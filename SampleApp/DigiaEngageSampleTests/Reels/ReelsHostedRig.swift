@@ -139,5 +139,20 @@ final class ReelsHostedRig {
     func waitPlaying() async -> Bool {
         await wait { (player()?.isPlaying ?? false) && (player()?.positionMs ?? 0) > 300 && progress.last?.duration != nil }
     }
-}
 
+    /// A bottom call to action (the bottom 12% of a 360 x 640 canvas, 10%..90% wide) whose click is `Action.dismiss`.
+    static func overlayWithDismissButton() throws -> CampaignCanvas {
+        let json = """
+            {"id":"c1","campaignKey":"k1","campaignType":"reels","templateConfig":{"templateType":"reels",
+            "entry":{"kind":"direct"},"reels":[{"id":"a","videoUrl":"https://cdn.test/a.mp4","overlay":
+            {"version":2,"canvasWidth":360,"canvasHeight":640,"children":[{"kind":"widget","id":"w",
+            "rect":{"x":0.1,"y":0.88,"width":0.8,"height":0.12},"widget":{"type":"digia/button","props":
+            {"label":{"spans":[{"text":"Go"}]},"onClick":{"steps":[{"type":"Action.dismiss"}]}}}}]}}]}}
+            """
+        let object = try #require(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        guard case let .reels(config) = try #require(try CampaignModel.fromJson(object)).config else {
+            throw CancellationError()
+        }
+        return try #require(config.reels.first?.overlay)
+    }
+}

@@ -53,8 +53,12 @@ struct ReelsVideoPage: View {
         ZStack {
             mediaVideoBackdrop
             if !input.releasesHeavy, let url = poster.url, reelPosterVisible(firstFrame: shownFrame, failed: failedNow) {
-                MediaImage(url: url, fit: .cover, blurHash: poster.blurHash)
-                    .accessibilityIdentifier("ReelPoster")
+                // A cover image reports the size of its crop, wider than the screen for a poster of another aspect: it is
+                // an overlay of a clear page-sized view, so it can never grow the page (and move the overlay, the spinner
+                // and the label with it, P3i-r1-02). A `.frame(maxWidth:maxHeight:)` does not hold it.
+                Color.clear
+                    .overlay { MediaImage(url: url, fit: .cover, blurHash: poster.blurHash).accessibilityIdentifier("ReelPoster") }
+                    .clipped()
             }
             if mounts { video(playingNow: playingNow) }
             if failedNow { failureLabel }

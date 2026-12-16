@@ -92,7 +92,7 @@ struct DefaultReelsPage: View {
                 )
                 .onDisappear { callbacks.onFirstFrame(false) }
             } else if !input.releasesHeavy, let poster {
-                MediaImage(url: poster, fit: .cover)
+                Color.clear.overlay { MediaImage(url: poster, fit: .cover) }.clipped()
             }
             if !input.releasesHeavy, let overlay { overlay(input.reel) }
         }

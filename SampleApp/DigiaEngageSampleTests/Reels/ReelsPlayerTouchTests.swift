@@ -194,7 +194,7 @@ struct ReelsPlayerTouchTests {
     // running it, P3r1-02), or an overlay button no longer takes its tap before the page's own pause.
     @Test("a tap near the bottom edge of a bottom call to action runs it and does not seek or pause")
     func bottomCtaTakesItsTap() async throws {
-        let overlay = try Self.overlayWithDismissButton()
+        let overlay = try ReelsHostedRig.overlayWithDismissButton()
         let rig = try ReelsHostedRig(overlay: overlay)
         defer { rig.tearDown() }
         try #require(await rig.waitPlaying())
@@ -212,21 +212,6 @@ struct ReelsPlayerTouchTests {
         #expect(rig.dismissals == [.ctaAction], "the call to action ran its dismiss")
         #expect(rig.actions == [0], "and the hook saw the click")
         #expect(player.positionMs >= before, "without seeking")
-    }
-
-    private static func overlayWithDismissButton() throws -> CampaignCanvas {
-        let json = """
-            {"id":"c1","campaignKey":"k1","campaignType":"reels","templateConfig":{"templateType":"reels",
-            "entry":{"kind":"direct"},"reels":[{"id":"a","videoUrl":"https://cdn.test/a.mp4","overlay":
-            {"version":2,"canvasWidth":360,"canvasHeight":640,"children":[{"kind":"widget","id":"w",
-            "rect":{"x":0.1,"y":0.88,"width":0.8,"height":0.12},"widget":{"type":"digia/button","props":
-            {"label":{"spans":[{"text":"Go"}]},"onClick":{"steps":[{"type":"Action.dismiss"}]}}}}]}}]}}
-            """
-        let object = try #require(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
-        guard case let .reels(config) = try #require(try CampaignModel.fromJson(object)).config else {
-            throw CancellationError()
-        }
-        return try #require(config.reels.first?.overlay)
     }
 }
 }
