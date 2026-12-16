@@ -20,7 +20,8 @@ struct ReelsPlayer: View {
     private let chrome: CampaignCanvas?
     private let videoPosters: VideoPosters?
     /// The "network class changed" poll: the plan is driven again when the link turned slow, fast or metered.
-    private let networkPoll = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+    /// `@State`, so a parent that rebuilds this view keeps the one timer instead of starting another.
+    @State private var networkPoll = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     @Environment(\.self) private var environment
     @Environment(\.mediaServices) private var services
@@ -56,6 +57,8 @@ struct ReelsPlayer: View {
                 isDark: theme.isDark(colorScheme), onClose: { model.close(.userClose) },
                 onAction: { request in model.runPageAction(model.session.index, request, fromChrome: true) }
             )
+            // The chrome sits beside the pager, not inside it: a player with no presenting view hands its posters to both.
+            .environment(\.digiaVideoPosters, videoPosters ?? environment.digiaVideoPosters)
         }
         // The pager fills the screen: a scroll view ignores the bottom safe area, or pages rest off their position. The
         // safe area the overlay and the chrome keep to is read by the pager's own controller (``ReelsPlayerModel/setSafeInsets(_:)``).
