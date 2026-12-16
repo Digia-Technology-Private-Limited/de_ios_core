@@ -1,0 +1,116 @@
+import AVFoundation
+import Combine
+import Testing
+
+@testable import DigiaEngage
+@testable import DigiaVideoEngine
+
+/// The reels player model over the REAL plan and a pool whose players never read the network (reels plan I5): what a
+/// page is told to mount, at which rank, and when. Port of the Android cases that pin the plan's rules through the player
+/// (`ReelsPlayerPlanTest`, P3r1-01, P3r1-09, P3r2-04). Nested in `RenderedUITests`: it installs `MediaOrigin`.
+extension RenderedUITests {
+@MainActor
+@Suite("Reels player model", .serialized, .tags(.integration, .media))
+struct ReelsPlayerModelTests {
+    private struct Network: SlowNetworkSource {
+        var isSlow = false
+        var isMetered = false
+    }
+
+    private static let namespace = "mdl"
+
+    private func make(count: Int, start: Int) -> (model: ReelsPlayerModel, mounted: MountLog) {
+        MediaOrigin.install()
+        MediaServices.override(videoSession: MediaOrigin.session())
+        var services = MediaServices.current
+        services.videoPool = VideoPlayerPool(
+            maxPlayers: 4, makeItem: { _ in AVPlayerItem(url: URL(fileURLWithPath: "/nonexistent/reel.mp4")) })
+        let reels = (0 ..< count).map { Reel(id: "r\($0)", videoUrl: MediaOrigin.rawURL("r\($0).mp4"), posterUrl: nil, overlay: nil) }
+        let model = ReelsPlayerModel(
+            reels: reels, startIndex: start, config: ReelsPlayerConfig(), lowClass: false, host: ReelsPlayerHost())
+        let log = MountLog()
+        log.subscription = model.state.$mounted.sink { log.sets.append($0) }
+        model.start(services: services, namespace: Self.namespace, slow: Network())
+        return (model, log)
+    }
+
+    @MainActor
+    final class MountLog {
+        var sets: [Set<Int>] = []
+        var subscription: AnyCancellable?
+        /// Every page that was ever allowed to mount a player.
+        var everMounted: Set<Int> { sets.reduce(into: []) { $0.formUnion($1) } }
+    }
+
+    private func mounts(_ model: ReelsPlayerModel, _ page: Int) -> Bool {
+        model.input(for: page, namespace: Self.namespace)?.mountsPlayer ?? false
+    }
+
+    // Fails if the neighbours mount before the settled reel drew (they would compete with it for the connection, P3r1-01),
+    // or once it drew they do not, or take the wrong rank (the previous page ranks behind the next).
+    @Test("only the settled page mounts a player until it draws its first frame, then its neighbours do, ranked by side")
+    func neighboursWaitForTheFirstFrame() async throws {
+        let (model, _) = make(count: 8, start: 2)
+        defer { model.stop(); MediaOrigin.end() }
+
+        #expect(await waitUntilMedia { mounts(model, 2) })
+        #expect(!mounts(model, 1) && !mounts(model, 3), "no neighbour before the first frame")
+        model.callbacks(for: 2).onFirstFrame(true)
+        #expect(await waitUntilMedia { mounts(model, 1) && mounts(model, 3) }, "the neighbours follow it")
+        #expect(!mounts(model, 0) && !mounts(model, 4))
+        #expect(model.input(for: 2, namespace: Self.namespace)?.rank == .viewerPage)
+        #expect(model.input(for: 1, namespace: Self.namespace)?.rank == .viewerPrev)
+        #expect(model.input(for: 3, namespace: Self.namespace)?.rank == .viewerNext)
+    }
+
+    // Fails if the settled page's first-frame state is not read at the settle (a neighbour that drew before it became the page
+    // would leave the plan waiting for a frame that already drew: its own neighbours would never mount).
+    @Test("a neighbour that already drew becomes the page with its own neighbours at once")
+    func firstFrameReadAtTheSettle() async throws {
+        let (model, _) = make(count: 8, start: 2)
+        defer { model.stop(); MediaOrigin.end() }
+        #expect(await waitUntilMedia { mounts(model, 2) })
+        model.callbacks(for: 2).onFirstFrame(true)
+        #expect(await waitUntilMedia { mounts(model, 3) })
+
+        model.callbacks(for: 3).onFirstFrame(true) // it drew as a neighbour: nothing is driven yet
+        model.pagerSettled(3)
+        #expect(await waitUntilMedia { mounts(model, 4) && mounts(model, 2) && mounts(model, 3) }, "page 4 mounts with no wait")
+    }
+
+    // Fails if the pages a fling passes mount a player (each would open a connection and a decoder for a page the person
+    // never stopped on, P3r1-09), or the page it lands on waits behind them.
+    @Test("a fling from page 3 to page 6 mounts nothing on pages 4 and 5")
+    func flingMountsNothingOnThePagesItPasses() async throws {
+        let (model, log) = make(count: 9, start: 3)
+        defer { model.stop(); MediaOrigin.end() }
+        #expect(await waitUntilMedia { mounts(model, 3) })
+        model.callbacks(for: 3).onFirstFrame(true)
+        #expect(await waitUntilMedia { mounts(model, 2) && mounts(model, 4) })
+        let before = log.sets.count
+
+        // The pager passes 4 and 5 (the anchor moves, nothing is settled) and rests on 6.
+        model.setAnchor(4)
+        model.setAnchor(5)
+        model.pagerSettled(6)
+        #expect(await waitUntilMedia { mounts(model, 6) && !mounts(model, 4) })
+        #expect(!mounts(model, 5), "the page it passed is not mounted")
+        #expect(!log.sets[before...].contains { $0.contains(5) }, "and never was, on the way")
+        #expect(!mounts(model, 7), "nor the next page, until page 6 drew")
+    }
+
+    // Fails if a reel that failed keeps its neighbours waiting for a frame it will never draw (the reel after it would stay
+    // unmounted), or the failed reel is treated as drawn.
+    @Test("a settled reel that failed lets its neighbours mount")
+    func failedReelReleasesTheNeighbours() async throws {
+        let (model, _) = make(count: 6, start: 2)
+        defer { model.stop(); MediaOrigin.end() }
+        #expect(await waitUntilMedia { mounts(model, 2) })
+        #expect(!mounts(model, 3))
+
+        model.callbacks(for: 2).onFailed(nil)
+        #expect(await waitUntilMedia { mounts(model, 3) }, "the plan stops waiting for a frame that will not come")
+        #expect(model.session.index == 2, "and the failed reel does not advance")
+    }
+}
+}
