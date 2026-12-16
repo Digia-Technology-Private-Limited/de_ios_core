@@ -171,6 +171,12 @@ struct MediaVideo: View {
     /// failed with a 4xx (not 408, 429 or 416) or as an invalid URL fails at once, with no borrow and
     /// no request. Only the reels surfaces ask for it; off, the link is tried as always.
     var usesNegativeCache: Bool = false
+    /// False draws nothing where the "Video couldn't be loaded." box would go, so the caller draws the failure itself
+    /// (the reels page: its poster and "Video unavailable"). The failure is reported all the same.
+    var showFailedBox: Bool = true
+    /// True lets the spinner come after `spinnerDelay` also over a still (a `bare` video, a thumbnail, a
+    /// BlurHash or a `cover`), as a video with none does. The reels page draws its poster itself and still shows its spinner.
+    var spinnerOverStill: Bool = false
     var onMutedByOther: (() -> Void)? = nil
     /// How long a bare backdrop waits for the first frame before showing a spinner. Tests
     /// lengthen it to capture the backdrop alone.
@@ -194,7 +200,8 @@ struct MediaVideo: View {
         var spec = VideoShowingSpec(
             url: url, key: key, priority: poolPriority, loop: loop, muted: muted, volume: volume,
             autoplay: autoplay, replaceOnDecoderBusy: replaceOnDecoderBusy, startMs: startMs,
-            hasStill: bare || cover != nil || MediaVideoStill.canShow(thumbnailUrl: thumbnailUrl, blurHash: blurHash))
+            hasStill: !spinnerOverStill
+                && (bare || cover != nil || MediaVideoStill.canShow(thumbnailUrl: thumbnailUrl, blurHash: blurHash)))
         spec.usesNegativeCache = usesNegativeCache
         return spec
     }
@@ -298,8 +305,10 @@ private struct MediaVideoContent: View {
         let _ = bindCallbacks()
         ZStack {
             if showing.failure != nil {
-                Color.black
-                MediaVideoFailedBox()
+                if video.showFailedBox {
+                    Color.black
+                    MediaVideoFailedBox()
+                }
             } else {
                 if !video.bare {
                     showing.firstFrameShown ? video.groundAfterFirstFrame : mediaVideoBackdrop

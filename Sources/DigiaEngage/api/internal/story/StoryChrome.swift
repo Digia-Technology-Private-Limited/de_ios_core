@@ -35,7 +35,7 @@ struct StoryChrome: View {
 }
 
 @MainActor
-private struct StoryChromeButton: View {
+struct StoryChromeButton: View {
     let config: StoryOverlayButtonConfig
     let systemImage: String
     let accessibilityLabel: String
