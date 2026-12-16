@@ -164,6 +164,13 @@ struct MediaVideo: View {
     /// Called just before `onFailure` with whether the failure cannot heal by trying again (a 4xx,
     /// a bad URL, an unreadable file): the ones reported to health.
     var onFailureUnrecoverable: ((Bool) -> Void)? = nil
+    /// Called just before `onFailure` with the `failure_kind` analytics value of the failure (reels
+    /// plan P5; `mediaFailureKind`). Not called for a failure that has no value.
+    var onFailureKind: ((String) -> Void)? = nil
+    /// Opts the video in to the engine's session negative cache (reels plan P2): a link that already
+    /// failed with a 4xx (not 408, 429 or 416) or as an invalid URL fails at once, with no borrow and
+    /// no request. Only the reels surfaces ask for it; off, the link is tried as always.
+    var usesNegativeCache: Bool = false
     var onMutedByOther: (() -> Void)? = nil
     /// How long a bare backdrop waits for the first frame before showing a spinner. Tests
     /// lengthen it to capture the backdrop alone.
@@ -184,10 +191,12 @@ struct MediaVideo: View {
 
     /// What the engine's `VideoShowing` is given on every update.
     func spec(url: String, key: String?) -> VideoShowingSpec {
-        VideoShowingSpec(
+        var spec = VideoShowingSpec(
             url: url, key: key, priority: poolPriority, loop: loop, muted: muted, volume: volume,
             autoplay: autoplay, replaceOnDecoderBusy: replaceOnDecoderBusy, startMs: startMs,
             hasStill: bare || cover != nil || MediaVideoStill.canShow(thumbnailUrl: thumbnailUrl, blurHash: blurHash))
+        spec.usesNegativeCache = usesNegativeCache
+        return spec
     }
 
     @ViewBuilder
@@ -457,6 +466,7 @@ private struct MediaVideoContent: View {
         showing.onMutedByOther = video.onMutedByOther
         let onFailure = video.onFailure
         let onFailureUnrecoverable = video.onFailureUnrecoverable
+        let onFailureKind = video.onFailureKind
         showing.onFailure = { [report] failure in
             let cause: String? = switch failure {
             case .invalidURL: "invalid_url"
@@ -465,6 +475,7 @@ private struct MediaVideoContent: View {
             @unknown default: nil
             }
             if let cause { report(cause) }
+            if let kind = mediaFailureKind(of: failure) { onFailureKind?(kind) }
             onFailureUnrecoverable?(cause != nil)
             onFailure?()
         }
