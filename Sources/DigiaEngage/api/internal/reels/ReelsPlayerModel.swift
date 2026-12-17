@@ -98,10 +98,12 @@ final class ReelsPlayerModel: ObservableObject {
     }
 
     /// A tap on the slot: the first one on a metered link starts the reel with sound; one on a slot that is playing toggles the
-    /// sound; one on a visible slot that does not hold the turn only asks for it (the sound stays as it was).
+    /// sound; one on a visible slot that does not hold the turn only asks for it (the sound stays as it was). An image has no
+    /// sound (D17): a tap on it starts it or takes the turn as above and otherwise does nothing; the mute stays for the next video.
     func slotTap() {
         let started = embeddedStarted
         let wasPlaying = embeddedTap()
+        guard !(reels.indices.contains(session.index) && reels[session.index].isImage) else { return }
         if !started {
             session.chooseMuted(false)
         } else if wasPlaying {
@@ -259,7 +261,8 @@ final class ReelsPlayerModel: ObservableObject {
             releasesHeavy: !mounts && ReelsWindow.releasesHeavyContent(page, anchor: state.anchor),
             safeInsets: state.safeInsets, resumeHandedOver: page == handedOver && !handoverReported && host.handoverHeld(),
             resumesRemount: page == settled && state.started.contains(page),
-            resumeAtMs: page == settled && state.started.contains(page) ? playhead : nil)
+            resumeAtMs: page == settled && state.started.contains(page) ? playhead : nil,
+            slotActive: !embedded || state.playbackAllowed)
     }
 }
 

@@ -16,6 +16,9 @@ struct CanvasStoryViewerState: Equatable {
     /// Elapsed fraction of the current story, 0..1.
     var progress: CGFloat = 0
     var muted = true
+    /// Whether the current page has sound to mute (a reels image page has none): a `storyMute` widget draws nothing when not.
+    /// Additive: a story viewer never sets it.
+    var muteAvailable = true
 }
 
 private struct CanvasStoryViewerKey: EnvironmentKey {
@@ -974,8 +977,13 @@ struct CanvasStoryChromeButton: View {
         (kind == .close ? close : toggleMute)?.run()
     }
 
+    /// Whether the button draws at all: it is visible, and a mute button is not drawn where the page has no sound.
+    static func isDrawn(kind: Kind, visible: Bool, viewer: CanvasStoryViewerState?) -> Bool {
+        visible && !(kind == .mute && viewer?.muteAvailable == false)
+    }
+
     var body: some View {
-        if visible {
+        if Self.isDrawn(kind: kind, visible: visible, viewer: viewer) {
             GeometryReader { proxy in
                 let side = min(proxy.size.width, proxy.size.height)
                 ZStack {

@@ -32,8 +32,6 @@ struct ReelsVideoPage: View {
     let env: ReelsPageEnv
 
     @Environment(\.mediaServices) private var services
-    @Environment(\.colorScheme) private var colorScheme
-    @ObservedObject private var theme = CampaignCanvasTheme.shared
     @StateObject private var gate = ReelsPlayGate()
     @State private var firstFrame = false
     @State private var failed = false
@@ -43,8 +41,6 @@ struct ReelsVideoPage: View {
     @State private var durationMs: Int64?
     /// Bumped to borrow again and play when the page's player was taken (the engine's tap-to-play).
     @State private var showAgain = 0
-    /// A long press fired in the current touch: the release is not a tap.
-    @State private var longPressFired = false
 
     var body: some View {
         let poster = reelPoster(input.reel)
@@ -153,67 +149,26 @@ struct ReelsVideoPage: View {
 
     // MARK: Gestures
 
-    /// Neither a tap nor a long press is a click: a tap pauses (in the slot it toggles the sound) and a long press holds
-    /// (PRD §6, §8). It sits under the overlay, so an overlay button or tap region takes its own touch first.
+    /// The tap and the long press of a reel (``ReelsGestureLayer``). A tap on a reel whose player was taken (evicted, decoder
+    /// busy) borrows again and plays; otherwise the slot's tap is the sound (and, on a metered link, the start) and the full
+    /// screen's is the pause.
     private func gestureLayer(failed: Bool) -> some View {
-        Color.clear
-            .contentShape(Rectangle())
-            .onTapGesture {
-                if longPressFired {
-                    longPressFired = false
-                    return
-                }
-                if input.mountsPlayer, services.videoPool.heldPlayer(for: input.playerKey) == nil, !failed {
-                    // The player was taken (evicted, decoder busy): a tap borrows again and plays.
-                    showAgain += 1
-                } else if !failed {
-                    // The slot's tap is the sound (and, on a metered link, the start); the full screen's is the pause.
-                    if env.embedded { env.onTap?() } else { gate.tap() }
-                }
+        ReelsGestureLayer(gate: gate) {
+            guard !failed else { return }
+            if input.mountsPlayer, services.videoPool.heldPlayer(for: input.playerKey) == nil {
+                showAgain += 1
+            } else if env.embedded {
+                env.onTap?()
+            } else {
+                gate.tap()
             }
-            .onLongPressGesture(
-                minimumDuration: 0.3, maximumDistance: 40,
-                perform: {
-                    longPressFired = true
-                    gate.hold(true)
-                },
-                onPressingChanged: { pressing in
-                    // Every touch starts clean: the release of a long press (or a pan that cancelled it) never reaches the tap.
-                    guard !pressing else {
-                        longPressFired = false
-                        return
-                    }
-                    gate.hold(false)
-                })
+        }
     }
 
     // MARK: Overlay
 
-    /// The overlay canvas: transparent over the video, anchored to the bottom of the safe area. With the seek bar on, its
-    /// strip is reserved under the overlay (also before the bar shows, so the overlay does not jump at the first frame):
-    /// a bottom call to action ends above the strip and a tap on it runs it (P3r1-02).
     private func overlayView(_ overlay: CampaignCanvas) -> some View {
-        let insets = input.safeInsets
-        let strip = env.showSeekBar ? reelsSeekBarTouchHeight : 0
-        return GeometryReader { proxy in
-            let width = max(proxy.size.width - insets.leading - insets.trailing, 0)
-            let height = max(proxy.size.height - insets.top - insets.bottom - strip, 0)
-            if width > 0, height > 0 {
-                let scale = overlay.width > 0 ? width / overlay.width : 1
-                ScaledCanvasStage(
-                    canvas: overlay, width: width, height: max(overlay.height * scale, 0), cornerRadius: 0,
-                    isDark: theme.isDark(colorScheme),
-                    onAction: { request in env.onAction(input.index, request) },
-                    // Transparent over the video: the parse already drops a stored background.
-                    showBackground: false
-                )
-                .frame(width: width, height: height, alignment: .bottom)
-                .clipped()
-                .padding(.top, insets.top)
-                .padding(.leading, insets.leading)
-            }
-        }
-        .environment(\.layoutDirection, .leftToRight)
+        ReelsOverlayLayer(overlay: overlay, input: input, env: env)
     }
 
     // MARK: Seek bar
@@ -286,5 +241,78 @@ struct ReelsVideoPage: View {
             guard playingNow else { return }
             try? await Task.sleep(nanoseconds: reelsProgressPollMs * 1_000_000)
         }
+    }
+}
+
+/// The tap and long-press layer of a reel page (the video's and the image's): neither is a click, a tap pauses (the slot has
+/// its own) and a long press holds while the finger is down (PRD §6, §8). It sits under the overlay, so an overlay button
+/// or tap region takes its own touch first. `onTap` is the page's meaning of a tap.
+struct ReelsGestureLayer: View {
+    @ObservedObject var gate: ReelsPlayGate
+    let onTap: () -> Void
+    /// A long press fired in the current touch: the release is not a tap.
+    @State private var longPressFired = false
+
+    var body: some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .onTapGesture {
+                if longPressFired {
+                    longPressFired = false
+                    return
+                }
+                onTap()
+            }
+            .onLongPressGesture(
+                minimumDuration: 0.3, maximumDistance: 40,
+                perform: {
+                    longPressFired = true
+                    gate.hold(true)
+                },
+                onPressingChanged: { pressing in
+                    // Every touch starts clean: the release of a long press (or a pan that cancelled it) never reaches the tap.
+                    guard !pressing else {
+                        longPressFired = false
+                        return
+                    }
+                    gate.hold(false)
+                })
+    }
+}
+
+/// The overlay canvas of a reel page: transparent over the media, anchored to the bottom of the safe area. With the seek
+/// bar on, its strip is reserved under the overlay (also before the bar shows, so the overlay does not jump at the first
+/// frame): a bottom call to action ends above the strip and a tap on it runs it (P3r1-02). An image page has no bar and
+/// keeps the same strip, so an overlay sits where it does on a video.
+struct ReelsOverlayLayer: View {
+    let overlay: CampaignCanvas
+    let input: ReelsPageInput
+    let env: ReelsPageEnv
+
+    @Environment(\.colorScheme) private var colorScheme
+    @ObservedObject private var theme = CampaignCanvasTheme.shared
+
+    var body: some View {
+        let insets = input.safeInsets
+        let strip = env.showSeekBar ? reelsSeekBarTouchHeight : 0
+        GeometryReader { proxy in
+            let width = max(proxy.size.width - insets.leading - insets.trailing, 0)
+            let height = max(proxy.size.height - insets.top - insets.bottom - strip, 0)
+            if width > 0, height > 0 {
+                let scale = overlay.width > 0 ? width / overlay.width : 1
+                ScaledCanvasStage(
+                    canvas: overlay, width: width, height: max(overlay.height * scale, 0), cornerRadius: 0,
+                    isDark: theme.isDark(colorScheme),
+                    onAction: { request in env.onAction(input.index, request) },
+                    // Transparent over the video: the parse already drops a stored background.
+                    showBackground: false
+                )
+                .frame(width: width, height: height, alignment: .bottom)
+                .clipped()
+                .padding(.top, insets.top)
+                .padding(.leading, insets.leading)
+            }
+        }
+        .environment(\.layoutDirection, .leftToRight)
     }
 }

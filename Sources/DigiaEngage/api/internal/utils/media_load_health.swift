@@ -46,6 +46,27 @@ func mediaFailureCause(imageError: Error) -> String? {
     }
 }
 
+/// The `failure_kind` analytics value of a failed picture (reels plan P5), from the image loader's error, the same values as a
+/// video's: a 4xx status is `http_4xx`, a 5xx `http_5xx`, an unusable URL `invalid_url`, bytes that are not a picture (also
+/// a 2xx the loader could not read) `decode`, and `network` is every other failure: the loader's own errors are all of its
+/// domain, so anything outside it is the transport (offline, a refused or reset connection, a failing TLS handshake, a timeout).
+func mediaFailureKind(imageError: Error) -> String {
+    let error = imageError as NSError
+    guard error.domain == SDWebImageErrorDomain else { return "network" }
+    switch SDWebImageError.Code(rawValue: error.code) {
+    case .invalidURL: return "invalid_url"
+    case .badImageData: return "decode"
+    case .invalidDownloadStatusCode:
+        switch error.userInfo[SDWebImageErrorDownloadStatusCodeKey] as? Int {
+        case (400..<500)?: return "http_4xx"
+        case (500..<600)?: return "http_5xx"
+        case (200..<300)?: return "decode"
+        default: return "network"
+        }
+    default: return "network"
+    }
+}
+
 /// The cause for a failed video, from the engine's `VideoFailure`: only a 4xx and a decode
 /// failure are the author's to fix. Any other status (a 5xx, or a 2xx the range cache kept) and a
 /// network fault report nothing. It does not go through `mediaFailureCause(httpStatus:)`, which

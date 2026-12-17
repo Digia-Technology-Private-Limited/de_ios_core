@@ -1,0 +1,153 @@
+import SwiftUI
+
+/// The page of an image reel (D17; port of Android `ReelsImagePage`): the picture drawn with the reel's fit over the dark
+/// ground, the overlay on top, and no seek bar, no player and no sound. It reports through the callbacks of the video page,
+/// so the numbers of a visit need nothing new: the picture drawing is the first frame (`onFirstFrame`), the playing state is
+/// the video's (a tap, a long press, the background, a cover and an idle slot all say no), and the elapsed time is its
+/// playhead against the duration (`onProgress`).
+///
+/// The timer runs only while the picture has drawn and the page plays (the settled page, on screen, allowed, not held or
+/// tap-paused): ``ReelsPageInput/playing`` through ``ReelsPlayGate``. At the duration it reports 100 % and asks to advance
+/// (`onEnded`); the session ignores that for a reel that loops (the loop setting, or the last reel), so a looping image stays.
+/// A reel that is no longer the settled one starts again at 0, so a swipe starts the new reel's timer there; a slot that comes
+/// back from idle resumes at the elapsed time it saved (``ReelsPageInput/resumeAtMs``).
+///
+/// While it loads, a spinner comes after 400 ms over the dark ground, as a video's. A transport failure (`network`) is not a
+/// failure of the reel: the spinner stays, with no time limit, and the picture is asked for again when the connectivity
+/// changes or the page settles again (O42, ``ReelsImageLoad``). Any other failure (`http_4xx`, `http_5xx`, `decode`,
+/// `invalid_url`) shows the failure label, never advances and is not asked for again here.
+struct ReelsImagePage: View {
+    let input: ReelsPageInput
+    let callbacks: ReelsPageCallbacks
+    let env: ReelsPageEnv
+
+    @Environment(\.reelsImageLoadTuning) private var tuning
+    @StateObject private var gate = ReelsPlayGate()
+    @StateObject private var load = ReelsImageLoad()
+    /// Held, never observed: the elapsed time changes every tick and nothing draws it.
+    @State private var clock = ReelsImageClock()
+    /// The spinner shows once the load has taken 400 ms; it stays up across the attempts of one load.
+    @State private var spinnerDue = false
+
+    var body: some View {
+        let reel = input.reel
+        let duration = Int64(reel.imageDurationMs)
+        let failed = load.failedKind != nil
+        let playingNow = gate.playing(allowed: input.playing)
+        // The picture counts as shown once it has drawn (an idle slot has no frame: nothing counts behind it).
+        let shown = load.drawn && !failed && input.slotActive
+        ZStack {
+            mediaVideoBackdrop
+            if !input.releasesHeavy, let url = reel.imageUrl {
+                if !failed {
+                    MediaImage(
+                        url: url, fit: reel.fit.toMediaFit,
+                        onSuccess: { load.didDraw() },
+                        onFailureKind: { load.didFail(kind: $0, url: url) }
+                    )
+                    .id(load.attempt)
+                    .accessibilityIdentifier("ReelImage")
+                }
+                if spinnerDue, load.loading {
+                    ProgressView().progressViewStyle(.circular).tint(.white).accessibilityIdentifier("ReelSpinner")
+                }
+                if failed { failureLabel }
+            }
+            ReelsGestureLayer(gate: gate) {
+                // A tap pauses the timer; in a slot it is the player's (take the turn, start), an image has no sound to toggle.
+                guard !failed else { return }
+                if env.embedded { env.onTap?() } else { gate.tap() }
+            }
+            if !input.releasesHeavy, let overlay = reel.overlay { ReelsOverlayLayer(overlay: overlay, input: input, env: env) }
+        }
+        .onAppear {
+            load.configure(tuning)
+            load.onFailedForGood = { callbacks.onFailed($0) }
+            if let url = reel.imageUrl, ReelsImageNegativeCache.contains(url) { load.failFromCache() }
+            load.begin()
+            resume()
+        }
+        .onDisappear {
+            load.stop()
+            callbacks.onFirstFrame(false)
+        }
+        .onChange(of: input.isSettled) { settled in
+            if settled {
+                load.settledAgain()
+            } else {
+                // A swipe starts the reel's timer at 0.
+                clock.elapsedMs = 0
+                gate.reset()
+            }
+        }
+        .onChange(of: input.releasesHeavy) { releases in
+            // A page far from the one on screen lets go of its picture: it has no frame until it is back within reach.
+            if releases { load.undraw() }
+        }
+        .onChange(of: input.resumeAtMs) { _ in resume() }
+        .onChange(of: shown) { callbacks.onFirstFrame($0) }
+        .task(id: load.loading) {
+            // The delay is keyed on the load, not on the attempt: a retry does not hide the spinner again.
+            spinnerDue = false
+            guard load.loading else { return }
+            try? await Task.sleep(nanoseconds: UInt64(MediaVideo.defaultSpinnerDelay * 1_000_000_000))
+            if !Task.isCancelled { spinnerDue = true }
+        }
+        .task(id: TimerKey(settled: input.isSettled, playing: playingNow, drawn: load.drawn, failed: failed, duration: duration)) {
+            await tick(playing: playingNow, duration: duration)
+        }
+    }
+
+    private var failureLabel: some View {
+        ZStack {
+            Color.black.opacity(0.35)
+            Text(reelImageFailureLabel)
+                .font(Font(DigiaFont.current.resolve(size: 13, weight: 400, italic: false)))
+                .foregroundColor(.white)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(Capsule().fill(Color.black.opacity(0.6)))
+                .accessibilityIdentifier("ReelFailure")
+        }
+        .allowsHitTesting(false)
+    }
+
+    /// A slot's settled reel that comes back from idle starts where it was (the saved playhead is tied to its reel).
+    private func resume() {
+        guard input.isSettled, let at = input.resumeAtMs, at > clock.elapsedMs else { return }
+        clock.elapsedMs = min(at, Int64(input.reel.imageDurationMs))
+    }
+
+    private struct TimerKey: Equatable {
+        let settled: Bool
+        let playing: Bool
+        let drawn: Bool
+        let failed: Bool
+        let duration: Int64
+    }
+
+    /// The elapsed time is read once at every stop, and ticks while the picture is on screen and not held. At the duration it
+    /// reports 100 % and asks to advance once (the session decides: it ignores the ask for a reel that loops, the last one
+    /// included); a reel already at its duration (a resume) does not ask again.
+    private func tick(playing: Bool, duration: Int64) async {
+        guard input.isSettled, load.drawn, load.failedKind == nil else { return }
+        callbacks.onProgress(clock.elapsedMs, duration)
+        guard playing, clock.elapsedMs < duration else { return }
+        var last = DispatchTime.now().uptimeNanoseconds
+        while clock.elapsedMs < duration {
+            let step = min(reelsProgressPollMs, UInt64(duration - clock.elapsedMs))
+            do { try await Task.sleep(nanoseconds: step * 1_000_000) } catch { return }
+            // The time that passed, not the step asked for: a busy main thread must not make the picture stay longer.
+            let now = DispatchTime.now().uptimeNanoseconds
+            clock.elapsedMs = min(clock.elapsedMs + Int64((now - last) / 1_000_000), duration)
+            last = now
+            callbacks.onProgress(clock.elapsedMs, duration)
+        }
+        callbacks.onEnded()
+    }
+}
+
+/// An image page's elapsed time. A class, so keeping it never redraws the page.
+final class ReelsImageClock {
+    var elapsedMs: Int64 = 0
+}

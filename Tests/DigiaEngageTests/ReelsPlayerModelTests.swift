@@ -193,6 +193,33 @@ struct ReelsPlayerModelTests {
         #expect(model.session.muted == false, "the first tap on a metered slot plays with sound")
     }
 
+    // Fails if a tap on an image toggles or sets the sound (D17: an image has no sound; the mute stays for the next video), or
+    // if it stops taking the turn.
+    @Test("a tap on a slot showing an image takes the turn and leaves the sound alone, on a playing and a metered slot")
+    func slotTapOnAnImageLeavesTheSound() {
+        MediaOrigin.install()
+        defer { MediaOrigin.end() }
+        let reels = [
+            Reel(id: "i", videoUrl: nil, posterUrl: nil, overlay: nil, imageUrl: "https://cdn.test/i.jpg"),
+            Reel(id: "v", videoUrl: "https://cdn.test/v.mp4", posterUrl: nil, overlay: nil),
+        ]
+        let model = ReelsPlayerModel(
+            reels: reels, startIndex: 0, config: ReelsPlayerConfig(), lowClass: false, host: ReelsPlayerHost(), embedded: true)
+        var tookTurn = 0
+        model.setEmbedded(started: true, tap: { tookTurn += 1; return true })
+        model.slotTap()
+        #expect(tookTurn == 1, "the tap still takes the turn")
+        #expect(model.session.muted, "an image: the sound stays")
+        model.setEmbedded(started: false, tap: { tookTurn += 1; return false })
+        model.slotTap()
+        #expect(tookTurn == 2)
+        #expect(model.session.muted, "the first tap on a metered slot starts the image without unmuting")
+        model.pagerSettled(1)
+        model.setEmbedded(started: true, tap: { true })
+        model.slotTap()
+        #expect(!model.session.muted, "the next video toggles as before")
+    }
+
     // Fails if the slot's remount does not carry the playhead the page last reported (`ReelsPlayerModel.playhead`, D16a-r2-01),
     // or the full-screen player starts to (it keeps `resumesRemount`'s nil start), or the playhead outlives the page's turn.
     @Test("the slot's settled page carries its reported playhead for a remount; the full screen does not; a left page forgets it")

@@ -71,7 +71,9 @@ struct ReelsPlayer: View {
         var layerEnvironment = StoryLayerEnvironment(environment)
         if let videoPosters { layerEnvironment.videoPosters = videoPosters }
         let pageContent: ReelsPageContent = content ?? { [model] input, callbacks in
-            AnyView(ReelsVideoPage(input: input, callbacks: callbacks, env: model.pageEnv))
+            input.reel.isImage
+                ? AnyView(ReelsImagePage(input: input, callbacks: callbacks, env: model.pageEnv))
+                : AnyView(ReelsVideoPage(input: input, callbacks: callbacks, env: model.pageEnv))
         }
         let isEmbedded = embedded != nil
         return ZStack {
@@ -81,7 +83,7 @@ struct ReelsPlayer: View {
             // A slot waiting for its first tap (metered) shows the poster alone.
             if embedded?.started ?? true {
                 ReelsChromeLayer(
-                    chrome: chrome, embedded: isEmbedded, session: model.session, state: model.state,
+                    chrome: chrome, embedded: isEmbedded, reels: model.reels, session: model.session, state: model.state,
                     isDark: theme.isDark(colorScheme), onClose: { model.close(.userClose) },
                     onAction: { request in model.runPageAction(model.session.index, request, fromChrome: true) }
                 )

@@ -66,6 +66,30 @@ struct ReelsInlineTouchTests {
         #expect(!rig.surface.handoverPending)
     }
 
+    // Fails if an image reel becomes a video tile (before D17 it read as a video with an empty link: a blank tile and a player
+    // borrowed for nothing), or its tile takes a hand-over: it plays nothing, so there is nothing to hand over.
+    @Test("a rail with an image reel draws its picture as a tile, and a tap on it opens its reel with no handover")
+    func imageTile() async throws {
+        let rig = try await ReelsInlineHostedRig(style: "canvas", imageAt: [1])
+        defer { rig.tearDown() }
+        _ = try rig.deliver()
+        try await rig.wait("tile 0 plays") { (rig.player(0)?.positionMs ?? 0) > 800 }
+        let centre = try tileCentre(rig, 1)
+        try await rig.wait("tile 1 shows the picture") {
+            let pixel = ReelsPageLayoutTests.pixel(rig.snapshot(), at: centre)
+            // Not the dark ground (26, 26, 26) of an empty tile: the picture is there.
+            return abs(pixel.r - 26) + abs(pixel.g - 26) + abs(pixel.b - 26) > 90
+        }
+        #expect(rig.player(1) == nil, "an image tile borrows no player")
+
+        try TouchSynthesizer.tap(at: centre, in: rig.window)
+
+        let showing = try #require(rig.surface.player, "the tap opened the player")
+        #expect(showing.startIndex == 1)
+        #expect(showing.handedOverIndex == nil)
+        #expect(!rig.surface.handoverPending)
+    }
+
     // Fails if a card with the rail off draws the rail anyway (`showRail`), or its `Action.openReels` button does not reach the
     // surface through the card's own tap path: the button opens reel 3 (index 2) with no handover, and nothing was playing.
     @Test("with the rail off, an openReels button on the card opens its reel and no tile plays")

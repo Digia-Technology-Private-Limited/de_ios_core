@@ -16,6 +16,8 @@ private let reelsChromeButton = StoryOverlayButtonConfig(
 struct ReelsChromeLayer: View {
     let chrome: CampaignCanvas?
     var embedded = false
+    /// The reels: the SDK's mute and the chrome's `storyMute` draw nothing while the settled reel is an image (D17).
+    var reels: [Reel] = []
     @ObservedObject var session: ReelsSession
     /// Where the safe area is: the chrome lives inside it.
     @ObservedObject var state: ReelsPlayerState
@@ -25,8 +27,10 @@ struct ReelsChromeLayer: View {
 
     var body: some View {
         let chrome = embedded ? nil : chrome
+        // Decided by the settled reel only: it changes once per settle, never during a drag.
+        let muteHidden = reels.indices.contains(session.index) && reels[session.index].isImage
         let defaultClose = !embedded && !chromeProvidesClose(chrome)
-        let defaultMute = embedded || !chromeProvidesMute(chrome)
+        let defaultMute = !muteHidden && (embedded || !chromeProvidesMute(chrome))
         let insets = embedded ? EdgeInsets() : state.safeInsets
         let toggleMute: @MainActor () -> Void = { session.chooseMuted(!session.muted) }
         GeometryReader { proxy in
@@ -66,7 +70,8 @@ struct ReelsChromeLayer: View {
         }
         .environment(
             \.canvasStoryViewer,
-            CanvasStoryViewerState(index: session.index, pageCount: session.count, progress: 0, muted: session.muted)
+            CanvasStoryViewerState(
+                index: session.index, pageCount: session.count, progress: 0, muted: session.muted, muteAvailable: !muteHidden)
         )
         .environment(\.canvasStoryClose, CanvasStoryCallback(run: { MainActor.assumeIsolated { onClose() } }))
         .environment(\.canvasStoryToggleMute, CanvasStoryCallback(run: { MainActor.assumeIsolated { toggleMute() } }))

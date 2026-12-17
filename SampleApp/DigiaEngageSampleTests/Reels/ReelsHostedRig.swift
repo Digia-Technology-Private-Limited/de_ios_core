@@ -25,20 +25,21 @@ final class ReelsHostedRig {
     init(
         count: Int = 3, config: ReelsPlayerConfig = ReelsPlayerConfig(), chrome: CampaignCanvas? = nil,
         overlay: CampaignCanvas? = nil, urls override: [String]? = nil, posterUrl: String? = nil,
-        recordsPage: Bool = false, rightToLeft: Bool = false, overlayOnEveryReel: Bool = false
+        recordsPage: Bool = false, rightToLeft: Bool = false, overlayOnEveryReel: Bool = false,
+        reels reelsOverride: [Reel]? = nil, imageTuning: ReelsImageLoadTuning? = nil
     ) throws {
         let workspace = try #require(FixtureLoader.workspaceURL())
         let movie = workspace.appendingPathComponent("testkit/mock-server/assets/movie.mp4")
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("reels-touch-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let urls = try override ?? (0 ..< count).map { index in
+        let urls = try override ?? (0 ..< (reelsOverride == nil ? count : 0)).map { index in
             let target = folder.appendingPathComponent("reel-\(index).mp4")
             try FileManager.default.copyItem(at: movie, to: target)
             return target.absoluteString
         }
         self.folder = folder
         self.urls = urls
-        let reels = urls.enumerated().map { index, url in
+        let reels = reelsOverride ?? urls.enumerated().map { index, url in
             Reel(id: "r\(index)", videoUrl: url, posterUrl: posterUrl, overlay: index == 0 || overlayOnEveryReel ? overlay : nil)
         }
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -65,14 +66,17 @@ final class ReelsHostedRig {
                         callbacks.onFailed(kind)
                     },
                     onMutedByOther: callbacks.onMutedByOther, onProgress: callbacks.onProgress)
-                return AnyView(ReelsVideoPage(
-                    input: input, callbacks: recorded,
-                    env: ReelsPageEnv(showSeekBar: config.showSeekBar, onAction: { [weak self] page, _ in self?.actions.append(page) })))
+                let env = ReelsPageEnv(showSeekBar: config.showSeekBar, onAction: { [weak self] page, _ in self?.actions.append(page) })
+                return input.reel.isImage
+                    ? AnyView(ReelsImagePage(input: input, callbacks: recorded, env: env))
+                    : AnyView(ReelsVideoPage(input: input, callbacks: recorded, env: env))
             }
         }
         let player = ReelsPlayer(reels: reels, startIndex: 0, config: config, chrome: chrome, host: host, content: content)
         let controller = UIHostingController(
-            rootView: AnyView(player.environment(\.layoutDirection, rightToLeft ? .rightToLeft : .leftToRight)))
+            rootView: AnyView(
+                player.environment(\.layoutDirection, rightToLeft ? .rightToLeft : .leftToRight)
+                    .environment(\.reelsImageLoadTuning, imageTuning ?? ReelsImageLoadTuning())))
         controller.view.backgroundColor = .black
         window.rootViewController = controller
         window.makeKeyAndVisible()

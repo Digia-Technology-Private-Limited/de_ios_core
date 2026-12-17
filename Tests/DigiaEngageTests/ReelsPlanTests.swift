@@ -79,6 +79,44 @@ struct ReelsPlanTests {
         #expect(pool.heldKeys == keys(3, 4))
     }
 
+    // Fails if an image reel is planned as a video: a pool player (and a decoder) would be held for a picture, or the neighbours
+    // of an image would wait for a frame it never draws, or its link would be read against the video negative cache.
+    @Test("an image reel holds no player: the plan warms it, its neighbours get theirs once it drew, and only its own failure gives up")
+    func imagesHoldNoPlayer() async throws {
+        var list = reels(4)
+        list[1] = Reel(id: "i1", videoUrl: nil, posterUrl: nil, overlay: nil, imageUrl: MediaOrigin.rawURL("i1.jpg"))
+        list[3] = Reel(id: "i3", videoUrl: nil, posterUrl: nil, overlay: nil, imageUrl: MediaOrigin.rawURL("i3.jpg"))
+        let (plan, pool, _) = make(list)
+        defer { plan.cancel(); MediaOrigin.end() }
+
+        let warmedLink = try #require(list[1].imageUrl)
+        let warmed = try #require(URL(string: warmedLink))
+        MediaOrigin.set(.status(200, solidPNG(.red)), for: warmed)
+
+        plan.drive(settled: 0, firstFrameShown: true, showingFailed: false)
+        #expect(await waitUntilMedia { plan.published == [0] }, "the video next to an image warms the image, no player")
+        #expect(pool.heldKeys == keys(0))
+        #expect(
+            await waitUntilMedia { MediaOrigin.requests(for: warmed).contains { $0.range == nil } },
+            "the image is warmed whole, as a picture (a video's warm reads byte ranges)")
+
+        // The image's link is in the video negative cache: it must not count as given up (an image is not read against it).
+        let imageUrl = try #require(list[1].imageUrl)
+        let link = try #require(URL(string: imageUrl))
+        pool.recordFailure(.invalidURL, for: link)
+        plan.drive(settled: 1, firstFrameShown: false, showingFailed: false)
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        #expect(plan.published == [0], "the image has not drawn and has not failed: the video just left keeps its player, no next one is added")
+        #expect(pool.heldKeys == keys(0))
+
+        plan.drive(settled: 1, firstFrameShown: true, showingFailed: false)
+        #expect(await waitUntilMedia { plan.published == [0, 2] }, "once it drew, the videos either side are held")
+        #expect(pool.heldKeys == keys(0, 2), "and nothing is held for the image page itself")
+
+        plan.drive(settled: 1, firstFrameShown: false, showingFailed: true)
+        #expect(await waitUntilMedia { plan.published == [0, 2] }, "a failed image counts as settled")
+    }
+
     // Fails if the driver is not opted in to the negative cache (a link that failed would be borrowed again), or the
     // gave-up flag is not read from the pool (the neighbours of a reel known to fail would wait for a frame it never draws).
     @Test("a link in the session negative cache is not held, and the reel counts as having given up")

@@ -61,6 +61,8 @@ struct MediaImage: View {
     var onSuccess: (() -> Void)? = nil
     /// The load failed or the URL is unusable (health is already reported).
     var onFailure: (() -> Void)? = nil
+    /// Called just before ``onFailure`` with the `failure_kind` of the failure (``mediaFailureKind(imageError:)``).
+    var onFailureKind: ((String) -> Void)? = nil
 
     @Environment(\.digiaCampaignKey) private var campaignKey
     @Environment(\.mediaServices) private var services
@@ -75,7 +77,8 @@ struct MediaImage: View {
         focalY: CGFloat = 0.5,
         zoom: CGFloat = 1,
         onSuccess: (() -> Void)? = nil,
-        onFailure: (() -> Void)? = nil
+        onFailure: (() -> Void)? = nil,
+        onFailureKind: ((String) -> Void)? = nil
     ) {
         DigiaImagePipeline.configureIfNeeded()
         self.url = url
@@ -87,6 +90,7 @@ struct MediaImage: View {
         self.zoom = zoom
         self.onSuccess = onSuccess
         self.onFailure = onFailure
+        self.onFailureKind = onFailureKind
     }
 
     var body: some View {
@@ -114,6 +118,7 @@ struct MediaImage: View {
                     if let cause = mediaFailureCause(imageError: error) {
                         services.reportHealth(campaignKey, .image, cause)
                     }
+                    onFailureKind?(mediaFailureKind(imageError: error))
                     onFailure?()
                 }
             }
@@ -121,6 +126,7 @@ struct MediaImage: View {
             still
                 .task(id: url) {
                     services.reportHealth(campaignKey, .image, "invalid_url")
+                    onFailureKind?("invalid_url")
                     onFailure?()
                 }
         }

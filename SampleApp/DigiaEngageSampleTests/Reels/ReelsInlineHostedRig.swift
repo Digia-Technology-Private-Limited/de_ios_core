@@ -46,7 +46,7 @@ final class ReelsInlineHostedRig {
 
     init(
         style: String, count: Int = 3, poster: Bool = false, host: Host = .plain, metered: Bool? = nil,
-        startMuted: Bool = true, overlay: CampaignCanvas? = nil
+        startMuted: Bool = true, overlay: CampaignCanvas? = nil, imageAt: Set<Int> = []
     ) async throws {
         self.style = style
         let workspace = try #require(FixtureLoader.workspaceURL())
@@ -91,7 +91,10 @@ final class ReelsInlineHostedRig {
                 }
             }
         }
-        var campaigns = [try Self.campaign(style: style, videos: videos, poster: posterUrl, startMuted: startMuted, overlay: overlay)]
+        let picture = assets.appendingPathComponent("strawberry.jpg").absoluteString
+        var campaigns = [try Self.campaign(
+            style: style, videos: videos, poster: posterUrl, startMuted: startMuted, overlay: overlay,
+            imageAt: imageAt, picture: picture)]
         if host == .twoSlots {
             campaigns.append(
                 try Self.campaign(
@@ -105,7 +108,7 @@ final class ReelsInlineHostedRig {
     /// local files.
     private static func campaign(
         style: String, videos: [String], poster: String?, startMuted: Bool = true, overlay: CampaignCanvas? = nil,
-        key: String = campaignKey, slotKey: String = slotKey
+        key: String = campaignKey, slotKey: String = slotKey, imageAt: Set<Int> = [], picture: String = ""
     ) throws -> CampaignModel {
         var template: [String: Any] = [
             "templateType": "reels", "slotKey": slotKey, "entry": ["kind": "inline", "inlineStyle": style == "inSlot" ? "inSlot" : "canvas"],
@@ -154,7 +157,10 @@ final class ReelsInlineHostedRig {
         let parsed = try #require(try CampaignModel.fromJson(json))
         guard case var .reels(config) = parsed.config else { throw CancellationError() }
         config.reels = config.reels.enumerated().map { index, reel in
-            Reel(id: reel.id, videoUrl: videos[index], posterUrl: poster, overlay: overlay)
+            // An image reel (D17) draws the local picture instead of a movie.
+            imageAt.contains(index)
+                ? Reel(id: reel.id, videoUrl: nil, posterUrl: nil, overlay: overlay, imageUrl: picture, imageDurationMs: 60_000)
+                : Reel(id: reel.id, videoUrl: videos[index], posterUrl: poster, overlay: overlay)
         }
         return CampaignModel(
             id: parsed.id, campaignKey: parsed.campaignKey, campaignType: parsed.campaignType, config: .reels(config),
