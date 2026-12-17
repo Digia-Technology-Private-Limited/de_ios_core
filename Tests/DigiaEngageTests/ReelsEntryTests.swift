@@ -1,7 +1,9 @@
+import AVFoundation
 import Foundation
 import Testing
 
 @testable import DigiaEngage
+@testable import DigiaVideoEngine
 
 // What the reels entries do (reels plan I7; port of Android `ReelsEntryTest`), driven through the real routing paths
 // (`handleLiveTestCampaign`, `deliver`) on an SDK instance of the test's own: which reel list the player opens (the
@@ -319,23 +321,210 @@ extension DigiaEngageTests {
             #expect(codes == ["invalid_config"])
         }
 
-        @Test("an inline reels entry still drops as invalid_config until I8 draws it", arguments: ["inSlot", "canvas"])
-        func inlineEntriesDropUntilI8(style: String) async throws {
-            var json = reelsJson("inline", count: 1)
-            var template = try #require(json["templateConfig"] as? [String: Any])
+        // MARK: - Inline entries (I8)
+
+        /// An inline reels campaign (`inSlot` or `canvas`) for the slot `home_slot`; the card holds the reels rail.
+        private func inlineJson(_ style: String, count: Int = 3) -> [String: Any] {
+            var json = reelsJson("inline", count: count)
+            var template = json["templateConfig"] as! [String: Any]
             template["entry"] = ["kind": "inline", "inlineStyle": style]
             template["slotKey"] = "home_slot"
             template["card"] = [
                 "designWidth": 360,
-                "canvas": ["version": 2, "canvasWidth": 360, "canvasHeight": 200, "children": [Any]()] as [String: Any],
+                "canvas": [
+                    "version": 2, "canvasWidth": 360, "canvasHeight": 200,
+                    "children": [
+                        [
+                            "kind": "widget", "id": "rail", "rect": ["x": 0, "y": 0, "width": 1, "height": 1],
+                            "widget": ["type": "digia/reelsRail", "props": [String: Any]()],
+                        ]
+                    ],
+                ] as [String: Any],
             ] as [String: Any]
             json["templateConfig"] = template
-            let sdk = try await makeSdk(published: [json])
+            return json
+        }
 
-            let delivery = deliver(sdk)
+        // Fails if an inline entry does not take its slot through the inline machinery (the slot controller, which is what
+        // makes it the inline occupant with the slot key the surface rule routed) with its own content, or its tap does
+        // not open the entry's own list: both styles, each opening the player at the clamped reel of the snapshot. The
+        // campaign model itself stays out of the rule picker's slot grouping (`inlineSlotKey`).
+        @Test("an inline entry occupies its slot and its tap opens its reels", arguments: ["inSlot", "canvas"])
+        func inlineEntryOccupiesItsSlot(style: String) async throws {
+            let sdk = try await makeSdk()
+            liveTest(sdk, inlineJson(style, count: 3))
+            let payload = try #require(sdk.inlineController.getCampaign("home_slot"))
 
-            #expect(delivery.dropReason == .invalidConfig)
+            #expect((sdk.inlineController.getReelsSlotConfig("home_slot") != nil) == (style == "inSlot"))
+            #expect((sdk.inlineController.getCanvasConfig("home_slot") != nil) == (style == "canvas"))
+            #expect(sdk.reelsSurface.inlineReels(payload)?.count == 3)
+            #expect(sdk.openReelsFromEntry(payload, index: 99))
+            #expect(sdk.reelsSurface.player?.startIndex == 2)
+            #expect(sdk.campaignStore.find(Self.key)?.inlineSlotKey == nil, "reels stay out of the picker's slot grouping")
+        }
+
+        // Fails if an inline reels entry never reports its slot shown to the CEP (the reels branch of
+        // `reportSlotFirstRender`): a live test's acceptance watchdog then takes the slot off after 5 s.
+        @Test("a rendered inline entry is shown to the CEP and survives the watchdog", arguments: ["inSlot", "canvas"])
+        func renderedInlineEntrySurvivesTheWatchdog(style: String) async throws {
+            let sdk = try await makeSdk()
+            liveTest(sdk, inlineJson(style))
+            let payload = try #require(sdk.inlineController.getCampaign("home_slot"))
+
+            sdk.inlineReporter.reportSlotFirstRender(payload)
+            #expect(sdk.liveTestCampaigns[payload.cepCampaignId] == nil, "the live test heard shown")
+            try await Task.sleep(nanoseconds: 5_600_000_000)
+
+            #expect(sdk.inlineController.getCampaign("home_slot") == payload, "not taken off by the watchdog")
+        }
+
+        // Fails if clearing the slot leaves the entry's snapshot or its open player behind (the `onInlineEnded` call in
+        // the controller's removal hook): a live-test payload would still open the draft after its slot was cleared.
+        @Test("clearing the slot ends the entry and its player")
+        func clearingTheSlotEndsTheEntry() async throws {
+            let sdk = try await makeSdk()
+            liveTest(sdk, inlineJson("inSlot"))
+            let payload = try #require(sdk.inlineController.getCampaign("home_slot"))
+            // As the real flow, once the slot reported shown: the draft leaves `liveTestCampaigns`, so only the snapshot is left.
+            sdk.liveTestCampaigns.removeValue(forKey: payload.cepCampaignId)
+            #expect(sdk.openReelsFromEntry(payload, index: 0))
+
+            sdk.inlineController.dismissCampaign("home_slot")
+
             #expect(sdk.reelsSurface.player == nil)
+            #expect(sdk.reelsSurface.entryCampaign(payload) == nil)
+        }
+
+        // MARK: - The handover (I8, P11)
+
+        /// A preview that holds the player of reel 0: the pool, the player, the preview's own hold and the engine's
+        /// handover of it. Nothing loads (the item is a dummy file): only who holds the player is under test.
+        private struct HeldPreview {
+            let pool: VideoPlayerPool
+            let key: String
+            let player: DigiaVideoPlayer
+            let handover: StoryHandover
+
+            @MainActor
+            init(index: Int = 0) throws {
+                pool = VideoPlayerPool(maxPlayers: 4, makeItem: { AVPlayerItem(url: $0) })
+                key = reelsPoolKey(namespace: ReelsEntryTests.key, index: index)
+                let url = URL(fileURLWithPath: "/nonexistent/reel.mp4")
+                player = pool.borrow(key: key, url: url, priority: .onScreen)
+                handover = try #require(storyRailHandover(url: url, playing: true, key: key, pool: pool))
+            }
+
+            /// The preview unmounts: its own hold goes.
+            @MainActor func unmount() { pool.giveBack(key: key, player: player, priority: .onScreen) }
+
+            /// Who still holds the player.
+            @MainActor var held: Bool { pool.heldPlayer(for: key) === player }
+        }
+
+        private func inlineSdk() async throws -> (SDKInstance, CEPTriggerPayload) {
+            let sdk = try await makeSdk(published: [inlineJson("inSlot")])
+            _ = deliver(sdk)
+            return (sdk, try #require(sdk.inlineController.getCampaign("home_slot")))
+        }
+
+        // Fails if the handover is let go before the player's page has joined it (`handoverJoined`'s release is the only
+        // one): once the preview has unmounted, the player would be freed and parked between the preview and the page, and
+        // paused and re-attached. After the join the preview's hold is the page's to keep, so nothing holds it here.
+        @Test("a handed-over player stays held through the preview's unmount until the page has joined it")
+        func handoverHeldUntilJoined() async throws {
+            let (sdk, payload) = try await inlineSdk()
+            let preview = try HeldPreview()
+            #expect(sdk.openReelsFromEntry(payload, index: 0, handedOver: ReelsHandedOver(index: 0, handover: preview.handover)))
+            let showing = try #require(sdk.reelsSurface.player)
+            #expect(showing.handedOverIndex == 0)
+            #expect(sdk.reelsSurface.handoverPending)
+
+            preview.unmount()
+            #expect(preview.held, "the handover keeps the player alive with no preview")
+            sdk.reelsSurface.handoverJoined(token: showing.token)
+
+            #expect(!sdk.reelsSurface.handoverPending)
+            #expect(!preview.held, "joined: the hold is let go")
+        }
+
+        // Fails if a handover of another reel than the one the open starts at is kept (the `index == index` rule in
+        // `openPlayer`): the page starting at reel 2 would wait on a player it never joins.
+        @Test("a handover for another reel than the start is given back at once")
+        func handoverOfAnotherReelIsGivenBack() async throws {
+            let (sdk, payload) = try await inlineSdk()
+            let preview = try HeldPreview(index: 0)
+            #expect(sdk.openReelsFromEntry(payload, index: 2, handedOver: ReelsHandedOver(index: 0, handover: preview.handover)))
+
+            preview.unmount()
+
+            #expect(sdk.reelsSurface.player?.handedOverIndex == nil)
+            #expect(!sdk.reelsSurface.handoverPending)
+            #expect(!preview.held)
+        }
+
+        // Fails if an open that does not happen keeps the handover it was given: a tap while a player is open (or under a
+        // blocking surface) would hold the preview's player for ever.
+        @Test("a refused open gives the handover back")
+        func refusedOpenGivesTheHandoverBack() async throws {
+            let (sdk, payload) = try await inlineSdk()
+            #expect(sdk.openReelsFromEntry(payload, index: 1))
+            let preview = try HeldPreview()
+
+            #expect(sdk.openReelsFromEntry(payload, index: 0, handedOver: ReelsHandedOver(index: 0, handover: preview.handover)) == false)
+            preview.unmount()
+
+            #expect(!preview.held, "refused by the open player")
+        }
+
+        @Test("an open under another entry's blocking player gives the handover back")
+        func blockedOpenGivesTheHandoverBack() async throws {
+            let sdk = try await makeSdk(published: [reelsJson("direct", count: 2, key: "other_k"), inlineJson("inSlot")])
+            _ = deliver(sdk, "other_k", "cep-direct")
+            _ = deliver(sdk)
+            let payload = try #require(sdk.inlineController.getCampaign("home_slot"))
+            let preview = try HeldPreview()
+
+            #expect(sdk.openReelsFromEntry(payload, index: 0, handedOver: ReelsHandedOver(index: 0, handover: preview.handover)) == false)
+            preview.unmount()
+
+            #expect(!preview.held, "refused under the blocking surface")
+        }
+
+        // Fails if the open's end does not give its handover back (`player`'s `didSet`): a player closed, superseded or
+        // ended with its slot before the page joined would leave the preview's player held for good.
+        @Test("a player that ends before its page joined gives the handover back")
+        func endedBeforeJoinGivesTheHandoverBack() async throws {
+            let (sdk, payload) = try await inlineSdk()
+            let preview = try HeldPreview()
+            #expect(sdk.openReelsFromEntry(payload, index: 0, handedOver: ReelsHandedOver(index: 0, handover: preview.handover)))
+            preview.unmount()
+            #expect(preview.held)
+
+            sdk.inlineController.dismissCampaign("home_slot")
+
+            #expect(sdk.reelsSurface.player == nil)
+            #expect(!sdk.reelsSurface.handoverPending)
+            #expect(!preview.held)
+        }
+
+        // Fails if a handover whose page never joins is kept (the give-up timer in `open`): a page that never mounted would
+        // hold the preview's player for as long as the player is open.
+        @Test("a handover that is never joined is given up after the timeout")
+        func neverJoinedHandoverIsGivenUp() async throws {
+            let (sdk, payload) = try await inlineSdk()
+            let saved = ReelsSurface.handoverJoinTimeoutNanoseconds
+            ReelsSurface.handoverJoinTimeoutNanoseconds = 50_000_000
+            defer { ReelsSurface.handoverJoinTimeoutNanoseconds = saved }
+            let preview = try HeldPreview()
+            #expect(sdk.openReelsFromEntry(payload, index: 0, handedOver: ReelsHandedOver(index: 0, handover: preview.handover)))
+            preview.unmount()
+            #expect(preview.held)
+
+            try await Task.sleep(nanoseconds: 400_000_000)
+
+            #expect(!sdk.reelsSurface.handoverPending)
+            #expect(!preview.held)
+            #expect(sdk.reelsSurface.player != nil, "the player itself stays open")
         }
     }
 }
