@@ -291,6 +291,68 @@ final class ReelsShowingStatsTests {
         #expect(completedMs() == 6_000)
     }
 
+    // Fails if a refused first open keeps the clock it started (`openRefused` not forgetting `firstInUseAt`): the 60 s before the
+    // open that did present would be in `time_to_complete_ms`.
+    @Test("a refused first open does not start the completion clock")
+    func refusedOpenDoesNotStartTheClock() {
+        let s = unopened()
+        at(0); s.markShown()
+        at(1_000); s.opened(); s.openRefused(); s.playerClosed()
+        at(61_000); s.opened(); play(s, 0)
+        at(67_000); s.onVisit(1); s.onFirstFrame(1)
+
+        #expect(completedMs() == 6_000)
+    }
+
+    // Fails if a refused later open forgets the clock an earlier, presented open started (`clockStartedByOpen` not recomputed).
+    @Test("a refused reopen keeps the clock of the open that presented")
+    func refusedReopenKeepsTheClock() {
+        let s = unopened()
+        at(0); s.markShown()
+        at(1_000); s.opened(); play(s, 0)
+        at(2_000); s.playerClosed()
+        at(3_000); s.opened(); s.openRefused(); s.playerClosed()
+        at(4_000); s.opened(); play(s, 0)
+        at(7_000); s.onVisit(1); s.onFirstFrame(1)
+
+        #expect(completedMs() == 6_000)
+    }
+
+    // Fails if a slot player's visit is not ended when a NEW player takes the slot (`slotShown(owner:)` closing a visit of another
+    // owner): the two visits of reel 0 merge into one Step Dismissed.
+    @Test("a new slot player ends the visit of the one it replaced")
+    func newSlotOwnerEndsTheOldVisit() {
+        let s = unopened()
+        at(0); s.markShown(); s.slotShown(owner: 1); s.slotActive(); play(s, 0)
+        at(3_000); s.slotShown(owner: 2); play(s, 0)
+        at(5_000); s.playerClosed()
+
+        #expect(dismissals.map(\.watchMs) == [3_000, 2_000])
+        #expect(viewed.count == 2)
+    }
+
+    // Fails if a torn-down slot player does not end its visit (`slotTornDown` closing it).
+    @Test("a slot player torn down ends its own visit")
+    func slotTornDownEndsTheVisit() {
+        let s = unopened()
+        at(0); s.markShown(); s.slotShown(owner: 1); play(s, 0)
+        at(3_000); s.slotTornDown(owner: 1)
+
+        #expect(dismissals.map(\.watchMs) == [3_000])
+    }
+
+    // Fails if the old player's late teardown closes the visit of the player that replaced it (`slotTornDown` not checking the owner).
+    @Test("the old slot player's late teardown leaves the new player's visit open")
+    func lateTeardownOfTheOldOwnerIsIgnored() {
+        let s = unopened()
+        at(0); s.markShown(); s.slotShown(owner: 1); play(s, 0)
+        at(3_000); s.slotShown(owner: 2); play(s, 0)
+        at(4_000); s.slotTornDown(owner: 1)
+        at(5_000); s.playerClosed()
+
+        #expect(dismissals.map(\.watchMs) == [3_000, 2_000])
+    }
+
     // Fails if an in-slot showing's clock starts at its composition (`slotShown` setting the clock) rather than its first activation
     // (`slotActive()`).
     @Test("an in-slot completion clock starts at the first activation, not the composition")

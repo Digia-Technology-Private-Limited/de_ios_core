@@ -415,6 +415,7 @@ final class ReelsSurface: ObservableObject, CampaignSurface {
     /// campaign is a render drop at once, not the acceptance watchdog's `timeout` 15 s later.
     func playerRefused(token: Int64, cause: String) {
         guard let showing = player, showing.token == token else { return }
+        showing.stats?.openRefused()
         log.w(
             "Reels player not shown — \(cause)", campaign: showing.payload.campaignKey, stage: .render,
             reason: TimelineReason.storyPresentFailed, extras: ["cause": cause])

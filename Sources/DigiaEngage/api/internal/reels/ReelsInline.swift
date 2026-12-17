@@ -139,6 +139,24 @@ final class ReelsSlotTurn: ObservableObject {
     func reset() { holder = nil }
 }
 
+/// The action of a slot state's release, set on the main actor and run on it by the state's `deinit`.
+final class ReelsSlotTeardown: @unchecked Sendable {
+    private let lock = NSLock()
+    private var action: (@MainActor @Sendable () -> Void)?
+
+    func set(_ action: @escaping @MainActor @Sendable () -> Void) {
+        lock.lock(); defer { lock.unlock() }
+        self.action = action
+    }
+
+    @MainActor func run() {
+        lock.lock()
+        let action = self.action
+        lock.unlock()
+        action?()
+    }
+}
+
 /// The play rule of one `inSlot` player (D16), kept out of the view so it is tested without a screen: the slot plays when at
 /// least half of it is visible and the app is in front (`exposed`), nothing covers it, it has started (not metered, or tapped)
 /// and it holds the slot turn. While idle it holds no player; the player resumes the settled reel where it was.
@@ -146,6 +164,13 @@ final class ReelsSlotTurn: ObservableObject {
 final class ReelsSlotState: ObservableObject {
     private let turn: ReelsSlotTurn
     private var holderWatch: AnyCancellable?
+    private static var tokens = 0
+
+    /// Names this slot player to the entry's stats: its visit is its own, and ends when this state is released (O50).
+    let owner: Int
+    /// What the entry does when this state is released: ends the visit it owns (set by the slot view). Its own box, because
+    /// `deinit` may read it off the main actor.
+    let teardown = ReelsSlotTeardown()
 
     @Published var exposed = false { didSet { settle() } }
     @Published var covered = false { didSet { settle() } }
@@ -156,6 +181,8 @@ final class ReelsSlotState: ObservableObject {
 
     init(turn: ReelsSlotTurn = .shared) {
         self.turn = turn
+        Self.tokens += 1
+        owner = Self.tokens
         holderWatch = turn.$holder.sink { [weak self] holder in
             guard let self else { return }
             holdsTurn = holder == ObjectIdentifier(self)
@@ -167,11 +194,11 @@ final class ReelsSlotState: ObservableObject {
     /// The last release may run off the main actor (`assumeIsolated` would trap there): give the turn back on it, at once when
     /// already there.
     deinit {
-        let turn = turn, id = ObjectIdentifier(self)
+        let turn = turn, id = ObjectIdentifier(self), teardown = teardown
         if Thread.isMainThread {
-            MainActor.assumeIsolated { turn.release(id) }
+            MainActor.assumeIsolated { turn.release(id); teardown.run() }
         } else {
-            Task { @MainActor in turn.release(id) }
+            Task { @MainActor in turn.release(id); teardown.run() }
         }
     }
 
@@ -268,12 +295,12 @@ struct ReelsInSlotPlayer: View {
 
     /// The entry's numbers run while the slot is composed (even below the fold), as a visit that is no player open; a slot has
     /// no player to close, so it hands no dismiss. A disappearance (a host cover, a tab switch) is idle: the visit stays open
-    /// and ends with the entry (O50).
+    /// (O50). It ends when the host really tears the slot down (the state is released) or the entry ends.
     private var slotHost: ReelsPlayerHost {
         var host = ReelsPlayerHost()
         host.observer = showing.stats
         host.onAction = showing.onAction
-        host.onPlayerAppeared = { [stats = showing.stats] in stats?.slotShown() }
+        host.onPlayerAppeared = { [stats = showing.stats, owner = slot.owner] in stats?.slotShown(owner: owner) }
         host.onSlotActive = { [stats = showing.stats] in stats?.slotActive() }
         return host
     }
@@ -291,6 +318,7 @@ struct ReelsInSlotPlayer: View {
         .background(MediaHostCoverProbe { underPresented = $0 })
         .onChange(of: covered) { slot.covered = $0 }
         .onAppear {
+            slot.teardown.set { [stats = showing.stats, owner = slot.owner] in stats?.slotTornDown(owner: owner) }
             slot.covered = covered
             slot.metered = network.isMetered
         }

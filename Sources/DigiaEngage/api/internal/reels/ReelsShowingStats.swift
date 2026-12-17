@@ -115,9 +115,11 @@ final class ReelsShowingStats: ReelsPlayerObserver {
     private var shown = false
     private var shownAt: Int64?
     private var firstInUseAt: Int64?
+    private var clockStartedByOpen = false
     private var slotComposedAt: Int64?
     private var held: [() -> Void] = []
     private var open = false
+    private var slotOwner: Int?
     private var visit: Visit?
     private var muted: Bool
     private var totalWatchMs: Int64 = 0
@@ -154,19 +156,40 @@ final class ReelsShowingStats: ReelsPlayerObserver {
 
     /// A player open of the showing begins.
     func opened() {
+        clockStartedByOpen = firstInUseAt == nil
         if firstInUseAt == nil { firstInUseAt = clock() }
         open = true
         muted = startMuted
     }
 
+    /// The layer refused to present the player of the open that just began: no player was in use, so a clock that open started
+    /// is forgotten (a clock an earlier open started stays).
+    func openRefused() {
+        if clockStartedByOpen { firstInUseAt = nil }
+        clockStartedByOpen = false
+    }
+
     /// An `inSlot` player is on screen (D16): the showing's numbers run as for an open, but it is no player open. It does not
     /// start the `time_to_complete_ms` clock (``slotActive()`` does): the composition is only the clock's fallback. A slot starts
     /// muted whatever the campaign's `startMuted` says.
-    func slotShown() {
+    ///
+    /// `owner` names the slot player instance showing. A visit still open for a different owner is that owner's, whose slot was
+    /// torn down and put back (a new player): it ends here, so the new player's visit is its own (O50).
+    func slotShown(owner: Int = 0) {
         if slotComposedAt == nil { slotComposedAt = clock() }
+        if open, let current = slotOwner, current != owner { playerClosed() }
+        slotOwner = owner
         guard !open else { return }
         open = true
         muted = true
+    }
+
+    /// The slot player `owner` was torn down for real (its view and state are gone): its visit ends now, not with the entry.
+    /// A no-op when another player has taken the visit over, or the visit ended already.
+    func slotTornDown(owner: Int) {
+        guard slotOwner == owner else { return }
+        slotOwner = nil
+        playerClosed()
     }
 
     /// The `inSlot` player became active for the first time (see ``slotShown()``): the `time_to_complete_ms` clock starts.

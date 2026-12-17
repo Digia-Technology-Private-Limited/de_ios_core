@@ -100,12 +100,6 @@ final class ReelsPlayerModel: ObservableObject {
         host.onSlotActive()
     }
 
-    /// The player left the screen (a cover, a tab switch): the pages report no frame and no play, so the watch time stops, and an
-    /// `inSlot` visit stays open for the same reel (O50); it ends when the entry ends, not with a disappearance.
-    func playerDisappeared() {
-        host.onPlayerDisappeared()
-    }
-
     /// Starts the plan for the settled reel. Called when the player appears.
     func start(services: MediaServices, namespace: String?, slow: any SlowNetworkSource) {
         guard plan == nil, !reels.isEmpty else { return }
@@ -311,10 +305,9 @@ struct ReelsPlayerHost {
     var handoverHeld: () -> Bool = { true }
     /// What the entry's accumulators hear (I9): the visits, the frames, the play state, the seeks and the mute.
     var observer: ReelsPlayerObserver?
-    /// The player is on screen (an `inSlot` player's composition) or left it. An `inSlot` entry opens its showing's numbers on the
-    /// first and has nothing to do on the second: a disappearance is idle, not the end of the visit.
+    /// The player is on screen (an `inSlot` player's composition). An `inSlot` entry opens its showing's numbers on it. A
+    /// disappearance is idle, not the end of the visit: the slot's teardown ends it (``ReelsSlotState``).
     var onPlayerAppeared: () -> Void = {}
-    var onPlayerDisappeared: () -> Void = {}
     /// The `inSlot` player is active (the `time_to_complete_ms` clock starts with the first one).
     var onSlotActive: () -> Void = {}
     /// Playhead and length of a page's video (also what the observer hears).

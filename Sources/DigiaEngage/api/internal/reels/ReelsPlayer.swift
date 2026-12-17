@@ -104,10 +104,7 @@ struct ReelsPlayer: View {
                     model.start(services: services, namespace: campaignKey, slow: slowOverride ?? PathSlowNetworkSource.shared)
                 }
             }
-            .onDisappear {
-                model.stop()
-                model.playerDisappeared()
-            }
+            .onDisappear { model.stop() }
             .onChange(of: layerPlaybackAllowed) { _ in model.setPlaybackAllowed(playbackAllowed) }
             .onChange(of: applicationActive) { _ in model.setPlaybackAllowed(playbackAllowed) }
             .onChange(of: embedded?.active) { active in
