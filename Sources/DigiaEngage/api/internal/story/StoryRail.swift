@@ -397,7 +397,8 @@ struct StoryRail: View {
             fallbackDurationMs: fallbackDurationMs(index),
             onWindowCompleted: { [handoverGate] in if !handoverGate.holding { playback = playback.complete(index: index) } },
             onFailed: { [handoverGate] in if !handoverGate.holding { playback = playback.fail(index: index) } },
-            onSkipped: { [handoverGate] in if !handoverGate.holding { playback = playback.skip(index: index) } }
+            onSkipped: { [handoverGate] in if !handoverGate.holding { playback = playback.skip(index: index) } },
+            holding: { [handoverGate] in handoverGate.holding }
         )
         .frame(width: cardWidth, height: cardHeight)
         .clipped()

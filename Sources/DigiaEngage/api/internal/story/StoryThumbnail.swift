@@ -31,6 +31,9 @@ struct StoryThumbnail: View {
     let onWindowCompleted: @MainActor () -> Void
     let onFailed: @MainActor () -> Void
     let onSkipped: @MainActor () -> Void
+    /// True while the rail holds for a handover: the tapped tile's player now belongs to the page that took it over, so a
+    /// window end neither seeks nor plays it. Off by default (the story rail).
+    var holding: () -> Bool = { false }
 
     var body: some View {
         ZStack {
@@ -45,7 +48,8 @@ struct StoryThumbnail: View {
                     fallbackDurationMs: fallbackDurationMs,
                     onWindowCompleted: onWindowCompleted,
                     onFailed: onFailed,
-                    onSkipped: onSkipped
+                    onSkipped: onSkipped,
+                    holding: holding
                 )
                 // A rail restart starts every card's window again.
                 .id(restartGeneration)
@@ -230,6 +234,7 @@ private struct StoryThumbnailVideo: View {
     let onWindowCompleted: @MainActor () -> Void
     let onFailed: @MainActor () -> Void
     let onSkipped: @MainActor () -> Void
+    let holding: () -> Bool
 
     @State private var driver: Task<Void, Never>?
     @State private var unrecoverable = false
@@ -320,7 +325,7 @@ private struct StoryThumbnailVideo: View {
     }
 
     private func windowEnded() {
-        guard !completed, !gone, let player else { return }
+        guard !completed, !gone, !holding(), let player else { return }
         // A start past the end of a short video: from the top, once.
         if !retriedAtZero, startMs > 0, !startRevalidated {
             retriedAtZero = true

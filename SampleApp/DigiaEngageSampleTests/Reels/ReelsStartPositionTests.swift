@@ -55,5 +55,27 @@ struct ReelsStartPositionTests {
         let firstSeen = trace.first { $0 >= 0 } ?? -1
         #expect(firstSeen < 1_000, "reel 3 starts at 0 on a reopen: first position seen \(firstSeen)")
     }
+
+    // Fails if the tile that is handing its player over still acts on a window end: a one-reel rail repeats its window, and
+    // tapped just before it ends the tile is still mounted while the handover is pending (join + 0.5 s fade), so its driver
+    // would seek the shared player back to 0 under the open player (P4i-r1-02).
+    @Test("a one-reel rail tapped near its window end keeps the page's playhead")
+    func oneReelRailNearWindowEnd() async throws {
+        let rig = try await ReelsInlineHostedRig(style: "canvas", count: 1)
+        defer { rig.tearDown() }
+        _ = try rig.deliver()
+        try await rig.wait("tile 0 plays") { (rig.player(0)?.positionMs ?? 0) > 500 }
+        let first = try #require(rig.player(0).flatMap(rig.layerFrame(of:)))
+        try await rig.wait("tile 0 near its window end", timeout: 10) {
+            let p = rig.player(0)?.positionMs ?? 0
+            return p >= 4_650 && p < 4_900
+        }
+        let before = rig.player(0)?.positionMs ?? -1
+        try TouchSynthesizer.tap(at: CGPoint(x: first.midX, y: first.midY), in: rig.window)
+        _ = try #require(rig.surface.player)
+        let trace = await positions(rig, 0, for: 1.5)
+        let drops = zip(trace, trace.dropFirst()).filter { $0.1 >= 0 && $0.0 - $0.1 > 1_000 }
+        #expect(drops.isEmpty, "the page's playhead never jumps back: \(drops)")
+    }
 }
 }
