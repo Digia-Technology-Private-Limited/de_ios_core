@@ -41,5 +41,24 @@ struct MediaPrefetchTests {
         #expect(starts.first == 0)
         #expect(starts.dropFirst().allSatisfy { $0 >= Self.warmBytes })
     }
+
+    // Fails if the image warm goes to any cache but the one the wrapper draws from (the picture would download twice).
+    @Test("warm then draw an image makes one request")
+    func warmThenDrawImageIsOneRequest() async throws {
+        MediaOrigin.install()
+        defer { MediaOrigin.end() }
+        let image = MediaOrigin.url("warm-image-\(UUID().uuidString).png")
+        MediaOrigin.set(.status(200, solidPNG(.red)), for: image)
+
+        await MediaPrefetch.warm(image.absoluteString, kind: .image)
+        #expect(MediaOrigin.requests(for: image).count == 1)
+
+        let drawn = CallCount()
+        let window = MediaStage.mount(MediaImage(url: image.absoluteString, onSuccess: { drawn.value += 1 }))
+        defer { ComponentTestHost.unmount(window) }
+        #expect(await waitUntilMedia { drawn.value > 0 })
+        try await Task.sleep(nanoseconds: 500_000_000)
+        #expect(MediaOrigin.requests(for: image).count == 1, "the draw read the warmed picture")
+    }
 }
 }

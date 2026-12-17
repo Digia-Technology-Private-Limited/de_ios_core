@@ -22,9 +22,12 @@ enum MediaPrefetch {
             return await warmVideoBytes(url, bytes: bytes, store: services.videoStore)
         case .image:
             DigiaImagePipeline.configureIfNeeded()
+            // The draw's own manager, options and context (the owned cache, the SDK's User-Agent), so the
+            // warmed picture is the entry the wrapper reads: it is not downloaded twice.
+            let load = await MainActor.run { ImageLoad(options: MediaImage.loadOptions, context: MediaImage.loadContext(for: parsed)) }
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                SDWebImageManager.shared.loadImage(
-                    with: parsed, options: [.retryFailed, .scaleDownLargeImages], progress: nil
+                DigiaImagePipeline.imageManager.loadImage(
+                    with: parsed, options: load.options, context: load.context, progress: nil
                 ) { _, _, _, _, _, _ in
                     continuation.resume()
                 }
@@ -36,5 +39,11 @@ enum MediaPrefetch {
             break
         }
         return 0
+    }
+
+    /// The options and context of one image load, handed across the hop to the main actor that owns them.
+    private struct ImageLoad: @unchecked Sendable {
+        let options: SDWebImageOptions
+        let context: [SDWebImageContextOption: Any]
     }
 }
