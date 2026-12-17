@@ -91,7 +91,8 @@ private struct ReelsPlayerLayerContent: View {
                     onDismiss: { [surface, token = showing.token] reason in
                         surface.closePlayer(token: token, reason: reason)
                     },
-                    onHandoverJoined: { [surface, token = showing.token] in surface.handoverJoined(token: token) }),
+                    onHandoverJoined: { [surface, token = showing.token] in surface.handoverJoined(token: token) },
+                    handoverHeld: { [weak showing] in showing?.holdsHandover ?? false }),
                 handedOverIndex: showing.handedOverIndex
             )
             .id(showing.token)

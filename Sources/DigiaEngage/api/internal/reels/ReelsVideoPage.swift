@@ -100,9 +100,10 @@ struct ReelsVideoPage: View {
             playerKey: input.playerKey,
             poolPriority: input.rank,
             showAgain: showAgain,
-            // A reel starts from 0 each time it opens; only the handed-over start page, until it joins, keeps the
-            // playhead the preview or tile left (nil). Nil would resume whatever a parked player of this key last had.
-            startMs: input.resumeHandedOver ? nil : 0,
+            // A reel starts from 0 each time it opens. Nil keeps the playhead a parked player of this key last had: only
+            // the handed-over start page until it joins, and a remount of the settled page that already drew its first
+            // frame in this open (a cover took the view out of the window and back).
+            startMs: (input.resumeHandedOver || input.resumesRemount) ? nil : 0,
             onFirstFrame: {
                 firstFrame = true
                 failed = false

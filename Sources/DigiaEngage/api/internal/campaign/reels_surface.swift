@@ -60,7 +60,7 @@ final class ReelsPlayerShowing {
         handover = handedOver?.handover
     }
 
-    fileprivate var holdsHandover: Bool { handover != nil }
+    var holdsHandover: Bool { handover != nil }
 
     /// Gives the handed-over player's hold back (idempotent): the page has joined it, the open ended, or it never came.
     fileprivate func releaseHandover() {

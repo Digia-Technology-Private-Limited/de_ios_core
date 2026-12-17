@@ -141,5 +141,37 @@ struct ReelsPlayerModelTests {
 
         #expect(model.input(for: 2, namespace: Self.namespace)?.resumeHandedOver == false, "joined: later borrows start at 0")
     }
+    // Fails if the surface's fallback (`ReelsPlayerHost.handoverHeld`) is not read in `input(for:)` (N-r2-1): the page would keep
+    // `resumeHandedOver` after the entry gave the player up.
+    @Test("a handover the entry gave up is no longer resumed")
+    func handoverGivenUpIsNotResumed() {
+        var held = true
+        let reels = (0 ..< 4).map { Reel(id: "r\($0)", videoUrl: "https://cdn.test/\($0).mp4", posterUrl: nil, overlay: nil) }
+        let model = ReelsPlayerModel(
+            reels: reels, startIndex: 2, config: ReelsPlayerConfig(), lowClass: false,
+            host: ReelsPlayerHost(handoverHeld: { held }), handedOverIndex: 2)
+        #expect(model.input(for: 2, namespace: Self.namespace)?.resumeHandedOver == true)
+        held = false
+        #expect(model.input(for: 2, namespace: Self.namespace)?.resumeHandedOver == false)
+    }
+
+    // Fails if `started` is filled for a page that is not the settled one, or not cleared when the pager leaves the page
+    // (`ReelsPlayerModel.callbacks`, `pagerSettled`): a neighbour that drew while parked, or a reel moved back to, would
+    // resume a stale playhead instead of starting at 0 (P4i-r2-01, P4i-r1-01).
+    @Test("only the settled page that drew its first frame resumes on a remount, until it is left")
+    func remountResumesOnlyTheStartedSettledPage() {
+        let model = handoverModel(start: 1, handedOver: nil)
+        func resumes(_ page: Int) -> Bool? { model.input(for: page, namespace: Self.namespace)?.resumesRemount }
+        #expect(resumes(1) == false, "a fresh open starts at 0")
+        model.callbacks(for: 2).onFirstFrame(true)
+        #expect(resumes(2) == false, "a neighbour that drew while parked is not a remount")
+        model.callbacks(for: 1).onFirstFrame(true)
+        #expect(resumes(1) == true, "the settled page that drew keeps its playhead on a remount")
+        model.callbacks(for: 1).onFirstFrame(false)
+        #expect(resumes(1) == true, "its view leaving the window (onDisappear) does not forget it")
+        model.pagerSettled(2)
+        model.pagerSettled(1)
+        #expect(resumes(1) == false, "a page that was left starts at 0 when moved back to")
+    }
 }
 }

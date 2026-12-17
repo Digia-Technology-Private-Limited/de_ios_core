@@ -18,6 +18,10 @@ final class ReelsPlayerState: ObservableObject {
     /// Each page's first-frame state, reported by the page and read at every settle (not remembered from an event
     /// that fired while the page was a neighbour), or the plan keeps waiting on a frame that already drew.
     fileprivate(set) var firstFrames: Set<Int> = []
+    /// The settled page, once it has drawn its first frame in this open and until the pager leaves it: a remount of it
+    /// (a `.fullScreen` cover takes the story layer's view out of the window, a slot leaves it) re-borrows with no start,
+    /// so the reel plays on from its playhead instead of restarting at 0 (the story viewer's rule, `StoryViewer.startMs(for:)`).
+    fileprivate(set) var started: Set<Int> = []
 
     init(anchor: Int) { self.anchor = anchor }
 }
@@ -139,7 +143,11 @@ final class ReelsPlayerModel: ObservableObject {
     func pagerSettled(_ page: Int) {
         let changed = session.settle(page)
         setAnchor(session.index)
-        if changed { drive() }
+        if changed {
+            // The reel that is left goes back to its start the next time it is moved to.
+            state.started.removeAll()
+            drive()
+        }
     }
 
     /// The network class changed since the plan was driven: drive it again.
@@ -167,6 +175,7 @@ final class ReelsPlayerModel: ObservableObject {
                 guard let self else { return }
                 if shown {
                     state.firstFrames.insert(page)
+                    if page == session.index { state.started.insert(page) }
                     session.reelRecovered(page)
                 } else {
                     state.firstFrames.remove(page)
@@ -202,7 +211,8 @@ final class ReelsPlayerModel: ObservableObject {
             playing: page == settled && state.playbackAllowed, muted: session.muted, loop: session.loops(page),
             playerKey: reelsPoolKey(namespace: namespace, index: page),
             releasesHeavy: !mounts && ReelsWindow.releasesHeavyContent(page, anchor: state.anchor),
-            safeInsets: state.safeInsets, resumeHandedOver: page == handedOver && !handoverReported)
+            safeInsets: state.safeInsets, resumeHandedOver: page == handedOver && !handoverReported && host.handoverHeld(),
+            resumesRemount: page == settled && state.started.contains(page))
     }
 }
 
@@ -213,6 +223,9 @@ struct ReelsPlayerHost {
     var onDismiss: (DismissReason) -> Void = { _ in }
     /// The page of a handed-over player joined it: the entry's preview or tile may let go of its hold (P11).
     var onHandoverJoined: () -> Void = {}
+    /// Whether the entry still holds the handed-over player for the page to join. False once the page joined it or the
+    /// entry's 2 s fallback gave it up: the page then starts at 0 like any other (N-r2-1).
+    var handoverHeld: () -> Bool = { true }
     /// Playhead and length of a page's video (the I9 accumulators).
     var onProgress: (_ page: Int, _ positionMs: Int64, _ durationMs: Int64?) -> Void = { _, _, _ in }
     /// Sees every overlay and chrome click before its actions run (the I9 click hook); `page` is the settled one for the chrome.

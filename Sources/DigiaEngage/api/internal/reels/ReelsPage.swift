@@ -31,6 +31,9 @@ struct ReelsPageInput {
     /// page joins it where it is (it opens with no start of its own, so the playhead is kept) and reports it joined
     /// (``ReelsPageCallbacks/onHandedOverJoined``). True only for the page the open started at.
     var resumeHandedOver = false
+    /// The settled page drew its first frame in this open and has not been left since, so a remount of it (the story
+    /// layer's view left the window under a `.fullScreen` cover and came back) keeps the playhead: no start of its own.
+    var resumesRemount = false
 }
 
 /// What a page reports to the player (port of Android `ReelsPageCallbacks`).
