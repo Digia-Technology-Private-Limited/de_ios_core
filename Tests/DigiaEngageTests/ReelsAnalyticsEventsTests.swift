@@ -90,7 +90,7 @@ extension DigiaEngageTests {
         /// What a page does for the player on reel `page`: it becomes the visit, draws, plays.
         private func play(_ stats: ReelsShowingStats, _ page: Int) {
             stats.onVisit(page)
-            stats.onFirstFrame(page, uptimeMs: 120)
+            stats.onFirstFrame(page)
             stats.onPlayingChanged(page, playing: true)
         }
 
@@ -100,11 +100,12 @@ extension DigiaEngageTests {
             CampaignCanvasActionRequest(actions: actions, elementId: element, label: label, isPrimary: primary)
         }
 
-        // Fails if the `direct` showing's events lose their order or properties: Viewed (when the player first draws) then
-        // the held first visit, Step Clicked with the first non-navigation step and the role from `isPrimary`, one Step
-        // Dismissed per visit with the visit's own numbers, and the Experience Dismissed last with the totals; all with one
-        // `impression_id`, `display_style = reels_direct` and 1-based `item_index`.
-        @Test("a direct showing: Viewed, Step Viewed, Step Clicked, Step Dismissed per visit and Experience Dismissed last")
+        // Fails if the `direct` showing's events lose their order or properties (D19): Viewed (when the player first draws) then the
+        // held first Step Viewed, Step Clicked with the first non-navigation step and the role from `isPrimary`, one Step Dismissed
+        // per visit with the visit's own numbers and none of the dropped keys, Completed right after the Step Viewed of the last
+        // unseen reel, and the Experience Dismissed last with `engaged_ms` only; all with one `impression_id`, `display_style =
+        // reels_direct` and 1-based `item_index`.
+        @Test("a direct showing: Viewed, Step Viewed on the first frame, Step Clicked, Completed, Step Dismissed per visit, Dismissed last")
         func directOnTheWire() async throws {
             let sdk = try await makeSdk([reelsJson("direct", count: 3)])
             let delivery = deliver(sdk)
@@ -114,23 +115,24 @@ extension DigiaEngageTests {
             #expect(try await wire(sdk).isEmpty, "nothing of a showing that has not drawn yet")
 
             sdk.reelsSurface.markPlayerShown(token: showing.token)
-            stats.onViewed(0)
             stats.onProgress(0, positionMs: 5_000, durationMs: 10_000)
             sdk.reelsSurface.onPlayerAction(
                 showing, page: 0,
                 request: request([.dismiss, .openUrl("digia-test://x"), .next]))  // dismiss is navigation: the URL is the click
             sdk.reelsSurface.onPlayerAction(showing, page: 0, request: request([.next], primary: false, element: "next"))  // none
-            stats.onVisit(1)
+            play(stats, 1)
+            play(stats, 2)
             sdk.reelsSurface.closePlayer(token: showing.token, reason: .backGesture)
 
             let events = try await wire(sdk)
             #expect(
                 names(events) == [
                     "Digia Experience Viewed", "Digia Step Viewed", "Digia Step Clicked", "Digia Step Dismissed",
+                    "Digia Step Viewed", "Digia Step Dismissed", "Digia Step Viewed", "Digia Experience Completed",
                     "Digia Step Dismissed", "Digia Experience Dismissed",
                 ])
-            #expect(Set(events.map(\.style)) == ["reels_direct"])
             #expect(Set(events.map(\.impressionId)) == [showing.payload.presentationId], "one impression_id for the showing")
+            #expect(Set(events.filter { $0.name != "Digia Experience Completed" }.map(\.style)) == ["reels_direct"])
             #expect(events[0].int("item_total") == 3)
             #expect(events[1].int("item_index") == 1 && events[1].string("reel_id") == "r0")
             let click = events[2]
@@ -139,12 +141,21 @@ extension DigiaEngageTests {
             #expect(click.int("item_index") == 1)
             let first = events[3]
             #expect(first.int("item_index") == 1 && first.int("max_percent") == 50 && first.int("loops") == 0)
-            #expect(first.int("first_frame_ms") == 120 && first.props["muted"] as? Bool == true)
-            #expect(events[4].int("item_index") == 2, "the second visit, which sent no Step Viewed")
-            let end = events[5]
-            #expect(end.string("dismiss_reason") == "back_gesture")
-            #expect(end.int("reels_watched") == 1 && end.int("opens") == 1)
-            #expect(end.props["dwell_ms"] != nil)
+            #expect(first.props["muted"] as? Bool == true)
+            for dropped in ["first_frame_ms", "rebuffer_count", "failure_kind"] {
+                #expect(events.allSatisfy { $0.props[dropped] == nil }, "D19 dropped \(dropped)")
+            }
+            let completed = events[7]
+            #expect(completed.int("item_total") == 3 && completed.props["time_to_complete_ms"] != nil)
+            #expect(completed.props["display_style"] == nil, "as stories: item_total and time_to_complete_ms only")
+            let end = events[9]
+            #expect(end.string("dismiss_reason") == "back_gesture" && end.props["dwell_ms"] != nil)
+            #expect(end.props["display_style"] != nil && end.props["engaged_ms"] != nil)
+            for dropped in ["reels_watched", "total_watch_ms", "opens"] {
+                #expect(end.props[dropped] == nil, "D19 dropped \(dropped)")
+            }
+            let watched = events.filter { $0.name == "Digia Step Dismissed" }.compactMap { $0.int("watch_ms") }.reduce(0, +)
+            #expect(end.int("engaged_ms") == watched, "engaged_ms is the sum of the visits' watch_ms")
             #expect(delivery.outcome == .dismissed(reason: .backGesture, completed: false))
         }
 
@@ -174,25 +185,22 @@ extension DigiaEngageTests {
             #expect(try await wire(sdk).filter { $0.name == "Digia Step Clicked" }.count == 3)
         }
 
-        // Fails if a first reel that fails (a 404) loses its failure kind, or counts as viewed: it sends Step Dismissed with
-        // `failure_kind` and no Step Viewed, and the entry was still shown.
-        @Test("a first reel that fails sends Step Dismissed with its failure kind and no Step Viewed")
+        // Fails if a first reel that fails (a 404) counts as viewed or completes the showing, or loses its Step Dismissed, or the
+        // dropped `failure_kind` is back on the wire: media failures go to `sdk_health` (D19).
+        @Test("a first reel that fails sends Step Dismissed without a failure field, no Step Viewed and no Completed")
         func failedFirstReel() async throws {
-            let sdk = try await makeSdk([reelsJson("direct")])
+            let sdk = try await makeSdk([reelsJson("direct", count: 1)])
             _ = deliver(sdk)
             let showing = try #require(sdk.reelsSurface.player)
             let stats = try #require(showing.stats)
             sdk.reelsSurface.markPlayerShown(token: showing.token)
-            stats.onVisit(0)
-            stats.onFailed(0, kind: "http_4xx")
-            stats.onViewed(0)
+            stats.onVisit(0)  // the reel never draws: the page reports the failure to the session, not to analytics
+            showing.stats?.onPlayingChanged(0, playing: true)
             sdk.reelsSurface.closePlayer(token: showing.token, reason: .userClose)
 
             let events = try await wire(sdk)
             #expect(names(events) == ["Digia Experience Viewed", "Digia Step Dismissed", "Digia Experience Dismissed"])
-            #expect(events[1].string("failure_kind") == "http_4xx")
-            #expect(events[1].int("watch_ms") == 0)
-            #expect(events[2].int("reels_watched") == 0)
+            #expect(events[1].int("watch_ms") == 0 && events[1].props["failure_kind"] == nil)
             #expect(events[2].string("dismiss_reason") == "user_close")
         }
 
@@ -213,9 +221,8 @@ extension DigiaEngageTests {
         }
 
         // Fails if the layer's refusal still waits for the 15 s acceptance watchdog (a `timeout` drop), or sends the open's
-        // click: a `direct` campaign settles as a drop at once; a floating entry's open ends with no `reels_open` and no
-        // open counted (P4i-r1-06).
-        @Test("a player the layer refuses sends no click, counts no open, and settles a direct campaign at once")
+        // click: a `direct` campaign settles as a drop at once; a floating entry's open ends with no `reels_open` (P4i-r1-06).
+        @Test("a player the layer refuses sends no click and settles a direct campaign at once")
         func refusedPresent() async throws {
             let direct = try await makeSdk([reelsJson("direct")])
             let delivery = deliver(direct)
@@ -241,13 +248,12 @@ extension DigiaEngageTests {
 
             let events = try await wire(floating)
             #expect(names(events) == ["Digia Experience Viewed", "Digia Experience Dismissed"], "no reels_open, no step events")
-            #expect(events[1].int("opens") == 0)
         }
 
-        // Fails if a floating entry's events lose `reels_floating`, `reels_open` is sent before the layer presents (or at all
-        // for a refused open), the second open stops counting, a player close sends an Experience Dismissed (only the floater's
-        // end does, with the floater's own wire reason), or the Step Dismissed of the visit in progress is lost.
-        @Test("a floating showing: Viewed with the floater, reels_open once presented, opens counted, the floater's end last")
+        // Fails if a floating entry's events lose `reels_floating`, `reels_open` is sent before the layer presents, a player close
+        // sends an Experience Dismissed (only the floater's end does, with the floater's own wire reason), the Step Dismissed of
+        // the visit in progress is lost, or Completed is sent with a reel of the three never viewed.
+        @Test("a floating showing: Viewed with the floater, reels_open once presented, the floater's end last")
         func floatingOnTheWire() async throws {
             let sdk = try await makeSdk([reelsJson("floating", count: 3)])
             _ = deliver(sdk)
@@ -261,7 +267,6 @@ extension DigiaEngageTests {
             sdk.reelsSurface.playerPresented(token: first.token)  // a recreate reports again: still one click
             let stats = try #require(first.stats)
             play(stats, 1)
-            stats.onViewed(1)
             sdk.reelsSurface.closePlayer(token: first.token, reason: .userClose)
             #expect(!(try await wire(sdk)).contains { $0.name == "Digia Experience Dismissed" }, "closing the player is not the end of the entry")
 
@@ -275,15 +280,15 @@ extension DigiaEngageTests {
             #expect(
                 names(events) == [
                     "Digia Experience Viewed", "Digia Experience Clicked", "Digia Step Viewed", "Digia Step Dismissed",
-                    "Digia Experience Clicked", "Digia Step Dismissed", "Digia Experience Dismissed",
+                    "Digia Experience Clicked", "Digia Step Viewed", "Digia Step Dismissed", "Digia Experience Dismissed",
                 ])
             #expect(Set(events.map(\.style)) == ["reels_floating"])
             #expect(Set(events.map(\.impressionId)).count == 1, "one impression_id across both opens")
             #expect(events[1].string("element_id") == "reels_open" && events[1].int("item_index") == 2)
             #expect(events[1].string("reel_id") == "r1")
             #expect(events[4].int("item_index") == 1)
-            #expect(events[6].string("dismiss_reason") == "user_close")
-            #expect(events[6].int("opens") == 2 && events[6].int("reels_watched") == 1)
+            #expect(events[7].string("dismiss_reason") == "user_close")
+            #expect(events[7].props["engaged_ms"] != nil && events[7].props["opens"] == nil)
         }
 
         // Fails if an inline canvas card's events lose `reels_canvas` and the slot key, the Viewed is sent twice for one slot
@@ -308,14 +313,13 @@ extension DigiaEngageTests {
             #expect(events[0].string("slot_key") == "home_slot" && events[0].int("item_total") == 3)
             #expect(events[1].int("item_index") == 3)
             #expect(events[2].string("dismiss_reason") == "cancelled")
-            #expect(events[2].int("opens") == 1)
             #expect(sdk.reelsSurface.player == nil)
         }
 
-        // Fails if the in-slot player counts an open, sends `reels_open`, or lets the slot's visit start from anything but its
-        // own composition: `opens` is 0, the visit's Step Dismissed comes with the removal, and an overlay tap in the slot is a
-        // Step Clicked and marks the CEP.
-        @Test("an in-slot showing: Viewed reels_in_slot, steps of the slot's visit, opens 0 and no reels_open")
+        // Fails if the in-slot player sends `reels_open`, loses Completed (every entry type completes, the slot too), or lets the
+        // slot's visit start from anything but its own composition: the visit's Step Dismissed comes with the removal, and an
+        // overlay tap in the slot is a Step Clicked and marks the CEP.
+        @Test("an in-slot showing: Viewed reels_in_slot, the steps of the slot's visits, Completed, no reels_open")
         func inSlotOnTheWire() async throws {
             let sdk = try await makeSdk([reelsJson("inline", count: 3, style: "inSlot")])
             let delivery = deliver(sdk)
@@ -325,28 +329,28 @@ extension DigiaEngageTests {
             stats.slotShown()
             play(stats, 0)
             sdk.inlineReporter.reportSlotFirstRender(payload)
-            stats.onViewed(0)
             slot.onAction(0, request([.openUrl("digia-test://s")]))
-            stats.onVisit(1)
+            play(stats, 1)
+            play(stats, 2)
             sdk.inlineController.dismissCampaign("home_slot")
 
             let events = try await wire(sdk)
             #expect(
                 names(events) == [
                     "Digia Experience Viewed", "Digia Step Viewed", "Digia Step Clicked", "Digia Step Dismissed",
+                    "Digia Step Viewed", "Digia Step Dismissed", "Digia Step Viewed", "Digia Experience Completed",
                     "Digia Step Dismissed", "Digia Experience Dismissed",
                 ])
-            #expect(Set(events.map(\.style)) == ["reels_in_slot"])
-            #expect(events.last?.int("opens") == 0)
+            #expect(Set(events.filter { $0.name != "Digia Experience Completed" }.map(\.style)) == ["reels_in_slot"])
             #expect(!events.contains { $0.string("element_id") == "reels_open" })
             #expect(delivery.signals.contains { if case .clicked = $0 { true } else { false } })
         }
 
         // Fails if a recreate, a scene change or a size change (the renderer's second composition of the same open, the page
-        // announcing the same visit again) counts as a new showing: no second Viewed, no second open, no second visit.
+        // announcing the same visit and frame again) counts as a new showing: no second Viewed, Step Viewed or Completed.
         @Test("the same open reported again is the same showing")
-        func redeliveredShowing() async throws {
-            let sdk = try await makeSdk([reelsJson("direct")])
+        func redeliveredOpen() async throws {
+            let sdk = try await makeSdk([reelsJson("direct", count: 1)])
             _ = deliver(sdk)
             let showing = try #require(sdk.reelsSurface.player)
             let stats = try #require(showing.stats)
@@ -358,8 +362,32 @@ extension DigiaEngageTests {
             sdk.reelsSurface.closePlayer(token: showing.token, reason: .userClose)
 
             let events = try await wire(sdk)
-            #expect(names(events) == ["Digia Experience Viewed", "Digia Step Dismissed", "Digia Experience Dismissed"])
-            #expect(events[2].int("opens") == 1)
+            #expect(
+                names(events) == [
+                    "Digia Experience Viewed", "Digia Step Viewed", "Digia Experience Completed", "Digia Step Dismissed",
+                    "Digia Experience Dismissed",
+                ])
+        }
+
+        // Fails if a delivery of the same campaign after the first showing ended carries the first one's numbers: a redelivered
+        // showing starts fresh (its own accumulator, its own Completed, its own impression_id).
+        @Test("a redelivered showing starts fresh and completes again")
+        func redeliveredShowingIsFresh() async throws {
+            let sdk = try await makeSdk([reelsJson("direct", count: 1)])
+            var impressions: [String?] = []
+            for cep in ["cep-1", "cep-2"] {
+                _ = deliver(sdk, cep)
+                let showing = try #require(sdk.reelsSurface.player)
+                impressions.append(showing.payload.presentationId)
+                sdk.reelsSurface.markPlayerShown(token: showing.token)
+                play(try #require(showing.stats), 0)
+                sdk.reelsSurface.closePlayer(token: showing.token, reason: .userClose)
+            }
+
+            let events = try await wire(sdk)
+            #expect(events.filter { $0.name == "Digia Experience Completed" }.count == 2)
+            #expect(Set(impressions).count == 2)
+            #expect(Set(events.map(\.impressionId)) == Set(impressions))
         }
     }
 }

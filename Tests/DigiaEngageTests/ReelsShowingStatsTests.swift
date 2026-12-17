@@ -3,19 +3,21 @@ import Testing
 @testable import DigiaEngage
 
 /// The rules of the per-visit accumulator and of the showing's totals (reels plan §2.4, I9; port of Android
-/// `ReelsShowingStatsTest`): what counts as watch time, a loop, a rebuffer and a click, and when `first_frame_ms` and
-/// `failure_kind` go out. Pure state over a fake clock; each test names the line of ``ReelsShowingStats`` whose change fails it.
+/// `ReelsShowingStatsTest`): what counts as watch time, a loop, a view, the completion and a click. Pure state over a fake clock; each test names the line of ``ReelsShowingStats`` whose change fails it.
 @MainActor
 @Suite("Reels showing stats", .tags(.unit))
 final class ReelsShowingStatsTests {
     private var now: Int64 = 0
     private var sent: [EngageAnalyticsEvent] = []
 
-    private func stats(startMuted: Bool = true, shown: Bool = true) -> ReelsShowingStats {
+    private var completions = 0
+
+    private func stats(startMuted: Bool = true, shown: Bool = true, itemTotal: Int = 3) -> ReelsShowingStats {
         let s = ReelsShowingStats(
-            displayStyle: "reels_direct", itemTotal: 3,
+            displayStyle: "reels_direct", itemTotal: itemTotal,
             reelIdOf: { (0...2).contains($0) ? "r\($0)" : nil }, startMuted: startMuted,
-            clock: { [unowned self] in now }, send: { [unowned self] in sent.append($0) })
+            clock: { [unowned self] in now }, send: { [unowned self] in sent.append($0) },
+            onCompleted: { [unowned self] in completions += 1 })
         s.opened()
         if shown { s.markShown() }
         return s
@@ -23,10 +25,10 @@ final class ReelsShowingStatsTests {
 
     private func at(_ ms: Int64) { now = ms }
 
-    /// Reel `page` becomes the page, draws its first frame 120 ms after the open, and plays: what a page does.
+    /// Reel `page` becomes the page, draws its first frame, and plays: what a page does.
     private func play(_ s: ReelsShowingStats, _ page: Int) {
         s.onVisit(page)
-        s.onFirstFrame(page, uptimeMs: 120)
+        s.onFirstFrame(page)
         s.onPlayingChanged(page, playing: true)
     }
 
@@ -39,7 +41,7 @@ final class ReelsShowingStatsTests {
     func watchTime() {
         let s = stats()
         at(0); s.onVisit(0); s.onPlayingChanged(0, playing: true)
-        at(500); s.onFirstFrame(0, uptimeMs: 500)  // 500 ms of spinner: not watching yet
+        at(500); s.onFirstFrame(0)  // 500 ms of spinner: not watching yet
         at(2_500); s.onPlayingChanged(0, playing: false)  // 2 000 ms watched, then a tap pauses
         at(9_000); s.onPlayingChanged(0, playing: true)  // 6 500 ms paused
         at(10_000); s.onPlayingChanged(0, playing: false)  // 1 000 ms more, then the app goes to the background
@@ -127,12 +129,12 @@ final class ReelsShowingStatsTests {
     }
 
     // Fails if an image (progress = elapsed of its duration, never a drop) does not read 100 once its duration has elapsed, or
-    // reports a loop or a rebuffer: the image numbers are the same rules over the same hooks (D17).
-    @Test("an image visit reads max percent 100, no loops and no rebuffers")
+    // reports a loop: the image numbers are the same rules over the same hooks (D17).
+    @Test("an image visit reads max percent 100 and no loops")
     func imageNumbers() {
         let s = stats()
-        at(0); s.onVisit(0); s.onFirstFrame(0, uptimeMs: 30); s.onPlayingChanged(0, playing: true)
-        s.onFirstFrame(0, uptimeMs: 4_000)  // an image page reports it drawn again every time it comes back
+        at(0); s.onVisit(0); s.onFirstFrame(0); s.onPlayingChanged(0, playing: true)
+        s.onFirstFrame(0)  // an image page reports it drawn again every time it comes back
         for step in stride(from: Int64(0), through: 3_000, by: 100) { s.onProgress(0, positionMs: step, durationMs: 3_000) }
         at(2_900); s.onPlayingChanged(0, playing: false)  // the gate drops it part-way through the move
         s.onVisit(1)
@@ -140,13 +142,12 @@ final class ReelsShowingStatsTests {
         let d = dismissals[0]
         #expect(d.maxPercent == 100)
         #expect(d.loops == 0)
-        #expect(d.rebufferCount == 0)
         #expect(d.watchMs == 2_900)
-        #expect(d.firstFrameMs == 30, "the first draw is the one that counts, not a re-report")
+        #expect(viewed.count == 1, "its first draw is its Step Viewed, a re-report is not another")
     }
 
     // Fails if a visit starts from the counters of the one before (the per-visit rule, O7): the second visit of reel 0 has its own
-    // watch time and loops, and no first_frame_ms again.
+    // watch time and loops.
     @Test("every counter starts over with a visit")
     func perVisit() {
         let s = stats()
@@ -161,58 +162,9 @@ final class ReelsShowingStatsTests {
         let (first, middle, second) = (dismissals[0], dismissals[1], dismissals[2])
         #expect(first.watchMs == 3_000)
         #expect(first.loops == 1)
-        #expect(first.firstFrameMs == 120)
         #expect(middle.watchMs == 0, "reel 1 was never playing")
         #expect(second.watchMs == 2_000, "only the second visit's 2 s")
         #expect(second.loops == 0)
-        #expect(second.firstFrameMs == nil)
-    }
-
-    // Fails if first_frame_ms or failure_kind go out on every dismissal instead of once per reel per showing, or are lost when the
-    // value is only known after the first visit ended: the reel is left before its frame, then draws as a neighbour.
-    @Test("first frame ms and failure kind go out once, on the first dismissal after they are known")
-    func onceFields() {
-        let s = stats()
-        s.onVisit(0)  // reel 0 is left with no frame yet
-        s.onVisit(1)
-        s.onFirstFrame(0, uptimeMs: 900)  // reel 0 draws behind the page
-        s.onFailed(1, kind: "http_4xx")
-        s.onVisit(0)
-        s.onVisit(1)  // reel 0's second visit; reel 1 failed during its first
-        s.onVisit(0)
-        s.onVisit(2)
-
-        let seen = dismissals.map { "\($0.reelId ?? "-"):\($0.firstFrameMs.map(String.init) ?? "-"):\($0.failureKind ?? "-")" }
-        #expect(seen == ["r0:-:-", "r1:-:http_4xx", "r0:900:-", "r1:-:-", "r0:-:-"])
-    }
-
-    // Fails if a failure with no value (the engine gives none for a decoder-busy) is sent as an empty kind.
-    @Test("a failure with no kind sends no failure kind")
-    func failureWithoutKind() {
-        let s = stats()
-        s.onVisit(0); s.onFailed(0, kind: nil); s.onVisit(1)
-
-        #expect(dismissals.first?.failureKind == nil)
-    }
-
-    // Fails if a stall counts while paused, before the first frame, or right after a seek (the seek trap), or if a stall that goes
-    // on counts again when reported twice: only a stall that starts while the reel plays counts.
-    @Test("rebuffers count the stalls of a playing reel, not those of a seek, a pause or the start")
-    func rebuffers() {
-        let s = stats()
-        at(0); s.onVisit(0); s.onPlayingChanged(0, playing: true)
-        s.onStall(0, stalled: true); s.onStall(0, stalled: false)  // before the first frame: startup, not a rebuffer
-        at(100); s.onFirstFrame(0, uptimeMs: 100)
-        at(5_000); s.onStall(0, stalled: true); s.onStall(0, stalled: true); s.onStall(0, stalled: false)  // one
-        at(6_000); s.onSeek(0)
-        at(6_500); s.onStall(0, stalled: true); s.onStall(0, stalled: false)  // the seek's own buffering
-        at(9_000); s.onPlayingChanged(0, playing: false)
-        s.onStall(0, stalled: true); s.onStall(0, stalled: false)  // buffering while paused
-        at(9_500); s.onPlayingChanged(0, playing: true)
-        at(20_000); s.onStall(0, stalled: true); s.onStall(0, stalled: false)  // two
-        s.onVisit(1)
-
-        #expect(dismissals.first?.rebufferCount == 2)
     }
 
     // Fails if the final mute is not the one at the end of the visit, or a new open does not start from `startMuted`.
@@ -227,8 +179,8 @@ final class ReelsShowingStatsTests {
     }
 
     // Fails if a slot showing's mute starts from the campaign's `startMuted` (`slotShown`): an `inSlot` player always starts muted
-    // (D16a-r2-06), and no player open is counted.
-    @Test("a slot showing starts muted whatever the campaign says and counts no open")
+    // (D16a-r2-06).
+    @Test("a slot showing starts muted whatever the campaign says")
     func slotShowing() {
         let s = ReelsShowingStats(
             displayStyle: "reels_in_slot", itemTotal: 3, reelIdOf: { "r\($0)" }, startMuted: false,
@@ -239,59 +191,105 @@ final class ReelsShowingStatsTests {
         s.onVisit(1)
 
         #expect(dismissals.first?.muted == true)
-        #expect(s.finish()?.opens == 0)
     }
 
-    // Fails if reels_watched counts visits instead of distinct reels, if total_watch_ms is not the sum of the visits, or if opens
-    // does not count every open of the showing (a player closed and opened again).
-    @Test("the totals are distinct viewed reels, the sum of the visits and every open")
-    func totals() {
+    // Fails if engaged_ms is not the sum of the visits' watch time over every open of the showing (a player closed and opened
+    // again), or counts a visit more than once.
+    @Test("the engaged time is the sum of the visits over every open")
+    func engaged() {
         let s = stats()
-        at(0); play(s, 0); s.onViewed(0)
-        at(2_000); s.onVisit(1); s.onFirstFrame(1, uptimeMs: 50); s.onPlayingChanged(1, playing: true); s.onViewed(1)
-        at(3_000); s.onVisit(0); s.onViewed(0)  // reel 0 again: still one reel
+        at(0); play(s, 0)
+        at(2_000); s.onVisit(1); s.onFirstFrame(1); s.onPlayingChanged(1, playing: true)
+        at(3_000); s.onVisit(0)  // reel 0 again
         at(4_000); s.playerClosed()
         s.opened()
-        at(5_000); s.onVisit(2); s.onFirstFrame(2, uptimeMs: 40); s.onPlayingChanged(2, playing: true)  // never viewed
+        at(5_000); s.onVisit(2); s.onFirstFrame(2); s.onPlayingChanged(2, playing: true)
         at(5_500)
 
-        let totals = s.finish()
-
-        #expect(totals?.reelsWatched == 2)
-        #expect(totals?.opens == 2)
         let summed: Int64 = 2_000 + 1_000 + 1_000 + 500
-        #expect(totals?.totalWatchMs == summed)
-        #expect(viewed.count == 3, "one Step Viewed per visit")
+        #expect(s.finish()?.engagedMs == summed)
     }
 
-    // Fails if a visit sends Step Viewed twice, or for a reel whose frame is not on screen (a reel that never drew, or lost its
-    // frame), or from a page that is not the visit's.
-    @Test("step viewed goes once per visit and only with a frame on screen")
+    // Fails if a visit sends Step Viewed twice, or before the reel has a frame on screen (a reel that never drew), or on a page
+    // that is not the visit's, or not at all for a neighbour that drew before it became the page (D19: the first frame is the
+    // view, no 1 s rule).
+    @Test("step viewed goes on the first frame, once per visit, for the visit's page only")
     func stepViewed() {
         let s = stats()
         s.onVisit(0)
-        s.onViewed(0)  // no frame yet
-        s.onFirstFrame(0, uptimeMs: 10)
-        s.onViewed(1)  // not the visit's page
-        s.onViewed(0); s.onViewed(0)
-        s.onFrameLost(0)
-        s.onVisit(1)
-
+        #expect(viewed.isEmpty, "no frame yet")
+        s.onFirstFrame(0)
+        #expect(viewed.count == 1, "the first frame is the view")
+        s.onFirstFrame(1)  // a neighbour draws behind the page
+        s.onFirstFrame(0); s.onFrameLost(0); s.onFirstFrame(0)  // the frame goes and comes back: the same visit
         #expect(viewed.count == 1)
-        #expect(viewed.first?.reelId == "r0")
+        s.onVisit(1)  // reel 1 drew as a neighbour: viewed as its visit begins
+        s.onVisit(0)  // a new visit of reel 0: viewed again
+
+        #expect(viewed.map(\.reelId) == ["r0", "r1", "r0"])
         #expect(viewed.first?.itemIndex == 1, "item_index is 1-based, as stories")
         #expect(viewed.first?.itemTotal == 3)
     }
 
-    // Fails if a reel that never drew (failed or left) sends a Step Viewed, or a failed one loses its Step Dismissed with the kind.
-    @Test("a reel that never drew sends Step Dismissed with its failure kind and no Step Viewed")
+    // Fails if a reel that never drew (it failed, or was left first) sends a Step Viewed, or loses its Step Dismissed.
+    @Test("a reel that never drew sends Step Dismissed and no Step Viewed")
     func neverDrew() {
         let s = stats()
-        s.onVisit(0); s.onFailed(0, kind: "http_4xx"); s.onViewed(0); s.onVisit(1)
+        s.onVisit(0); s.onVisit(1)
 
         #expect(viewed.isEmpty)
-        #expect(dismissals.first?.failureKind == "http_4xx")
+        #expect(dismissals.count == 1)
         #expect(dismissals.first?.watchMs == 0)
+    }
+
+    // Fails if Completed goes before the last unseen reel's first Step Viewed, more than once for a showing (a swipe back to a
+    // seen reel, a second open), in any order but not for the same reel twice, or does not feed the frequency's completion.
+    @Test("completed goes once, with the Step Viewed of the last unseen reel, in any order")
+    func completed() {
+        let s = stats()
+        at(1_000); s.markShown()  // `stats()` marked it shown at 0 already: no change
+        at(0); play(s, 2)
+        s.onVisit(0); s.onFirstFrame(0)
+        s.onVisit(2)  // seen already: not a new reel
+        #expect(sent.filter { $0 is ReelsEvent.Completed }.isEmpty, "two of three")
+        at(4_000)
+        s.onFirstFrame(1); s.onVisit(1)
+
+        let completed = sent.compactMap { $0 as? ReelsEvent.Completed }
+        #expect(completed.count == 1)
+        #expect(completed.first?.itemTotal == 3)
+        #expect(completed.first?.timeToCompleteMs == 4_000, "from the showing's Experience Viewed")
+        #expect(sent.last is ReelsEvent.Completed && sent.dropLast().last is ReelsEvent.StepViewed, "right after its Step Viewed")
+        #expect(completions == 1)
+
+        s.onVisit(0); s.onVisit(1); s.playerClosed(); s.opened(); play(s, 0); play(s, 1)
+        #expect(sent.filter { $0 is ReelsEvent.Completed }.count == 1, "not again after a swipe back or a second open")
+        #expect(completions == 1)
+    }
+
+    // Fails if a failed first reel, a reel left unseen, or an unviewed reel counts toward Completed, or Completed is sent for a
+    // campaign with a reel never viewed.
+    @Test("a reel that fails before drawing does not count toward completed")
+    func failedReelIsNotViewed() {
+        let s = stats(itemTotal: 2)
+        s.onVisit(0); s.onFirstFrame(0)
+        s.onVisit(1)  // reel 1 never drew (it failed)
+        s.onVisit(0)
+
+        #expect(sent.filter { $0 is ReelsEvent.Completed }.isEmpty)
+        #expect(completions == 0)
+    }
+
+    // Fails if a one-reel campaign never completes, or Completed waits for the showing to be shown after it is.
+    @Test("a showing held until shown completes when it is shown, after its Step Viewed")
+    func completedHeldUntilShown() {
+        let s = stats(shown: false, itemTotal: 1)
+        play(s, 0)
+        #expect(sent.isEmpty && completions == 0, "nothing of a showing that has not displayed")
+        s.markShown()
+
+        #expect(sent.map(\.eventName) == ["Digia Step Viewed", "Digia Experience Completed"])
+        #expect(completions == 1)
     }
 
     // Fails if events of a showing that never displayed (a `direct` player the renderer never composed) reach analytics, or the
@@ -319,7 +317,7 @@ final class ReelsShowingStatsTests {
         play(s, 0)
         s.playerClosed()
         sent.removeAll()
-        s.onVisit(1); s.onFirstFrame(1, uptimeMs: 5); s.onPlayingChanged(1, playing: true); s.onViewed(1)
+        s.onVisit(1); s.onFirstFrame(1); s.onPlayingChanged(1, playing: true)
         s.playerClosed()
         #expect(sent.isEmpty)
 

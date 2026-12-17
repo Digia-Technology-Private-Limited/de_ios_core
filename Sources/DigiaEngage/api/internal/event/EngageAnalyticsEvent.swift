@@ -939,7 +939,7 @@ enum ReelsEvent {
         }
     }
 
-    /// One visit to a reel, once its first frame has been on screen for 1 s.
+    /// One visit to a reel, when its first frame is drawn (an image: its first draw), once per visit (D19: no 1 s rule).
     struct StepViewed: EngageAnalyticsEvent {
         let displayStyle: String
         let itemIndex: Int
@@ -974,9 +974,8 @@ enum ReelsEvent {
         }
     }
 
-    /// The end of one visit to a reel. Every counter is that visit's own (the per-visit rule); `firstFrameMs` and
-    /// `failureKind` ride on the first dismissal after they are known and are nil on every later one; `maxPercent` is nil
-    /// when the length is unknown.
+    /// The end of one visit to a reel (D19). Every counter is that visit's own (the per-visit rule); `maxPercent` is nil when
+    /// the length is unknown. A reel that never drew still sends it, with no watch time.
     struct StepDismissed: EngageAnalyticsEvent {
         let displayStyle: String
         let itemIndex: Int
@@ -984,35 +983,42 @@ enum ReelsEvent {
         let watchMs: Int64
         let maxPercent: Int?
         let loops: Int
-        let firstFrameMs: Int64?
-        let rebufferCount: Int
         let muted: Bool
-        let failureKind: String?
 
         var eventName: String { "Digia Step Dismissed" }
         var properties: [String: Any] {
             nonNull([
                 ("display_style", displayStyle), ("item_index", itemIndex), ("reel_id", reelId), ("watch_ms", watchMs),
-                ("max_percent", maxPercent), ("loops", loops), ("first_frame_ms", firstFrameMs),
-                ("rebuffer_count", rebufferCount), ("muted", muted), ("failure_kind", failureKind),
+                ("max_percent", maxPercent), ("loops", loops), ("muted", muted),
             ])
         }
     }
 
-    /// The showing ends: the player closes (`direct`), or the entry is removed (`floating`, inline).
+    /// Every reel of the campaign has had a `Step Viewed` in this showing (D19): once per showing, in any order. As stories'
+    /// `Completed` it carries only `item_total` and `time_to_complete_ms` (from the showing's `Experience Viewed`).
+    struct Completed: EngageAnalyticsEvent {
+        let itemTotal: Int
+        var timeToCompleteMs: Int64?
+
+        var eventName: String { "Digia Experience Completed" }
+        var properties: [String: Any] {
+            nonNull([("time_to_complete_ms", timeToCompleteMs), ("item_total", itemTotal)])
+        }
+    }
+
+    /// The showing ends: the player closes (`direct`), or the entry is removed (`floating`, inline). `engagedMs` is the sum of
+    /// the visits' `watch_ms` over the showing (D19).
     struct Dismissed: EngageAnalyticsEvent {
         let displayStyle: String
         let dismissReason: String
         var dwellMs: Int64?
-        let reelsWatched: Int
-        let totalWatchMs: Int64
-        let opens: Int
+        let engagedMs: Int64
 
         var eventName: String { "Digia Experience Dismissed" }
         var properties: [String: Any] {
             nonNull([
                 ("display_style", displayStyle), ("dismiss_reason", dismissReason), ("dwell_ms", dwellMs),
-                ("reels_watched", reelsWatched), ("total_watch_ms", totalWatchMs), ("opens", opens),
+                ("engaged_ms", engagedMs),
             ])
         }
     }

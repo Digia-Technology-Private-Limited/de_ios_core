@@ -55,19 +55,7 @@ final class ReelsPlayerModel: ObservableObject {
     private var campaignKey: String?
     /// What the accumulators hear (I9), nil for a player with no entry (the pager's tests).
     private let observer: ReelsPlayerObserver?
-    /// Milliseconds on a monotonic clock: `first_frame_ms` is measured with it from the open of the player.
-    private let clock: () -> Int64
-    private let openedAtMs: Int64
-    /// When an `inSlot` player first became active: its `first_frame_ms` is measured from here, not from its composition (D16).
-    private var activeSinceMs: Int64?
     private var muteWatch: AnyCancellable?
-    /// The 1 s view rule of the settled reel's first frame (D8): runs while the frame is on screen and the player may play, and
-    /// starts over when either stops. `viewPage` is the reel it was started for; a finished task stays so it is not started again.
-    private var viewTask: Task<Void, Never>?
-    private var viewPage: Int?
-
-    /// How long a first frame must stay on screen for `Step Viewed` (D8). Tests shorten it.
-    nonisolated(unsafe) static var viewAfterNanoseconds: UInt64 = reelsViewAfterMs * 1_000_000
 
     private struct DriveKey: Equatable {
         let settled: Int
@@ -77,16 +65,13 @@ final class ReelsPlayerModel: ObservableObject {
 
     init(
         reels: [Reel], startIndex: Int, config: ReelsPlayerConfig, lowClass: Bool = ReelsWindow.isLowClass,
-        host: ReelsPlayerHost = ReelsPlayerHost(), handedOverIndex: Int? = nil, embedded: Bool = false,
-        clock: @escaping () -> Int64 = reelsUptimeMs
+        host: ReelsPlayerHost = ReelsPlayerHost(), handedOverIndex: Int? = nil, embedded: Bool = false
     ) {
         self.embedded = embedded
         self.reels = reels
         self.lowClass = lowClass
         self.host = host
-        self.clock = clock
         observer = host.observer
-        openedAtMs = host.openedAtMs ?? clock()
         showSeekBar = config.showSeekBar
         session = ReelsSession(count: reels.count, startIndex: startIndex, config: config)
         state = ReelsPlayerState(anchor: session.index)
@@ -109,13 +94,7 @@ final class ReelsPlayerModel: ObservableObject {
 
     /// The player left the screen: the entry's numbers stop (an `inSlot` player's visit ends with its composition).
     func playerDisappeared() {
-        cancelViewTimer()
         host.onPlayerDisappeared()
-    }
-
-    /// An `inSlot` player became active (it plays now): the first time starts its `first_frame_ms` clock.
-    func markActive() {
-        if activeSinceMs == nil { activeSinceMs = clock() }
     }
 
     /// Starts the plan for the settled reel. Called when the player appears.
@@ -168,7 +147,6 @@ final class ReelsPlayerModel: ObservableObject {
         // A slot has no player to close: its overlay's `Action.dismiss` does nothing (D16).
         guard !closed, !embedded else { return }
         closed = true
-        cancelViewTimer()
         host.onDismiss(reason)
     }
 
@@ -205,10 +183,7 @@ final class ReelsPlayerModel: ObservableObject {
     }
 
     func setPlaybackAllowed(_ allowed: Bool) {
-        if state.playbackAllowed != allowed {
-            state.playbackAllowed = allowed
-            refreshViewTimer()
-        }
+        if state.playbackAllowed != allowed { state.playbackAllowed = allowed }
     }
 
     func setSafeInsets(_ insets: EdgeInsets) {
@@ -232,37 +207,7 @@ final class ReelsPlayerModel: ObservableObject {
             // A page swiped to that already drew its first frame while parked will not fire it again: it resumes on a remount.
             if state.firstFrames.contains(session.index) { state.started.insert(session.index) }
             drive()
-            refreshViewTimer()
         }
-    }
-
-    // MARK: The 1 s view rule
-
-    /// Runs the 1 s of `Step Viewed` for the settled reel while its first frame is on screen and the player may play (an idle
-    /// slot, the background and a cover stop it, and it starts over when they end), and stops it otherwise. A reel that already
-    /// ran it for this stretch is left alone.
-    private func refreshViewTimer() {
-        guard let observer else { return }
-        let page = session.index
-        guard !closed, state.playbackAllowed, state.firstFrames.contains(page) else {
-            cancelViewTimer()
-            return
-        }
-        guard viewPage != page || viewTask == nil else { return }
-        viewTask?.cancel()
-        viewPage = page
-        let delay = Self.viewAfterNanoseconds
-        viewTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: delay)
-            guard !Task.isCancelled, let self, self.viewPage == page else { return }
-            observer.onViewed(page)
-        }
-    }
-
-    private func cancelViewTimer() {
-        viewTask?.cancel()
-        viewTask = nil
-        viewPage = nil
     }
 
     /// The network class changed since the plan was driven: drive it again.
@@ -292,21 +237,17 @@ final class ReelsPlayerModel: ObservableObject {
                     state.firstFrames.insert(page)
                     if page == session.index { state.started.insert(page) }
                     session.reelRecovered(page)
-                    observer?.onFirstFrame(page, uptimeMs: clock() - (activeSinceMs ?? openedAtMs))
+                    observer?.onFirstFrame(page)
                 } else {
                     state.firstFrames.remove(page)
                     observer?.onFrameLost(page)
                 }
-                if page == session.index {
-                    drive()
-                    refreshViewTimer()
-                }
+                if page == session.index { drive() }
             },
             onEnded: { [weak self] in self?.session.reelEnded(page) },
-            onFailed: { [weak self] kind in
+            onFailed: { [weak self] _ in
                 guard let self else { return }
                 session.reelFailed(page)
-                observer?.onFailed(page, kind: kind)
                 if page == session.index { drive() }
             },
             onMutedByOther: { [weak self] in self?.session.mutedByOther(page) },
@@ -318,7 +259,6 @@ final class ReelsPlayerModel: ObservableObject {
             },
             onHandedOverJoined: { [weak self] in self?.handoverJoined() },
             onPlayingChanged: { [weak self] playing in self?.observer?.onPlayingChanged(page, playing: playing) },
-            onStall: { [weak self] stalled in self?.observer?.onStall(page, stalled: stalled) },
             onSeek: { [weak self] in self?.observer?.onSeek(page) })
     }
 
@@ -362,9 +302,6 @@ struct ReelsPlayerHost {
     var handoverHeld: () -> Bool = { true }
     /// What the entry's accumulators hear (I9): the visits, the frames, the play state, the stalls, the seeks and the mute.
     var observer: ReelsPlayerObserver?
-    /// When the open began (`first_frame_ms` is measured from here, also after a size change or a scene change): nil takes the
-    /// moment the player is built.
-    var openedAtMs: Int64?
     /// The player is on screen (an `inSlot` player's composition) or left it: the entry's showing starts or ends its visit.
     var onPlayerAppeared: () -> Void = {}
     var onPlayerDisappeared: () -> Void = {}
@@ -383,5 +320,5 @@ struct ReelsPlayerHost {
     }
 }
 
-/// Milliseconds on the monotonic clock `first_frame_ms` and the visit's watch time are measured with.
+/// Milliseconds on the monotonic clock the visit's watch time and `time_to_complete_ms` are measured with.
 func reelsUptimeMs() -> Int64 { Int64(ProcessInfo.processInfo.systemUptime * 1000) }

@@ -100,7 +100,6 @@ struct ReelsPlayer: View {
                 if let embedded { model.setEmbedded(started: embedded.started, tap: embedded.tap) }
                 model.playerAppeared()
                 if embedded?.active ?? true {
-                    model.markActive()
                     model.start(services: services, namespace: campaignKey, slow: slowOverride ?? PathSlowNetworkSource.shared)
                 }
             }
@@ -114,7 +113,6 @@ struct ReelsPlayer: View {
                 guard let active else { return }
                 model.setPlaybackAllowed(active)
                 if active {
-                    model.markActive()
                     model.start(services: services, namespace: campaignKey, slow: slowOverride ?? PathSlowNetworkSource.shared)
                 } else {
                     model.releasePlayers()

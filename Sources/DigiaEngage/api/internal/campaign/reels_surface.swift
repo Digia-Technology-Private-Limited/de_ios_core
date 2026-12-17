@@ -41,8 +41,6 @@ final class ReelsPlayerShowing {
     fileprivate(set) var shownReported = false
     /// The numbers of the entry's showing (I9), shared by every open of it; nil when the entry has no snapshot.
     let stats: ReelsShowingStats?
-    /// When the player opened (`reelsUptimeMs`): `first_frame_ms` is measured from here, also after a size change.
-    let openedAtMs: Int64 = reelsUptimeMs()
     /// The entry's click (`reels_open`) this open owes, sent once the layer has presented it; nil for `direct` (no entry) and for
     /// an entry with no snapshot.
     fileprivate let opened: ReelsEvent.Opened?
@@ -118,7 +116,8 @@ struct ReelsHandedOver {
 /// `Experience Viewed`: `direct` when the player first draws (``markPlayerShown(token:)``, the renderer's first composition),
 /// `floating` with its floater (``reportFloatingShown(_:)``), inline with its slot (``reportInlineShown(_:)``); the CEP is shown
 /// with it. `Experience Clicked` (`reels_open`) goes with every open the layer presented (``playerPresented(token:)``), never for
-/// a refused present (``playerRefused(token:cause:)``) or an `inSlot` entry. `Experience Dismissed` goes with the end of the
+/// a refused present (``playerRefused(token:cause:)``) or an `inSlot` entry. `Step Viewed` goes with a reel's first frame and
+/// `Experience Completed` once every reel has had one (D19). `Experience Dismissed` goes with the end of the
 /// showing: a `direct` close (``closePlayer(token:reason:)``) only if the player was shown, the floater's end, the slot's removal
 /// (``onInlineEnded(_:reason:)``). A player close of a floating or inline entry ends only the visit in progress.
 ///
@@ -269,7 +268,11 @@ final class ReelsSurface: ObservableObject, CampaignSurface {
                     displayStyle: style, itemTotal: config.reels.count,
                     reelIdOf: { config.reels.indices.contains($0) ? config.reels[$0].id : nil },
                     startMuted: config.player.startMuted, clock: reelsUptimeMs,
-                    send: { [weak sdk] event in sdk?.events.toDigia(event, payload: payload) })
+                    send: { [weak sdk] event in sdk?.events.toDigia(event, payload: payload) },
+                    // "Stop after completed" (D19): the same call stories and guides feed.
+                    onCompleted: { [weak sdk] in
+                        sdk?.surfaceContext.recordCompleted(campaignKey: payload.campaignKey, cepCampaignId: payload.cepCampaignId)
+                    })
             }
         }
         entries[key] = Entry(payload: payload, campaign: campaign, stats: stats, displayStyle: style)
@@ -415,7 +418,6 @@ final class ReelsSurface: ObservableObject, CampaignSurface {
         log.w(
             "Reels player not shown — \(cause)", campaign: showing.payload.campaignKey, stage: .render,
             reason: TimelineReason.storyPresentFailed, extras: ["cause": cause])
-        if !showing.direct { showing.stats?.openRefused() }
         close(showing, reason: .cancelled)
         if showing.direct {
             sdk.coordinator.drop(showing.payload, reason: .error, detail: "the reels player could not be presented (\(cause))")
@@ -481,9 +483,7 @@ final class ReelsSurface: ObservableObject, CampaignSurface {
 
     private func dismissedOf(_ stats: ReelsShowingStats?, style: String?, reason: String, dwellMs: Int64?) -> EngageAnalyticsEvent? {
         guard let style, let totals = stats?.finish() else { return nil }
-        return ReelsEvent.Dismissed(
-            displayStyle: style, dismissReason: reason, dwellMs: dwellMs, reelsWatched: totals.reelsWatched,
-            totalWatchMs: totals.totalWatchMs, opens: totals.opens)
+        return ReelsEvent.Dismissed(displayStyle: style, dismissReason: reason, dwellMs: dwellMs, engagedMs: totals.engagedMs)
     }
 
     /// A tap on an overlay or chrome element of reel `page` in `showing`'s player. A tap whose every step is navigation is not a

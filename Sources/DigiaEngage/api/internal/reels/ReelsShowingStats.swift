@@ -1,11 +1,5 @@
 import Foundation
 
-/// How long a reel's first frame must have been on screen for the reel to count as viewed (owner, D8).
-let reelsViewAfterMs: UInt64 = 1_000
-
-/// A rebuffer that starts this soon after a seek is the seek's own buffering, not a stall of the reel (the seek trap).
-let reelsSeekStallGuardMs: Int64 = 2_000
-
 /// How near the end of a reel the last read before a wrap must be for the wrap to count as a loop. A restart from the middle
 /// (a remount, a recovery after a failure) is no loop.
 let reelsLoopEndToleranceMs: Int64 = 200
@@ -21,21 +15,14 @@ let reelsLoopEndToleranceMs: Int64 = 200
 protocol ReelsPlayerObserver: AnyObject {
     /// `page` became the reel on screen (the open's start page too): the visit of the reel before it ends.
     func onVisit(_ page: Int)
-    /// `page`'s video drew its first frame (an image page: the picture drew), `uptimeMs` after the open of the player (a slot:
-    /// after it first became active). An image page reports it again every time it comes back on screen.
-    func onFirstFrame(_ page: Int, uptimeMs: Int64)
+    /// `page`'s video drew its first frame (an image page: the picture drew). That is its `Step Viewed` when it is the visit's
+    /// page (D19). An image page reports it again every time it comes back on screen.
+    func onFirstFrame(_ page: Int)
     /// `page` has no frame on screen any more (its player went, or the page unmounted).
     func onFrameLost(_ page: Int)
-    /// `page`'s first frame has been on screen for ``reelsViewAfterMs``.
-    func onViewed(_ page: Int)
-    /// `page` failed for good; `kind` is the P5 `failure_kind`, nil when the engine gives none.
-    func onFailed(_ page: Int, kind: String?)
     /// Whether `page` is playing now.
     func onPlayingChanged(_ page: Int, playing: Bool)
-    /// `page`'s video ran out of data (`stalled`) or got it again.
-    func onStall(_ page: Int, stalled: Bool)
-    /// The playhead of `page` was moved by the person (a scrub): neither a loop, nor watch time, nor a rebuffer. Sent before the
-    /// player's own seek.
+    /// The playhead of `page` was moved by the person (a scrub): neither a loop nor watch time. Sent before the player's own seek.
     func onSeek(_ page: Int)
     /// Playhead and length of `page` (see ``ReelsPageCallbacks/onProgress``).
     func onProgress(_ page: Int, positionMs: Int64, durationMs: Int64?)
@@ -45,12 +32,9 @@ protocol ReelsPlayerObserver: AnyObject {
 
 extension ReelsPlayerObserver {
     func onVisit(_ page: Int) {}
-    func onFirstFrame(_ page: Int, uptimeMs: Int64) {}
+    func onFirstFrame(_ page: Int) {}
     func onFrameLost(_ page: Int) {}
-    func onViewed(_ page: Int) {}
-    func onFailed(_ page: Int, kind: String?) {}
     func onPlayingChanged(_ page: Int, playing: Bool) {}
-    func onStall(_ page: Int, stalled: Bool) {}
     func onSeek(_ page: Int) {}
     func onProgress(_ page: Int, positionMs: Int64, durationMs: Int64?) {}
     func onMuted(_ muted: Bool) {}
@@ -67,11 +51,9 @@ func firstReelsClickAction(_ actions: [EngageAction]) -> EngageAction? {
     }
 }
 
-/// The counters a showing hands to `Experience Dismissed`.
+/// What a showing hands to `Experience Dismissed`: the sum of its visits' `watch_ms` (D19).
 struct ReelsShowingTotals: Equatable {
-    let reelsWatched: Int
-    let totalWatchMs: Int64
-    let opens: Int
+    let engagedMs: Int64
 }
 
 /// The numbers of one showing of a reels entry, kept across every open and close of its player (reels plan §2.4, I9; Android
@@ -79,18 +61,22 @@ struct ReelsShowingTotals: Equatable {
 /// injected `clock` (milliseconds), so the rules are testable without a screen; events leave through `send`.
 ///
 /// **One visit** is the time between a reel becoming the page and the person leaving it (a swipe, `next`/`previous`, the close).
-/// `Step Dismissed` carries that visit's own `watch_ms`, `max_percent`, `loops` and `rebuffer_count`; `first_frame_ms` and
-/// `failure_kind` ride once per reel per showing, on the first `Step Dismissed` after the value is known.
+/// `Step Viewed` goes out when the visit's reel has a frame on screen (its first frame: D19 dropped the 1 s rule), once per visit;
+/// `Step Dismissed` carries that visit's own `watch_ms`, `max_percent` and `loops`, and the mute at its end. A reel that never drew
+/// sends its `Step Dismissed` and no `Step Viewed`.
+///
+/// **Completed:** once per showing, when every reel has had a `Step Viewed` at least once, in any order (D19), with the time since
+/// the showing's `Experience Viewed` (``markShown()``); `onCompleted` runs with it, where the surface feeds the frequency's "stop
+/// after completed".
 ///
 /// **Watch time** runs only while the reel is playing (not held by a tap, a long press or a scrub, not in the background, not
 /// covered, not a page the pager is leaving) and its first frame is on screen. **A loop** is the playhead wrapping from the end
 /// back to the start while the reel plays: a drop of at least half the length with no seek, from a read within
 /// ``reelsLoopEndToleranceMs`` of the end, so a backward scrub and a restart from the middle are no loop; a wrap sets `max_percent`
-/// to 100. **A rebuffer** is a stall that starts while the reel plays after its first frame, and not within
-/// ``reelsSeekStallGuardMs`` of a seek.
+/// to 100.
 ///
 /// An image reel reports through the same hooks (its picture drawing is the first frame, its timer is the playhead), so its
-/// numbers are the same rules: `max_percent` 100 once the duration has elapsed, `loops` 0, `rebuffer_count` 0.
+/// numbers are the same rules: `max_percent` 100 once the duration has elapsed, `loops` 0.
 ///
 /// Events sent before ``markShown()`` (a `direct` player the renderer has not composed yet) wait for it and are dropped when the
 /// showing ends first: nothing of a showing that never displayed reaches analytics.
@@ -108,9 +94,6 @@ final class ReelsShowingStats: ReelsPlayerObserver {
         var maxPercent: Int?
         var lastPositionMs: Int64?
         var loops = 0
-        var rebuffers = 0
-        var stalled = false
-        var lastSeekAt: Int64?
         var seekPending = false
 
         init(page: Int) { self.page = page }
@@ -122,28 +105,25 @@ final class ReelsShowingStats: ReelsPlayerObserver {
     private let startMuted: Bool
     private let clock: () -> Int64
     private let send: (EngageAnalyticsEvent) -> Void
+    private let onCompleted: () -> Void
 
     private var shown = false
-    private var held: [EngageAnalyticsEvent] = []
+    private var shownAt: Int64?
+    private var held: [() -> Void] = []
     private var open = false
     private var visit: Visit?
     private var muted: Bool
-    private var opens = 0
     private var totalWatchMs: Int64 = 0
     private var cepClicked = false
+    private var completed = false
 
     private var viewedReels: Set<Int> = []
     private var framesOn: Set<Int> = []
     private var playingPages: Set<Int> = []
-    private var stalledPages: Set<Int> = []
-    private var firstFrameMs: [Int: Int64] = [:]
-    private var firstFrameSent: Set<Int> = []
-    private var failureKinds: [Int: String] = [:]
-    private var failureSent: Set<Int> = []
 
     init(
         displayStyle: String, itemTotal: Int, reelIdOf: @escaping (Int) -> String?, startMuted: Bool,
-        clock: @escaping () -> Int64, send: @escaping (EngageAnalyticsEvent) -> Void
+        clock: @escaping () -> Int64, send: @escaping (EngageAnalyticsEvent) -> Void, onCompleted: @escaping () -> Void = {}
     ) {
         self.displayStyle = displayStyle
         self.itemTotal = itemTotal
@@ -151,6 +131,7 @@ final class ReelsShowingStats: ReelsPlayerObserver {
         self.startMuted = startMuted
         self.clock = clock
         self.send = send
+        self.onCompleted = onCompleted
         muted = startMuted
     }
 
@@ -158,31 +139,24 @@ final class ReelsShowingStats: ReelsPlayerObserver {
     func markShown() {
         guard !shown else { return }
         shown = true
+        shownAt = clock()
         let waiting = held
         held.removeAll()
-        waiting.forEach(send)
+        waiting.forEach { $0() }
     }
 
     /// A player open of the showing begins.
     func opened() {
         open = true
-        opens += 1
         muted = startMuted
     }
 
-    /// An `inSlot` player is on screen (D16): the showing's numbers run as for an open, but it is no player open, so `opens` does
-    /// not count it. A slot starts muted whatever the campaign's `startMuted` says.
+    /// An `inSlot` player is on screen (D16): the showing's numbers run as for an open, but it is no player open. A slot starts
+    /// muted whatever the campaign's `startMuted` says.
     func slotShown() {
         guard !open else { return }
         open = true
         muted = true
-    }
-
-    /// The open that ``opened()`` counted was refused by the layer: no player ever showed, so it is no open of the showing.
-    func openRefused() {
-        guard open else { return }
-        open = false
-        opens = max(opens - 1, 0)
     }
 
     /// The player closed: the visit in progress ends. The showing goes on (the entry may open it again).
@@ -192,7 +166,6 @@ final class ReelsShowingStats: ReelsPlayerObserver {
         open = false
         framesOn.removeAll()
         playingPages.removeAll()
-        stalledPages.removeAll()
     }
 
     /// The showing ends: the visit ends and the totals are final. Nil when the showing never displayed.
@@ -202,7 +175,7 @@ final class ReelsShowingStats: ReelsPlayerObserver {
             held.removeAll()
             return nil
         }
-        return ReelsShowingTotals(reelsWatched: viewedReels.count, totalWatchMs: totalWatchMs, opens: opens)
+        return ReelsShowingTotals(engagedMs: totalWatchMs)
     }
 
     /// Whether the CEP's "clicked" is still to be marked: the first primary tap of the showing, once.
@@ -212,7 +185,11 @@ final class ReelsShowingStats: ReelsPlayerObserver {
     }
 
     private func emit(_ event: EngageAnalyticsEvent) {
-        if shown { send(event) } else { held.append(event) }
+        emit { [send] in send(event) }
+    }
+
+    private func emit(_ action: @escaping () -> Void) {
+        if shown { action() } else { held.append(action) }
     }
 
     // MARK: The player's hooks
@@ -223,18 +200,19 @@ final class ReelsShowingStats: ReelsPlayerObserver {
         let next = Visit(page: page)
         next.playing = playingPages.contains(page)
         next.frameOn = framesOn.contains(page)
-        next.stalled = stalledPages.contains(page)
         visit = next
         refreshWatching(next, now: clock())
+        // A neighbour that drew before it became the page is viewed as the visit begins.
+        if next.frameOn { markViewed(next) }
     }
 
-    func onFirstFrame(_ page: Int, uptimeMs: Int64) {
+    func onFirstFrame(_ page: Int) {
         guard open else { return }
         framesOn.insert(page)
-        if firstFrameMs[page] == nil { firstFrameMs[page] = max(uptimeMs, 0) }
         if let current = visit, current.page == page {
             current.frameOn = true
             refreshWatching(current, now: clock())
+            markViewed(current)
         }
     }
 
@@ -246,17 +224,6 @@ final class ReelsShowingStats: ReelsPlayerObserver {
         }
     }
 
-    func onViewed(_ page: Int) {
-        guard open, let current = visit, current.page == page, current.frameOn, !current.viewed else { return }
-        current.viewed = true
-        viewedReels.insert(page)
-        emit(ReelsEvent.StepViewed(displayStyle: displayStyle, itemIndex: page + 1, itemTotal: itemTotal, reelId: reelIdOf(page)))
-    }
-
-    func onFailed(_ page: Int, kind: String?) {
-        if open, let kind { failureKinds[page] = kind }
-    }
-
     func onPlayingChanged(_ page: Int, playing: Bool) {
         guard open else { return }
         if playing { playingPages.insert(page) } else { playingPages.remove(page) }
@@ -266,21 +233,8 @@ final class ReelsShowingStats: ReelsPlayerObserver {
         }
     }
 
-    func onStall(_ page: Int, stalled: Bool) {
-        guard open else { return }
-        if stalled { stalledPages.insert(page) } else { stalledPages.remove(page) }
-        guard let current = visit, current.page == page else { return }
-        if stalled, !current.stalled {
-            let now = clock()
-            let seekedRecently = current.lastSeekAt.map { now - $0 < reelsSeekStallGuardMs } ?? false
-            if current.playing, current.frameOn, !seekedRecently { current.rebuffers += 1 }
-        }
-        current.stalled = stalled
-    }
-
     func onSeek(_ page: Int) {
         guard open, let current = visit, current.page == page else { return }
-        current.lastSeekAt = clock()
         current.seekPending = true
     }
 
@@ -342,12 +296,26 @@ final class ReelsShowingStats: ReelsPlayerObserver {
         refreshWatching(ended, now: clock())
         totalWatchMs += ended.watchMs
         let page = ended.page
-        let frameMs = firstFrameMs[page].flatMap { firstFrameSent.insert(page).inserted ? $0 : nil }
-        let failure = failureKinds[page].flatMap { failureSent.insert(page).inserted ? $0 : nil }
         emit(
             ReelsEvent.StepDismissed(
                 displayStyle: displayStyle, itemIndex: page + 1, reelId: reelIdOf(page), watchMs: ended.watchMs,
-                maxPercent: ended.maxPercent, loops: ended.loops, firstFrameMs: frameMs, rebufferCount: ended.rebuffers,
-                muted: muted, failureKind: failure))
+                maxPercent: ended.maxPercent, loops: ended.loops, muted: muted))
+    }
+
+    /// The visit's reel has a frame on screen: its `Step Viewed`, once per visit; and the showing's `Completed` when this was the
+    /// last reel not yet viewed.
+    private func markViewed(_ visit: Visit) {
+        guard !visit.viewed else { return }
+        visit.viewed = true
+        let page = visit.page
+        viewedReels.insert(page)
+        emit(ReelsEvent.StepViewed(displayStyle: displayStyle, itemIndex: page + 1, itemTotal: itemTotal, reelId: reelIdOf(page)))
+        if !completed, itemTotal > 0, viewedReels.count >= itemTotal {
+            completed = true
+            emit { [self] in
+                send(ReelsEvent.Completed(itemTotal: itemTotal, timeToCompleteMs: max(clock() - (shownAt ?? clock()), 0)))
+                onCompleted()
+            }
+        }
     }
 }

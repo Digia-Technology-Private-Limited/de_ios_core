@@ -66,8 +66,6 @@ struct ReelsPageCallbacks {
     /// cover and a drag past the point where the next reel takes over all say no. Reported at every change, `false` when the page
     /// leaves; it may toggle often.
     var onPlayingChanged: (_ playing: Bool) -> Void = { _ in }
-    /// The page's video ran out of data (`stalled`) or got it again (I9).
-    var onStall: (_ stalled: Bool) -> Void = { _ in }
     /// The person moved the playhead (a scrub move, its release, VoiceOver's adjust): sent before the player's own seek, so
     /// the accumulators can tell it from a loop, a stall and watch time (I9).
     var onSeek: () -> Void = {}

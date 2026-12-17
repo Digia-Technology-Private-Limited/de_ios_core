@@ -93,7 +93,7 @@ private struct ReelsPlayerLayerContent: View {
                     },
                     onHandoverJoined: { [surface, token = showing.token] in surface.handoverJoined(token: token) },
                     handoverHeld: { [weak showing] in showing?.holdsHandover ?? false },
-                    observer: showing.stats, openedAtMs: showing.openedAtMs,
+                    observer: showing.stats,
                     onAction: { [surface, weak showing] page, request in
                         if let showing { surface.onPlayerAction(showing, page: page, request: request) }
                     }),
