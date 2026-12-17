@@ -89,33 +89,6 @@ func mediaFailureCause(videoFailure: VideoFailure) -> String? {
     }
 }
 
-/// The `failure_kind` analytics value of a failed showing (reels plan P5), the same on both stacks: an
-/// HTTP 4xx is `http_4xx`, a 5xx `http_5xx`, an unusable URL `invalid_url`, a decode failure `decode`,
-/// and `network` is any other failure (an HTTP status outside 400–599, or a load error the engine gives
-/// up on without a status). Decoder-busy never reaches a failure callback and has no value. Separate
-/// from `mediaFailureCause`, whose health causes it does not change.
-func mediaFailureKind(of failure: VideoShowingFailure) -> String? {
-    switch failure {
-    case .invalidURL: "invalid_url"
-    case let .player(cause):
-        switch cause {
-        case let .http(status):
-            switch status {
-            case 400..<500: "http_4xx"
-            case 500..<600: "http_5xx"
-            default: "network"
-            }
-        case .decode: "decode"
-        case .network: "network"
-        case .decoderBusy: nil
-        // A failure kind added in a later engine has no analytics value yet.
-        @unknown default: nil
-        }
-    // Likewise for a showing failure added in a later engine.
-    @unknown default: nil
-    }
-}
-
 /// Loads a remote Lottie or dotLottie file through the session's HTTP cache.
 /// On failure, returns the health cause from the download's HTTP status.
 func loadLottieSource(_ url: URL) async -> (source: LottieAnimationSource?, failureCause: String?) {

@@ -35,7 +35,6 @@ struct ReelsVideoPage: View {
     @StateObject private var gate = ReelsPlayGate()
     @State private var firstFrame = false
     @State private var failed = false
-    @State private var failure = FailureKindBox()
     /// Held, never observed by the page: only the bar redraws on a tick.
     @State private var progress = ReelsProgress()
     @State private var durationMs: Int64?
@@ -123,12 +122,11 @@ struct ReelsVideoPage: View {
                 callbacks.onFirstFrame(false)
             },
             onEnded: callbacks.onEnded,
-            onFailure: { [failure] in
+            onFailure: {
                 failed = true
-                callbacks.onFailed(failure.kind)
+                callbacks.onFailed(nil)
                 if input.resumeHandedOver { callbacks.onHandedOverJoined() }
             },
-            onFailureKind: { [failure] in failure.kind = $0 },
             usesNegativeCache: true,
             // The failure is this page's own look: the poster and the label.
             showFailedBox: false,
@@ -213,7 +211,7 @@ struct ReelsVideoPage: View {
                 if first { gate.scrub(true) }
                 progress.scrubFraction = last ? nil : fraction
                 let target = seekTargetMs(fraction: fraction, durationMs: durationMs ?? 0)
-                // Before the player's own seek, so it is no loop, no rebuffer and no watch jump (I9).
+                // Before the player's own seek, so it is no loop and no watch jump (I9).
                 callbacks.onSeek()
                 services.videoPool.heldPlayer(for: input.playerKey)?.seek(toMillis: target)
                 progress.positionMs = target

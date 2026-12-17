@@ -50,7 +50,7 @@ struct ReelsPageCallbacks {
     let onFirstFrame: (_ shown: Bool) -> Void
     /// A reel that does not loop reached its end.
     let onEnded: () -> Void
-    /// The video failed for good; `kind` is the P5 `failure_kind` value, nil when the engine gives none.
+    /// The reel failed for good; `kind` is an image's P5 `failure_kind` value, nil for a video (which has none).
     let onFailed: (_ kind: String?) -> Void
     /// The engine took this page's sound away.
     let onMutedByOther: () -> Void
@@ -67,7 +67,7 @@ struct ReelsPageCallbacks {
     /// leaves; it may toggle often.
     var onPlayingChanged: (_ playing: Bool) -> Void = { _ in }
     /// The person moved the playhead (a scrub move, its release, VoiceOver's adjust): sent before the player's own seek, so
-    /// the accumulators can tell it from a loop, a stall and watch time (I9).
+    /// the accumulators can tell it from a loop and from watch time (I9).
     var onSeek: () -> Void = {}
 }
 
@@ -90,7 +90,6 @@ struct DefaultReelsPage: View {
     var overlay: ((Reel) -> AnyView)?
 
     @Environment(\.mediaServices) private var services
-    @State private var failure = FailureKindBox()
 
     var body: some View {
         let poster = input.reel.posterUrl ?? input.reel.poster?.url
@@ -113,8 +112,7 @@ struct DefaultReelsPage: View {
                     },
                     onLost: { callbacks.onFirstFrame(false) },
                     onEnded: callbacks.onEnded,
-                    onFailure: { [failure] in callbacks.onFailed(failure.kind) },
-                    onFailureKind: { [failure] in failure.kind = $0 },
+                    onFailure: { callbacks.onFailed(nil) },
                     usesNegativeCache: true,
                     onMutedByOther: callbacks.onMutedByOther
                 )
@@ -133,9 +131,4 @@ struct DefaultReelsPage: View {
             player.seek(toMillis: 0)
         }
     }
-}
-
-/// The `failure_kind` of the last failure, handed from `onFailureKind` to `onFailure` (called in that order).
-final class FailureKindBox {
-    var kind: String?
 }
