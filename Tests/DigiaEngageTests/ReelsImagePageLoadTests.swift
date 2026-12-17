@@ -143,6 +143,24 @@ struct ReelsImagePageLoadTests {
         #expect(MediaOrigin.requests(for: url).count == 1, "fails from the session's cache, with no request")
     }
 
+    // Fails if the status of the real loader's error never reaches the page's cache decision (I11-r1-03): a 429 would be kept.
+    @Test("a 429 reports `http_4xx` and is not remembered; a 404 is")
+    func rateLimitedIsNotRemembered() async throws {
+        MediaOrigin.install()
+        ReelsImageNegativeCache.reset()
+        defer { MediaOrigin.end(); ReelsImageNegativeCache.reset() }
+        for (name, status, remembered) in [("busy.png", 429, false), ("gone.png", 404, true)] {
+            let url = MediaOrigin.url(name)
+            MediaOrigin.set(.status(status, Data()), for: url)
+            let reports = Reports()
+            let window = mount(Input(input(url.absoluteString)), reports)
+            defer { ComponentTestHost.unmount(window) }
+            #expect(await waitUntilMedia { !reports.failed.isEmpty })
+            #expect(reports.failed == ["http_4xx"], Comment(rawValue: "\(status)"))
+            #expect(ReelsImageNegativeCache.contains(url.absoluteString) == remembered, Comment(rawValue: "\(status)"))
+        }
+    }
+
     // Fails if offline is a failure of the reel (a label, a `failure_kind`), if it is not asked for again when a real change comes
     // and when the timer is due, or if the timer starts before the picture has drawn. The loader is the real one; its transport
     // answers `NSURLErrorNotConnectedToInternet`, then the network is back.

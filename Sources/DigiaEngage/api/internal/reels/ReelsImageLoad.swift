@@ -96,10 +96,15 @@ struct ReelsImageRetry {
 }
 
 /// The 4xx image links of this process (O43): a link the server answered with a 4xx is not asked for again in the same
-/// session, on any page, as a video's is not (PRD §6). Only a 4xx: a 5xx or a transport failure may heal.
+/// session, on any page, as a video's is not (PRD §6). Only a 4xx: a 5xx or a transport failure may heal, and 408, 429 and 416
+/// are 4xx that may heal too (the video engine keeps none of the three).
 @MainActor
 enum ReelsImageNegativeCache {
     private static var links = Set<String>()
+    private static let transient: Set<Int> = [408, 429, 416]
+
+    /// Whether a `http_4xx` failure with `status` (nil: unknown) is kept for the session.
+    static func remembers(status: Int?) -> Bool { status.map { !transient.contains($0) } ?? true }
 
     static func contains(_ url: String) -> Bool { links.contains(url) }
     static func record(_ url: String) { links.insert(url) }
@@ -191,9 +196,10 @@ final class ReelsImageLoad: ObservableObject {
         retry.drew()
     }
 
-    /// The picture failed with `kind` (the P5 `failure_kind` value). `url` is cached for the session when the server said 4xx.
+    /// The picture failed with `kind` (the P5 `failure_kind` value) and, for a download, `status`. `url` is cached for the session
+    /// when the server said 4xx, other than 408, 429 and 416.
     /// A `network` failure is not a failure of the reel: nothing is reported, and it is asked for again.
-    func didFail(kind: String, url: String) {
+    func didFail(kind: String, url: String, status: Int? = nil) {
         guard failedKind == nil else { return }
         if kind == "network" {
             drawn = false
@@ -202,7 +208,7 @@ final class ReelsImageLoad: ObservableObject {
             schedule(afterMs: retry.failed(nowMs: tuning.nowMs()))
             return
         }
-        if kind == "http_4xx" { ReelsImageNegativeCache.record(url) }
+        if kind == "http_4xx", ReelsImageNegativeCache.remembers(status: status) { ReelsImageNegativeCache.record(url) }
         failForGood(kind)
     }
 

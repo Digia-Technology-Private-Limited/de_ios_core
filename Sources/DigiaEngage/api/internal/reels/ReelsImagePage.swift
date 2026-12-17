@@ -26,6 +26,8 @@ struct ReelsImagePage: View {
     @StateObject private var load = ReelsImageLoad()
     /// Held, never observed: the elapsed time changes every tick and nothing draws it.
     @State private var clock = ReelsImageClock()
+    /// The HTTP status of the last failure, handed from `onFailureStatus` to `onFailureKind` (called in that order).
+    @State private var failureStatus = ReelsImageFailureStatus()
     /// The spinner shows once the load has taken 400 ms; it stays up across the attempts of one load.
     @State private var spinnerDue = false
 
@@ -43,7 +45,8 @@ struct ReelsImagePage: View {
                     MediaImage(
                         url: url, fit: reel.fit.toMediaFit,
                         onSuccess: { load.didDraw() },
-                        onFailureKind: { load.didFail(kind: $0, url: url) }
+                        onFailureKind: { load.didFail(kind: $0, url: url, status: failureStatus.status) },
+                        onFailureStatus: { failureStatus.status = $0 }
                     )
                     .id(load.attempt)
                     .accessibilityIdentifier("ReelImage")
@@ -152,4 +155,9 @@ struct ReelsImagePage: View {
 /// An image page's elapsed time. A class, so keeping it never redraws the page.
 final class ReelsImageClock {
     var elapsedMs: Int64 = 0
+}
+
+/// The HTTP status of an image page's last failed download.
+final class ReelsImageFailureStatus {
+    var status: Int?
 }

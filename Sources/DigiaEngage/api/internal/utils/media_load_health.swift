@@ -46,6 +46,14 @@ func mediaFailureCause(imageError: Error) -> String? {
     }
 }
 
+/// The HTTP status the image loader's error carries, nil for any other failure.
+func mediaFailureHTTPStatus(imageError: Error) -> Int? {
+    let error = imageError as NSError
+    guard error.domain == SDWebImageErrorDomain,
+          SDWebImageError.Code(rawValue: error.code) == .invalidDownloadStatusCode else { return nil }
+    return error.userInfo[SDWebImageErrorDownloadStatusCodeKey] as? Int
+}
+
 /// The `failure_kind` analytics value of a failed picture (reels plan P5), from the image loader's error, the same values as a
 /// video's: a 4xx status is `http_4xx`, a 5xx `http_5xx`, an unusable URL `invalid_url`, bytes that are not a picture (also
 /// a 2xx the loader could not read) `decode`, and `network` is every other failure: the loader's own errors are all of its

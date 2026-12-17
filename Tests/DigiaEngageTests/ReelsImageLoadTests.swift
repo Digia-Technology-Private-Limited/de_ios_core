@@ -237,6 +237,22 @@ struct ReelsImageLoadTests {
         #expect(watch.stops == 1)
     }
 
+    // Fails if every 4xx is remembered: a CDN's 429 (or 408, 416) during a burst would show the label for the rest of the session
+    // (I11-r1-03); the video engine keeps none of the three. The kind stays `http_4xx` either way.
+    @Test("a 404 is remembered for the session, a 429, 408 and 416 are not; all are `http_4xx`")
+    func transientFourXXIsNotRemembered() {
+        for (status, remembered) in [(404, true), (410, true), (429, false), (408, false), (416, false)] {
+            let watch = FakeWatch()
+            let load = begun(watch, under: wifi)
+            let url = "https://cdn.test/status-\(status).jpg"
+            var reported: [String] = []
+            load.onFailedForGood = { reported.append($0) }
+            load.didFail(kind: "http_4xx", url: url, status: status)
+            #expect(reported == ["http_4xx"], Comment(rawValue: "\(status)"))
+            #expect(ReelsImageNegativeCache.contains(url) == remembered, Comment(rawValue: "\(status)"))
+        }
+    }
+
     @Test("a settle asks again; a drawn picture stops the watch")
     func settleAndDraw() async {
         let watch = FakeWatch()

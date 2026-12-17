@@ -63,6 +63,8 @@ struct MediaImage: View {
     var onFailure: (() -> Void)? = nil
     /// Called just before ``onFailure`` with the `failure_kind` of the failure (``mediaFailureKind(imageError:)``).
     var onFailureKind: ((String) -> Void)? = nil
+    /// Called just before ``onFailureKind`` with the HTTP status of a failed download (nil for any other failure).
+    var onFailureStatus: ((Int?) -> Void)? = nil
 
     @Environment(\.digiaCampaignKey) private var campaignKey
     @Environment(\.mediaServices) private var services
@@ -78,7 +80,8 @@ struct MediaImage: View {
         zoom: CGFloat = 1,
         onSuccess: (() -> Void)? = nil,
         onFailure: (() -> Void)? = nil,
-        onFailureKind: ((String) -> Void)? = nil
+        onFailureKind: ((String) -> Void)? = nil,
+        onFailureStatus: ((Int?) -> Void)? = nil
     ) {
         DigiaImagePipeline.configureIfNeeded()
         self.url = url
@@ -91,6 +94,7 @@ struct MediaImage: View {
         self.onSuccess = onSuccess
         self.onFailure = onFailure
         self.onFailureKind = onFailureKind
+        self.onFailureStatus = onFailureStatus
     }
 
     var body: some View {
@@ -118,6 +122,7 @@ struct MediaImage: View {
                     if let cause = mediaFailureCause(imageError: error) {
                         services.reportHealth(campaignKey, .image, cause)
                     }
+                    onFailureStatus?(mediaFailureHTTPStatus(imageError: error))
                     onFailureKind?(mediaFailureKind(imageError: error))
                     onFailure?()
                 }
