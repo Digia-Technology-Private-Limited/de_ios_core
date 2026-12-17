@@ -127,7 +127,8 @@ final class ReelsSlotTurn: ObservableObject {
     @Published private(set) var holder: ObjectIdentifier?
 
     func claim(_ slot: AnyObject) { if holder == nil { holder = ObjectIdentifier(slot) } }
-    func release(_ slot: AnyObject) { if holder == ObjectIdentifier(slot) { holder = nil } }
+    func release(_ slot: AnyObject) { release(ObjectIdentifier(slot)) }
+    func release(_ slot: ObjectIdentifier) { if holder == slot { holder = nil } }
     func take(_ slot: AnyObject) { holder = ObjectIdentifier(slot) }
     func reset() { holder = nil }
 }
@@ -157,7 +158,16 @@ final class ReelsSlotState: ObservableObject {
         }
     }
 
-    deinit { MainActor.assumeIsolated { turn.release(self) } }
+    /// The last release may run off the main actor (`assumeIsolated` would trap there): give the turn back on it, at once when
+    /// already there.
+    deinit {
+        let turn = turn, id = ObjectIdentifier(self)
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { turn.release(id) }
+        } else {
+            Task { @MainActor in turn.release(id) }
+        }
+    }
 
     /// Poster only, no player and no download, until the first tap on a metered link.
     var started: Bool { !metered || tapped }
