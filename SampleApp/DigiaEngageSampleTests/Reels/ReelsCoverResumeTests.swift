@@ -89,5 +89,74 @@ struct ReelsCoverResumeTests {
         let firstSeen = after.first { $0 >= 0 } ?? -1
         #expect(firstSeen >= before - 300, "the reel plays on from where it was: before \(before), first seen after \(firstSeen)")
     }
+
+    private func nextButtonOverlay() throws -> CampaignCanvas {
+        let json = """
+            {"id":"c1","campaignKey":"k1","campaignType":"reels","templateConfig":{"templateType":"reels",
+            "entry":{"kind":"direct"},"reels":[{"id":"a","videoUrl":"https://cdn.test/a.mp4","overlay":
+            {"version":2,"canvasWidth":360,"canvasHeight":640,"children":[{"kind":"widget","id":"w",
+            "rect":{"x":0.1,"y":0.88,"width":0.8,"height":0.12},"widget":{"type":"digia/button","props":
+            {"label":{"spans":[{"text":"Next"}]},"onClick":{"steps":[{"type":"Action.next"}]}}}}]}}]}}
+            """
+        let object = try #require(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        guard case let .reels(config) = try #require(try CampaignModel.fromJson(object)).config else { throw CancellationError() }
+        return try #require(config.reels.first?.overlay)
+    }
+
+    // Fails if a pager that left the window mid-move is not put on a page when it comes back
+    // (`ReelsPagerViewController.restOnNearestPage`, from `ReelsPagerCollectionView.didMoveToWindow`): a programmatic move
+    // settles only through its animation's end, which a `.fullScreen` cover cuts short, so the pager stays between two pages
+    // and, with the anchor term of the play gate, no reel plays (D16i-r2-01).
+    @Test("a screen over the full-screen player during a move to the next reel, then dismissed: the pager is on a page and one reel plays",
+          arguments: [0.1, 0.15])
+    func coverDuringMoveFullScreen(delay: Double) async throws {
+        let rig = try ReelsHostedRig(count: 3, overlay: try nextButtonOverlay())
+        defer { rig.tearDown() }
+        try #require(await rig.waitPlaying())
+        let h = rig.size.height
+        let buttons = rig.accessibleElements().filter {
+            $0.accessibilityTraits.contains(.button) && $0.accessibilityFrame.minY > h * 0.8
+        }
+        try #require(buttons.count == 1, "the Next button is reachable")
+        buttons[0].accessibilityActivate()
+        await rig.pause(delay)
+        let mid = rig.pagerOffset ?? -1
+        try #require(mid > 1 && mid < h - 1, "the move is still running when the cover comes: offset \(mid) of \(h)")
+        let cover = UIViewController()
+        cover.modalPresentationStyle = .fullScreen
+        try #require(top(rig.window)).present(cover, animated: false)
+        await rig.pause(1.0)
+        cover.dismiss(animated: false)
+        try #require(await rig.wait {
+            guard let offset = rig.pagerOffset else { return false }
+            return abs(offset - (offset / h).rounded() * h) < 1
+        }, "the pager rests on a page: offset \(rig.pagerOffset ?? -1), page height \(h)")
+        try #require(await rig.wait { (0 ..< 3).filter { rig.player($0)?.isPlaying == true }.count == 1 }, "exactly one reel plays")
+    }
+
+    // The same through the slot's own VoiceOver action, with the cover over a host screen.
+    @Test("a screen over the slot during a move to the next reel, then dismissed: the pager is on a page and one reel plays",
+          arguments: [0.1, 0.15])
+    func coverDuringMoveSlot(delay: Double) async throws {
+        let rig = try await ReelsInlineHostedRig(style: "inSlot", host: .plain)
+        defer { rig.tearDown() }
+        _ = try rig.deliver()
+        try await rig.wait("reel 0 plays") { (rig.player(0)?.positionMs ?? 0) > 1_000 }
+        let slot = try #require(rig.harness.element(id: "ReelsInSlotPlayer"))
+        let next = try #require(slot.accessibilityCustomActions?.first { $0.name == "Next reel" })
+        let pager = try #require(views(ReelsPagerCollectionView.self, in: rig.window).first)
+        _ = next.actionHandler?(next)
+        try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+        let cover = UIViewController()
+        cover.modalPresentationStyle = .fullScreen
+        try #require(top(rig.window)).present(cover, animated: false)
+        _ = await positions(rig, 0, for: 1.0)
+        cover.dismiss(animated: false)
+        try await rig.wait("the pager rests on a page") {
+            let h = max(pager.bounds.height, 1)
+            return abs(pager.contentOffset.y - (pager.contentOffset.y / h).rounded() * h) < 1
+        }
+        try await rig.wait("exactly one reel plays") { (0 ..< 3).filter { rig.player($0)?.isPlaying == true }.count == 1 }
+    }
 }
 }

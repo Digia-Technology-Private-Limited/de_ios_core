@@ -65,6 +65,13 @@ final class ReelsPagerCell: UICollectionViewCell {}
 /// such runtime exists (iOS 15, 16, 17) is unverified, and is an I10 / owner-checkpoint item (D16i-r1-03).
 final class ReelsPagerCollectionView: UICollectionView {
     var handsOffAtEnds = false
+    /// The pager came back into a window: a move that was animating when it left never reports its end (D16i-r2-01).
+    var onEnteredWindow: (() -> Void)?
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { onEnteredWindow?() }
+    }
 
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard handsOffAtEnds, gestureRecognizer === panGestureRecognizer else {
@@ -136,6 +143,7 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
         layout.minimumInteritemSpacing = 0
         let collection = ReelsPagerCollectionView(frame: view.bounds, collectionViewLayout: layout)
         collection.handsOffAtEnds = embedded
+        collection.onEnteredWindow = { [weak self] in self?.restOnNearestPage() }
         collection.backgroundColor = .black
         collection.isPagingEnabled = true
         collection.alwaysBounceVertical = !embedded
@@ -259,6 +267,17 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
         let page = page(atOffset: offset)
         guard collectionView.bounds.size == pinnedSize, abs(offset - CGFloat(page) * pinnedHeight) < 1 else { return }
         model.pagerSettled(page)
+    }
+
+    /// The pager is back in a window. A programmatic move settles only through `scrollViewDidEndScrollingAnimation`, which
+    /// never comes if the pager left the window mid-animation (a `.fullScreen` cover, a tab switch): it would stay between
+    /// two pages with no page playing. Rest on the nearest page, without animation, and settle there.
+    private func restOnNearestPage() {
+        guard pinnedSize.height > 0, collectionView.bounds.size == pinnedSize else { return }
+        let offset = collectionView.contentOffset.y
+        let page = page(atOffset: offset)
+        if abs(offset - CGFloat(page) * pinnedHeight) >= 1 { scroll(to: page, animated: false) }
+        settleIfAtRest()
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
