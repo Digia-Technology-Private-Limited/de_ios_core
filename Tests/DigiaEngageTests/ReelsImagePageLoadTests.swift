@@ -1,0 +1,179 @@
+import SwiftUI
+import Testing
+
+@testable import DigiaEngage
+
+/// The image reel's page over the real image loader (``MediaOrigin`` scripts only the HTTP layer under it), mounted in a window
+/// (D17): what it reports, when its timer asks to advance, and how a failed or an offline load goes. The touches are the hosted
+/// suite's. Nested in `RenderedUITests`: it installs `MediaOrigin`.
+extension RenderedUITests {
+@MainActor
+@Suite("Reels image page load", .serialized, .tags(.integration, .media))
+struct ReelsImagePageLoadTests {
+    /// What the page reported, in order.
+    @MainActor
+    final class Reports {
+        var firstFrames: [Bool] = []
+        var failed: [String?] = []
+        var ended = 0
+        var progress: [Int64] = []
+        var endedAt: Date?
+        var firstProgressAt: Date?
+
+        var callbacks: ReelsPageCallbacks {
+            ReelsPageCallbacks(
+                onFirstFrame: { [self] in firstFrames.append($0) },
+                onEnded: { [self] in
+                    ended += 1
+                    endedAt = Date()
+                },
+                onFailed: { [self] in failed.append($0) },
+                onMutedByOther: {},
+                onProgress: { [self] position, _ in
+                    if progress.isEmpty { firstProgressAt = Date() }
+                    progress.append(position)
+                })
+        }
+    }
+
+    /// The page's input, changed by the test while it is mounted.
+    @MainActor
+    final class Input: ObservableObject {
+        @Published var value: ReelsPageInput
+        init(_ value: ReelsPageInput) { self.value = value }
+    }
+
+    private struct Stage: View {
+        @ObservedObject var input: Input
+        let reports: Reports
+        let tuning: ReelsImageLoadTuning
+
+        var body: some View {
+            ReelsImagePage(
+                input: input.value, callbacks: reports.callbacks,
+                env: ReelsPageEnv(showSeekBar: true, onAction: { _, _ in })
+            )
+            .environment(\.reelsImageLoadTuning, tuning)
+        }
+    }
+
+    private func input(
+        _ url: String, durationMs: Int = 1_000, settled: Bool = true, resumeAtMs: Int64? = nil, slotActive: Bool = true
+    ) -> ReelsPageInput {
+        var input = ReelsPageInput(
+            reel: Reel(id: "i", videoUrl: nil, posterUrl: nil, overlay: nil, imageUrl: url, imageDurationMs: durationMs),
+            index: 0, count: 2, mountsPlayer: false, rank: .viewerPage, isSettled: settled, playing: settled, muted: true,
+            loop: false, playerKey: "k", releasesHeavy: false)
+        input.resumeAtMs = resumeAtMs
+        input.slotActive = slotActive
+        return input
+    }
+
+    private func mount(
+        _ input: Input, _ reports: Reports, tuning: ReelsImageLoadTuning = ReelsImageLoadTuning()
+    ) -> UIWindow {
+        MediaStage.mount(Stage(input: input, reports: reports, tuning: tuning))
+    }
+
+    private func png(_ origin: URL) throws {
+        MediaOrigin.set(.status(200, solidPNG(.red)), for: origin)
+    }
+
+    // Fails if the saved elapsed time of a slot's reel is not where its timer starts (D16's resume rule, tied to the reel).
+    @Test("a slot's image resumes at the elapsed time it saved and asks to advance when the rest is up")
+    func resumesAtTheSavedTime() async throws {
+        MediaOrigin.install()
+        defer { MediaOrigin.end() }
+        let url = MediaOrigin.url("resume.png")
+        try png(url)
+        let reports = Reports()
+        let window = mount(Input(input(url.absoluteString, durationMs: 1_000, resumeAtMs: 700)), reports)
+        defer { ComponentTestHost.unmount(window) }
+
+        #expect(await waitUntilMedia { reports.ended == 1 }, "it asked to advance")
+        #expect(reports.progress.first == 700, "the first report is the saved time: \(reports.progress.prefix(3))")
+        let rest = reports.endedAt.flatMap { end in reports.firstProgressAt.map { end.timeIntervalSince($0) } } ?? 99
+        #expect(rest < 0.65, "300 ms were left, not the whole second: \(rest)")
+        #expect(reports.progress.last == 1_000)
+    }
+
+    // Fails if an image in an idle slot counts as shown (its `Step Viewed` second would run behind a slot nobody sees), or never
+    // counts once the slot is active.
+    @Test("an image in an idle slot reports no frame; once the slot is active it does")
+    func idleSlotReportsNoFrame() async throws {
+        MediaOrigin.install()
+        defer { MediaOrigin.end() }
+        let url = MediaOrigin.url("idle.png")
+        try png(url)
+        let reports = Reports()
+        let box = Input(input(url.absoluteString, slotActive: false))
+        let window = mount(box, reports)
+        defer { ComponentTestHost.unmount(window) }
+
+        try await Task.sleep(nanoseconds: 800_000_000)
+        #expect(!reports.firstFrames.contains(true), "the picture drew, but the slot is idle")
+        box.value = input(url.absoluteString, slotActive: true)
+        #expect(await waitUntilMedia { reports.firstFrames.contains(true) })
+    }
+
+    // Fails if a 4xx is asked for again by the page, or in the same session by another page (O43), if it reports anything but its
+    // own kind, or if it advances.
+    @Test("a 404 reports `http_4xx` once, is not asked for again, and never advances")
+    func notFound() async throws {
+        MediaOrigin.install()
+        ReelsImageNegativeCache.reset()
+        defer { MediaOrigin.end(); ReelsImageNegativeCache.reset() }
+        let url = MediaOrigin.url("missing.png")
+        MediaOrigin.set(.status(404, Data()), for: url)
+        let reports = Reports()
+        let window = mount(Input(input(url.absoluteString, durationMs: 1_000)), reports)
+        defer { ComponentTestHost.unmount(window) }
+
+        #expect(await waitUntilMedia { !reports.failed.isEmpty })
+        try await Task.sleep(nanoseconds: 1_500_000_000)
+        #expect(reports.failed == ["http_4xx"])
+        #expect(reports.ended == 0 && !reports.firstFrames.contains(true))
+        #expect(MediaOrigin.requests(for: url).count == 1, "not asked for again")
+
+        let second = Reports()
+        let other = mount(Input(input(url.absoluteString)), second)
+        defer { ComponentTestHost.unmount(other) }
+        #expect(await waitUntilMedia { !second.failed.isEmpty }, "another page of the session")
+        #expect(second.failed == ["http_4xx"])
+        #expect(MediaOrigin.requests(for: url).count == 1, "fails from the session's cache, with no request")
+    }
+
+    // Fails if offline is a failure of the reel (a label, a `failure_kind`), if it is not asked for again when a real change comes
+    // and when the timer is due, or if the timer starts before the picture has drawn. The loader is the real one; its transport
+    // answers `NSURLErrorNotConnectedToInternet`, then the network is back.
+    @Test("an offline image shows nothing failed, loads when the network changes, and its timer starts at the draw")
+    func offlineThenBack() async throws {
+        MediaOrigin.install()
+        defer { MediaOrigin.end() }
+        let url = MediaOrigin.url("offline.png")
+        MediaOrigin.queue([.fail(.notConnectedToInternet), .fail(.notConnectedToInternet)], for: url)
+        try png(url)
+        let watch = ReelsImageLoadTests.FakeWatch()
+        let reports = Reports()
+        let window = mount(Input(input(url.absoluteString, durationMs: 1_000)), reports, tuning: watch.tuning)
+        defer { ComponentTestHost.unmount(window) }
+
+        #expect(await waitUntilMedia { MediaOrigin.requests(for: url).count == 1 }, "the first attempt")
+        let wifi = ReelsNetworkPath(satisfied: true, interfaces: ["wifi"])
+        watch.fire(ReelsNetworkPath(satisfied: false, interfaces: []))
+        try await Task.sleep(nanoseconds: 300_000_000)
+        #expect(reports.failed.isEmpty && !reports.firstFrames.contains(true), "offline is not a failure, and nothing drew")
+        #expect(reports.progress.isEmpty && reports.ended == 0, "the timer has not started")
+
+        // The first retry waits for its floor, then the network changes: the second attempt (offline again), then the third.
+        await watch.clock.advance(by: 2_100)
+        #expect(await waitUntilMedia { MediaOrigin.requests(for: url).count == 2 }, "the timer asked again")
+        watch.fire(wifi)
+        await watch.clock.advance(by: 2_100)
+        #expect(await waitUntilMedia { MediaOrigin.requests(for: url).count == 3 }, "and the change did")
+        #expect(await waitUntilMedia { reports.firstFrames.contains(true) }, "the network was back: the picture drew")
+        #expect(reports.failed.isEmpty)
+        #expect(await waitUntilMedia { reports.ended == 1 }, "its timer ran from the draw")
+    }
+}
+}
