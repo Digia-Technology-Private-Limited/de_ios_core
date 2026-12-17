@@ -65,7 +65,7 @@ final class ReelsInlineHostedRig {
                     "widget": [
                         "type": "digia/button",
                         "props": [
-                            "isPrimary": false,
+                            "isPrimary": true,
                             "style": ["variant": "fill", "fill": ["type": "solid", "color": "#4945FF"]],
                             "cornerRadius": 8,
                             "label": ["spans": [["text": "Watch reel 3", "typography": ["fontSize": 14, "fontWeight": 600], "color": "#FFFFFF"]]],

@@ -112,5 +112,34 @@ struct ReelsPlayerModelTests {
         #expect(await waitUntilMedia { mounts(model, 3) }, "the plan stops waiting for a frame that will not come")
         #expect(model.session.index == 2, "and the failed reel does not advance")
     }
+
+    private func handoverModel(start: Int, handedOver: Int?) -> ReelsPlayerModel {
+        let reels = (0 ..< 4).map { Reel(id: "r\($0)", videoUrl: "https://cdn.test/\($0).mp4", posterUrl: nil, overlay: nil) }
+        return ReelsPlayerModel(
+            reels: reels, startIndex: start, config: ReelsPlayerConfig(), lowClass: false, host: ReelsPlayerHost(),
+            handedOverIndex: handedOver)
+    }
+
+    // Fails if the handed-over start page is not seeded into `mounted` (`ReelsPlayerModel.init`): it would wait for the plan's
+    // first publish to take the player the preview or tile still holds, and the join comes later (P4i-r1-04).
+    @Test("the handed-over start page mounts before the plan first publishes; another page's handover is dropped")
+    func handedOverPageIsMountedFromTheStart() {
+        #expect(handoverModel(start: 2, handedOver: 2).state.mounted == [2])
+        #expect(handoverModel(start: 2, handedOver: 1).state.mounted.isEmpty, "only the page the open starts at can be handed over")
+        #expect(handoverModel(start: 2, handedOver: nil).state.mounted.isEmpty)
+    }
+
+    // Fails if the handover outlives its join (`handoverReported` in `input(for:)`): a later re-borrow of the page would keep
+    // the playhead the player had instead of starting at 0 (P4i-r1-01).
+    @Test("the handover is consumed once, at the join, and only the start page carries it")
+    func handoverEndsAtTheJoin() {
+        let model = handoverModel(start: 2, handedOver: 2)
+        #expect(model.input(for: 2, namespace: Self.namespace)?.resumeHandedOver == true)
+        #expect(model.input(for: 1, namespace: Self.namespace)?.resumeHandedOver == false)
+
+        model.callbacks(for: 2).onHandedOverJoined()
+
+        #expect(model.input(for: 2, namespace: Self.namespace)?.resumeHandedOver == false, "joined: later borrows start at 0")
+    }
 }
 }
