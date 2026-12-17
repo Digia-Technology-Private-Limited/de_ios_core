@@ -59,6 +59,10 @@ final class ReelsPagerCell: UICollectionViewCell {}
 ///   (``ReelsSeekTouchView``).
 /// Decided at the start of each drag and kept for none after it, so a host that cannot take the drag mid-gesture still gets
 /// the next one.
+///
+/// On iOS 26.5 UIKit already hands a drag off at the ends, so the gesture tests pass even with `handsOffAtEnds = false`: they
+/// pin the outcome, not this override. The override matters on a runtime where UIKit does not hand off by itself; whether any
+/// such runtime exists (iOS 15, 16, 17) is unverified, and is an I10 / owner-checkpoint item (D16i-r1-03).
 final class ReelsPagerCollectionView: UICollectionView {
     var handsOffAtEnds = false
 

@@ -75,8 +75,8 @@ struct ReelsInSlotPlayerTests {
 
     // MARK: Gestures
 
-    // Fails if a vertical drag that starts in the slot does not drive the slot's pager, or also moves the host
-    // (`pagerTakesDrag`'s interior case): the page would scroll under the finger as the reels change.
+    // Fails if a vertical drag that starts in the slot does not drive the slot's pager, or also moves the host: the page would
+    // scroll under the finger as the reels change. An outcome test: it does not depend on `pagerTakesDrag` (D16i-r1-03).
     @Test("a drag in the slot changes reels and leaves the host where it was", arguments: [ReelsInlineHostedRig.Host.swiftUIScroll, .uiKitScroll])
     func interiorDragChangesReels(host: ReelsInlineHostedRig.Host) async throws {
         let rig = try await start(host)
@@ -96,8 +96,9 @@ struct ReelsInSlotPlayerTests {
         #expect(rig.surface.player == nil, "the slot never opens a full-screen player")
     }
 
-    // Fails if the pager keeps a drag at its first or last reel (`pagerTakesDrag`'s edge cases): the page would not scroll
-    // past the slot, which is nearly the whole screen (O30).
+    // Fails if a drag at the slot's first or last reel does not reach the host: the page would not scroll past the slot, which
+    // is nearly the whole screen (O30). It pins the outcome: on iOS 26.5 UIKit hands off by itself, so it passes even without
+    // `pagerTakesDrag`; the override only counts on a runtime where UIKit does not (iOS 15-17 evidence: I10, D16i-r1-03).
     @Test("at the first reel a drag down and at the last a drag up scroll the host", arguments: [ReelsInlineHostedRig.Host.swiftUIScroll, .uiKitScroll])
     func endsPassToTheHost(host: ReelsInlineHostedRig.Host) async throws {
         let rig = try await start(host)
@@ -131,8 +132,8 @@ struct ReelsInSlotPlayerTests {
         #expect(page(try pager(rig)) == 2)
     }
 
-    // Fails if a one-reel slot traps the page (`pagerTakesDrag`: no reel to go to in either direction) or a drag that starts
-    // outside the slot is not the host's.
+    // Fails if a one-reel slot traps the page or a drag that starts outside the slot is not the host's. It pins the outcome:
+    // on iOS 26.5 it passes even without `pagerTakesDrag`'s one-reel case (D16i-r1-03).
     @Test("a one-reel slot never traps the page; a drag outside the slot is the host's")
     func oneReelAndOutsideDrags() async throws {
         let rig = try await start(.uiKitScroll, count: 1)
@@ -157,8 +158,9 @@ struct ReelsInSlotPlayerTests {
         #expect(scroll.contentOffset.y > 20, "a drag that starts above the slot scrolls the host")
     }
 
-    // Fails if a horizontal drag that starts in the slot is trapped (`pagerTakesDrag`'s horizontal case): a tab view or a
-    // horizontal pager around the slot could not be swiped from most of the page (D16a-r1-01).
+    // Fails if a horizontal drag that starts in the slot is trapped: a tab view or a horizontal pager around the slot could not
+    // be swiped from most of the page (D16a-r1-01). It pins the outcome: on iOS 26.5 it passes even without `pagerTakesDrag`'s
+    // horizontal case (D16i-r1-03).
     @Test("a horizontal drag in the slot goes to a horizontal parent")
     func horizontalDragGoesToTheParent() async throws {
         let rig = try await start(.horizontalPager)
