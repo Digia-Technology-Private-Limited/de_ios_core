@@ -313,7 +313,7 @@ final class ReelsShowingStats: ReelsPlayerObserver {
         if !completed, itemTotal > 0, viewedReels.count >= itemTotal {
             completed = true
             emit { [self] in
-                send(ReelsEvent.Completed(itemTotal: itemTotal, timeToCompleteMs: max(clock() - (shownAt ?? clock()), 0)))
+                send(ReelsEvent.Completed(displayStyle: displayStyle, itemTotal: itemTotal, timeToCompleteMs: max(clock() - (shownAt ?? clock()), 0)))
                 onCompleted()
             }
         }

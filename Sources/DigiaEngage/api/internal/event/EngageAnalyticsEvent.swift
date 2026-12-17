@@ -995,14 +995,17 @@ enum ReelsEvent {
     }
 
     /// Every reel of the campaign has had a `Step Viewed` in this showing (D19): once per showing, in any order. As stories'
-    /// `Completed` it carries only `item_total` and `time_to_complete_ms` (from the showing's `Experience Viewed`).
+    /// `Completed` it carries `display_style`, `item_total` and `time_to_complete_ms` (from the showing's `Experience Viewed`).
     struct Completed: EngageAnalyticsEvent {
+        let displayStyle: String
         let itemTotal: Int
         var timeToCompleteMs: Int64?
 
         var eventName: String { "Digia Experience Completed" }
         var properties: [String: Any] {
-            nonNull([("time_to_complete_ms", timeToCompleteMs), ("item_total", itemTotal)])
+            nonNull([
+                ("display_style", displayStyle), ("time_to_complete_ms", timeToCompleteMs), ("item_total", itemTotal),
+            ])
         }
     }
 

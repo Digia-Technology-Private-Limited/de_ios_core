@@ -132,7 +132,7 @@ extension DigiaEngageTests {
                     "Digia Step Dismissed", "Digia Experience Dismissed",
                 ])
             #expect(Set(events.map(\.impressionId)) == [showing.payload.presentationId], "one impression_id for the showing")
-            #expect(Set(events.filter { $0.name != "Digia Experience Completed" }.map(\.style)) == ["reels_direct"])
+            #expect(Set(events.map(\.style)) == ["reels_direct"], "Completed included")
             #expect(events[0].int("item_total") == 3)
             #expect(events[1].int("item_index") == 1 && events[1].string("reel_id") == "r0")
             let click = events[2]
@@ -147,7 +147,12 @@ extension DigiaEngageTests {
             }
             let completed = events[7]
             #expect(completed.int("item_total") == 3 && completed.props["time_to_complete_ms"] != nil)
-            #expect(completed.props["display_style"] == nil, "as stories: item_total and time_to_complete_ms only")
+            #expect(
+                Set(completed.props.keys).subtracting([
+                    "app_locale", "app_version", "device_make", "device_model", "device_platform", "os_version",
+                    "sdk_platform", "sdk_version",
+                ]) == ["display_style", "item_total", "time_to_complete_ms"],
+                "as Android: display_style, item_total and time_to_complete_ms")
             let end = events[9]
             #expect(end.string("dismiss_reason") == "back_gesture" && end.props["dwell_ms"] != nil)
             #expect(end.props["display_style"] != nil && end.props["engaged_ms"] != nil)
@@ -341,7 +346,7 @@ extension DigiaEngageTests {
                     "Digia Step Viewed", "Digia Step Dismissed", "Digia Step Viewed", "Digia Experience Completed",
                     "Digia Step Dismissed", "Digia Experience Dismissed",
                 ])
-            #expect(Set(events.filter { $0.name != "Digia Experience Completed" }.map(\.style)) == ["reels_in_slot"])
+            #expect(Set(events.map(\.style)) == ["reels_in_slot"], "Completed included")
             #expect(!events.contains { $0.string("element_id") == "reels_open" })
             #expect(delivery.signals.contains { if case .clicked = $0 { true } else { false } })
         }
