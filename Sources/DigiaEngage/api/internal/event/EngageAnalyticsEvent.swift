@@ -904,6 +904,120 @@ enum DeliveryEvent {
     }
 }
 
+// MARK: - Reels
+
+/// The reels player's events (reels plan §2.4; Android `ReelsEvent`): the same five names as stories, `campaign_type = reels`.
+/// Every property rides in the nested `properties` map, and every event of a showing carries its `display_style`
+/// (`reels_direct`, `reels_floating`, `reels_in_slot`, `reels_canvas`). `item_index` is 1-based, as for stories and guides.
+enum ReelsEvent {
+    /// The entry is shown (`direct`: the player drew; `floating` and inline: the entry did).
+    struct Viewed: EngageAnalyticsEvent {
+        let displayStyle: String
+        var itemTotal: Int?
+        var slotKey: String?
+        var screenName: String?
+
+        var eventName: String { "Digia Experience Viewed" }
+        var properties: [String: Any] {
+            nonNull([
+                ("screen_name", screenName), ("display_style", displayStyle), ("item_total", itemTotal), ("slot_key", slotKey),
+            ])
+        }
+    }
+
+    /// An entry opened the player (`element_id` is always `reels_open`).
+    struct Opened: EngageAnalyticsEvent {
+        let displayStyle: String
+        var reelId: String?
+        var itemIndex: Int?
+
+        var eventName: String { "Digia Experience Clicked" }
+        var properties: [String: Any] {
+            nonNull([
+                ("display_style", displayStyle), ("element_id", "reels_open"), ("reel_id", reelId), ("item_index", itemIndex),
+            ])
+        }
+    }
+
+    /// One visit to a reel, once its first frame has been on screen for 1 s.
+    struct StepViewed: EngageAnalyticsEvent {
+        let displayStyle: String
+        let itemIndex: Int
+        let itemTotal: Int
+        let reelId: String?
+
+        var eventName: String { "Digia Step Viewed" }
+        var properties: [String: Any] {
+            nonNull([
+                ("display_style", displayStyle), ("item_index", itemIndex), ("item_total", itemTotal), ("reel_id", reelId),
+            ])
+        }
+    }
+
+    /// A tap on an overlay or chrome element that is not navigation only.
+    struct StepClicked: EngageAnalyticsEvent {
+        let displayStyle: String
+        let itemIndex: Int
+        let reelId: String?
+        let elementId: String?
+        let ctaLabel: String?
+        let actionType: String?
+        let actionUrl: String?
+        let ctaRole: String
+
+        var eventName: String { "Digia Step Clicked" }
+        var properties: [String: Any] {
+            nonNull([
+                ("display_style", displayStyle), ("item_index", itemIndex), ("reel_id", reelId), ("element_id", elementId),
+                ("cta_label", ctaLabel), ("action_type", actionType), ("action_url", actionUrl), ("cta_role", ctaRole),
+            ])
+        }
+    }
+
+    /// The end of one visit to a reel. Every counter is that visit's own (the per-visit rule); `firstFrameMs` and
+    /// `failureKind` ride on the first dismissal after they are known and are nil on every later one; `maxPercent` is nil
+    /// when the length is unknown.
+    struct StepDismissed: EngageAnalyticsEvent {
+        let displayStyle: String
+        let itemIndex: Int
+        let reelId: String?
+        let watchMs: Int64
+        let maxPercent: Int?
+        let loops: Int
+        let firstFrameMs: Int64?
+        let rebufferCount: Int
+        let muted: Bool
+        let failureKind: String?
+
+        var eventName: String { "Digia Step Dismissed" }
+        var properties: [String: Any] {
+            nonNull([
+                ("display_style", displayStyle), ("item_index", itemIndex), ("reel_id", reelId), ("watch_ms", watchMs),
+                ("max_percent", maxPercent), ("loops", loops), ("first_frame_ms", firstFrameMs),
+                ("rebuffer_count", rebufferCount), ("muted", muted), ("failure_kind", failureKind),
+            ])
+        }
+    }
+
+    /// The showing ends: the player closes (`direct`), or the entry is removed (`floating`, inline).
+    struct Dismissed: EngageAnalyticsEvent {
+        let displayStyle: String
+        let dismissReason: String
+        var dwellMs: Int64?
+        let reelsWatched: Int
+        let totalWatchMs: Int64
+        let opens: Int
+
+        var eventName: String { "Digia Experience Dismissed" }
+        var properties: [String: Any] {
+            nonNull([
+                ("display_style", displayStyle), ("dismiss_reason", dismissReason), ("dwell_ms", dwellMs),
+                ("reels_watched", reelsWatched), ("total_watch_ms", totalWatchMs), ("opens", opens),
+            ])
+        }
+    }
+}
+
 // MARK: - Helpers
 
 /// Builds a wire map from named fields, dropping any whose value is nil.
