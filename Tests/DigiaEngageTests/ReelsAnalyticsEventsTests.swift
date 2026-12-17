@@ -333,7 +333,7 @@ extension DigiaEngageTests {
             let payload = try #require(sdk.inlineController.getCampaign("home_slot"))
             let slot = try #require(sdk.reelsSurface.slotShowing(payload))
             let stats = try #require(slot.stats)
-            stats.slotShown()
+            stats.slotShown(owner: 1)
             play(stats, 0)
             sdk.inlineReporter.reportSlotFirstRender(payload)
             slot.onAction(0, request([.openUrl("digia-test://s")]))

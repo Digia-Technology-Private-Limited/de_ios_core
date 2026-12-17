@@ -139,22 +139,40 @@ final class ReelsSlotTurn: ObservableObject {
     func reset() { holder = nil }
 }
 
-/// The action of a slot state's release, set on the main actor and run on it by the state's `deinit`.
-final class ReelsSlotTeardown: @unchecked Sendable {
-    private let lock = NSLock()
-    private var action: (@MainActor @Sendable () -> Void)?
+/// The action of a slot state's release, set by the slot view on the main actor and run on it by the state's `deinit`.
+@MainActor
+final class ReelsSlotTeardown {
+    private var action: (@MainActor () -> Void)?
 
-    func set(_ action: @escaping @MainActor @Sendable () -> Void) {
-        lock.lock(); defer { lock.unlock() }
-        self.action = action
+    func set(_ action: @escaping @MainActor () -> Void) { self.action = action }
+
+    func run() { action?() }
+}
+
+/// What one slot player instance reports into the entry's stats: its callbacks count only while it owns the visit. Two players of
+/// one entry can be alive together for a moment (an animated swap, a row reloaded with a fade); the old one must not feed the new
+/// owner's visit (its playhead, its wraps, its frame losses).
+@MainActor
+final class ReelsSlotObserver: ReelsPlayerObserver {
+    private let stats: ReelsShowingStats
+    private let owner: Int
+
+    init(stats: ReelsShowingStats, owner: Int) {
+        self.stats = stats
+        self.owner = owner
     }
 
-    @MainActor func run() {
-        lock.lock()
-        let action = self.action
-        lock.unlock()
-        action?()
+    private var owns: Bool { stats.isSlotOwner(owner) }
+
+    func onVisit(_ page: Int) { if owns { stats.onVisit(page) } }
+    func onFirstFrame(_ page: Int) { if owns { stats.onFirstFrame(page) } }
+    func onFrameLost(_ page: Int) { if owns { stats.onFrameLost(page) } }
+    func onPlayingChanged(_ page: Int, playing: Bool) { if owns { stats.onPlayingChanged(page, playing: playing) } }
+    func onSeek(_ page: Int) { if owns { stats.onSeek(page) } }
+    func onProgress(_ page: Int, positionMs: Int64, durationMs: Int64?) {
+        if owns { stats.onProgress(page, positionMs: positionMs, durationMs: durationMs) }
     }
+    func onMuted(_ muted: Bool) { if owns { stats.onMuted(muted) } }
 }
 
 /// The play rule of one `inSlot` player (D16), kept out of the view so it is tested without a screen: the slot plays when at
@@ -169,7 +187,7 @@ final class ReelsSlotState: ObservableObject {
     /// Names this slot player to the entry's stats: its visit is its own, and ends when this state is released (O50).
     let owner: Int
     /// What the entry does when this state is released: ends the visit it owns (set by the slot view). Its own box, because
-    /// `deinit` may read it off the main actor.
+    /// `deinit` is nonisolated and only holds the reference.
     let teardown = ReelsSlotTeardown()
 
     @Published var exposed = false { didSet { settle() } }
@@ -298,7 +316,7 @@ struct ReelsInSlotPlayer: View {
     /// (O50). It ends when the host really tears the slot down (the state is released) or the entry ends.
     private var slotHost: ReelsPlayerHost {
         var host = ReelsPlayerHost()
-        host.observer = showing.stats
+        host.observer = showing.stats.map { ReelsSlotObserver(stats: $0, owner: slot.owner) }
         host.onAction = showing.onAction
         host.onPlayerAppeared = { [stats = showing.stats, owner = slot.owner] in stats?.slotShown(owner: owner) }
         host.onSlotActive = { [stats = showing.stats] in stats?.slotActive() }

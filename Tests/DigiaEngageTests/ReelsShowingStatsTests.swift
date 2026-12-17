@@ -185,7 +185,7 @@ final class ReelsShowingStatsTests {
         let s = ReelsShowingStats(
             displayStyle: "reels_in_slot", itemTotal: 3, reelIdOf: { "r\($0)" }, startMuted: false,
             clock: { [unowned self] in now }, send: { [unowned self] in sent.append($0) })
-        s.slotShown()
+        s.slotShown(owner: 1)
         s.markShown()
         s.onVisit(0)
         s.onVisit(1)
@@ -353,12 +353,35 @@ final class ReelsShowingStatsTests {
         #expect(dismissals.map(\.watchMs) == [3_000, 2_000])
     }
 
+    // Fails if a slot player's callbacks reach the stats while another player owns the visit (`ReelsSlotObserver` forwarding
+    // unfiltered): the old player's playhead (90 %) lands in the new owner's Step Dismissed, and its frame loss / pause stops the
+    // new owner's watch time.
+    @Test("a slot player that does not own the visit reports nothing into it")
+    func nonOwnerSlotPlayerIsIgnored() {
+        let s = unopened()
+        let old = ReelsSlotObserver(stats: s, owner: 1)
+        let new = ReelsSlotObserver(stats: s, owner: 2)
+        at(0); s.markShown(); s.slotShown(owner: 1)
+        old.onVisit(0); old.onFirstFrame(0); old.onPlayingChanged(0, playing: true)
+        at(1_000); s.slotShown(owner: 2)
+        new.onVisit(0); new.onFirstFrame(0); new.onPlayingChanged(0, playing: true)
+        at(2_000)
+        old.onProgress(0, positionMs: 9_000, durationMs: 10_000)
+        old.onFrameLost(0)
+        old.onPlayingChanged(0, playing: false)
+        new.onProgress(0, positionMs: 1_300, durationMs: 10_000)
+        at(4_000); s.playerClosed()
+
+        #expect(dismissals.map(\.watchMs) == [1_000, 3_000])
+        #expect(dismissals.map(\.maxPercent) == [nil, 13])
+    }
+
     // Fails if an in-slot showing's clock starts at its composition (`slotShown` setting the clock) rather than its first activation
     // (`slotActive()`).
     @Test("an in-slot completion clock starts at the first activation, not the composition")
     func slotClockStartsAtActivation() {
         let s = unopened()
-        at(0); s.slotShown()
+        at(0); s.slotShown(owner: 1)
         at(10); s.markShown()
         at(90_000); s.slotActive(); play(s, 0)
         at(110_000); s.onVisit(1); s.onFirstFrame(1)
@@ -370,10 +393,10 @@ final class ReelsShowingStatsTests {
     @Test("a slot's second activation keeps the first")
     func slotReactivationKeepsFirst() {
         let s = unopened()
-        at(0); s.slotShown(); s.markShown()
+        at(0); s.slotShown(owner: 1); s.markShown()
         at(1_000); s.slotActive()
         at(5_000); s.playerClosed()
-        at(60_000); s.slotShown(); s.slotActive()
+        at(60_000); s.slotShown(owner: 1); s.slotActive()
         play(s, 0)
         at(61_000); s.onVisit(1); s.onFirstFrame(1)
 
@@ -386,7 +409,7 @@ final class ReelsShowingStatsTests {
     func slotClockFallback() {
         let s = unopened()
         at(0); s.markShown()
-        at(2_000); s.slotShown()
+        at(2_000); s.slotShown(owner: 1)
         play(s, 0)
         at(5_000); s.onVisit(1); s.onFirstFrame(1)
 

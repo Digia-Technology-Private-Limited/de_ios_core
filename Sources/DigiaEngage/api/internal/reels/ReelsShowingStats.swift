@@ -175,7 +175,7 @@ final class ReelsShowingStats: ReelsPlayerObserver {
     ///
     /// `owner` names the slot player instance showing. A visit still open for a different owner is that owner's, whose slot was
     /// torn down and put back (a new player): it ends here, so the new player's visit is its own (O50).
-    func slotShown(owner: Int = 0) {
+    func slotShown(owner: Int) {
         if slotComposedAt == nil { slotComposedAt = clock() }
         if open, let current = slotOwner, current != owner { playerClosed() }
         slotOwner = owner
@@ -183,6 +183,9 @@ final class ReelsShowingStats: ReelsPlayerObserver {
         open = true
         muted = true
     }
+
+    /// Whether slot player `owner` holds the visit now: only its callbacks count (``ReelsSlotObserver``).
+    func isSlotOwner(_ owner: Int) -> Bool { slotOwner == owner }
 
     /// The slot player `owner` was torn down for real (its view and state are gone): its visit ends now, not with the entry.
     /// A no-op when another player has taken the visit over, or the visit ended already.
@@ -192,7 +195,7 @@ final class ReelsShowingStats: ReelsPlayerObserver {
         playerClosed()
     }
 
-    /// The `inSlot` player became active for the first time (see ``slotShown()``): the `time_to_complete_ms` clock starts.
+    /// The `inSlot` player became active for the first time (see ``slotShown(owner:)``): the `time_to_complete_ms` clock starts.
     func slotActive() {
         if firstInUseAt == nil { firstInUseAt = clock() }
     }
