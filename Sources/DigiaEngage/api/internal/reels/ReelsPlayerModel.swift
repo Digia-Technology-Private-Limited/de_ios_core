@@ -202,7 +202,7 @@ final class ReelsPlayerModel: ObservableObject {
             playing: page == settled && state.playbackAllowed, muted: session.muted, loop: session.loops(page),
             playerKey: reelsPoolKey(namespace: namespace, index: page),
             releasesHeavy: !mounts && ReelsWindow.releasesHeavyContent(page, anchor: state.anchor),
-            safeInsets: state.safeInsets, resumeHandedOver: page == handedOver)
+            safeInsets: state.safeInsets, resumeHandedOver: page == handedOver && !handoverReported)
     }
 }
 
