@@ -140,6 +140,8 @@ struct ReelsImagePageLoadTests {
         defer { ComponentTestHost.unmount(other) }
         #expect(await waitUntilMedia { !second.failed.isEmpty }, "another page of the session")
         #expect(second.failed == ["http_4xx"])
+        // The picture's request would land after the label shows (WebImage starts it with the body), so wait for it.
+        try await Task.sleep(nanoseconds: 1_500_000_000)
         #expect(MediaOrigin.requests(for: url).count == 1, "fails from the session's cache, with no request")
     }
 

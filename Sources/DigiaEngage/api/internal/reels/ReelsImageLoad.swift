@@ -166,6 +166,7 @@ final class ReelsImageLoad: ObservableObject {
     private var stopWatch: (@MainActor () -> Void)?
     private var delayed: Task<Void, Never>?
     private var needsAttempt = false
+    private var unreported = false
 
     /// Loading: the spinner is up (after its delay), through every attempt.
     var loading: Bool { !drawn && failedKind == nil }
@@ -212,8 +213,20 @@ final class ReelsImageLoad: ObservableObject {
         failForGood(kind)
     }
 
-    /// The link is already known to fail with a 4xx: the label shows with no request.
-    func failFromCache() { failForGood("http_4xx") }
+    /// The link was already known to fail with a 4xx when the page was made (`knownFailure`): the label shows from the first
+    /// frame and the picture is never built, so nothing is requested. The page reports it once it appears (``reportKnownFailure``).
+    init(knownFailure: Bool = false) {
+        guard knownFailure else { return }
+        failedKind = "http_4xx"
+        unreported = true
+    }
+
+    /// Reports the failure the load was made with, once.
+    func reportKnownFailure() {
+        guard unreported else { return }
+        unreported = false
+        onFailedForGood("http_4xx")
+    }
 
     private func failForGood(_ kind: String) {
         guard failedKind == nil else { return }

@@ -23,13 +23,23 @@ struct ReelsImagePage: View {
 
     @Environment(\.reelsImageLoadTuning) private var tuning
     @StateObject private var gate = ReelsPlayGate()
-    @StateObject private var load = ReelsImageLoad()
+    @StateObject private var load: ReelsImageLoad
     /// Held, never observed: the elapsed time changes every tick and nothing draws it.
     @State private var clock = ReelsImageClock()
     /// The HTTP status of the last failure, handed from `onFailureStatus` to `onFailureKind` (called in that order).
     @State private var failureStatus = ReelsImageFailureStatus()
     /// The spinner shows once the load has taken 400 ms; it stays up across the attempts of one load.
     @State private var spinnerDue = false
+
+    init(input: ReelsPageInput, callbacks: ReelsPageCallbacks, env: ReelsPageEnv) {
+        self.input = input
+        self.callbacks = callbacks
+        self.env = env
+        // A link the session knows fails with a 4xx is a failed page from its first frame: WebImage starts its request in the
+        // body, before `onAppear`, so the decision cannot wait for it (O43).
+        let known = input.reel.imageUrl.map { ReelsImageNegativeCache.contains($0) } ?? false
+        _load = StateObject(wrappedValue: ReelsImageLoad(knownFailure: known))
+    }
 
     var body: some View {
         let reel = input.reel
@@ -66,7 +76,7 @@ struct ReelsImagePage: View {
         .onAppear {
             load.configure(tuning)
             load.onFailedForGood = { callbacks.onFailed($0) }
-            if let url = reel.imageUrl, ReelsImageNegativeCache.contains(url) { load.failFromCache() }
+            load.reportKnownFailure()
             load.begin()
             // A page that comes back (a cover over it was dismissed) is still drawn: `shown` does not change, so say it again.
             if shown { callbacks.onFirstFrame(true) }
