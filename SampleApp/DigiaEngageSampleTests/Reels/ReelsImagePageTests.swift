@@ -112,12 +112,13 @@ struct ReelsImagePageTests {
         await rig.pause(1.3)
         try swipe(rig, up: true)
         try #require(await rig.wait { settledPage(rig) == 1 })
+        // Nothing of page 0 is reported while it is away: the first report after this mark is the one of its return.
+        let mark = rig.progress.count
         try swipe(rig, up: false)
         try #require(await rig.wait { settledPage(rig) == 0 })
-        let back = Date()
-        await rig.pause(1.4)
-        #expect(settledPage(rig) == 0, "1.4 s after coming back it has run 1.4 of its 2 s, not 1.3 + 1.4")
-        #expect(Date().timeIntervalSince(back) < 2)
+        try #require(await rig.wait { rig.progress[mark...].contains { $0.page == 0 } })
+        let first = try #require(rig.progress[mark...].first { $0.page == 0 })
+        #expect(first.position < 300, "it starts again at 0, not where the 1.3 s run left it: \(first.position)")
     }
 
     // Fails if a page that was covered by a `.fullScreen` screen and is back stays unreported (`onAppear` must say a page that is

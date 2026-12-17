@@ -148,12 +148,12 @@ struct ReelsImagePage: View {
         guard input.isSettled, load.drawn, load.failedKind == nil else { return }
         callbacks.onProgress(clock.elapsedMs, duration)
         guard playing, clock.elapsedMs < duration else { return }
-        var last = DispatchTime.now().uptimeNanoseconds
+        var last = tuning.uptimeNs()
         while clock.elapsedMs < duration {
             let step = min(reelsProgressPollMs, UInt64(duration - clock.elapsedMs))
             do { try await Task.sleep(nanoseconds: step * 1_000_000) } catch { return }
             // The time that passed, not the step asked for: a busy main thread must not make the picture stay longer.
-            let now = DispatchTime.now().uptimeNanoseconds
+            let now = tuning.uptimeNs()
             clock.elapsedMs = min(clock.elapsedMs + Int64((now - last) / 1_000_000), duration)
             last = now
             callbacks.onProgress(clock.elapsedMs, duration)

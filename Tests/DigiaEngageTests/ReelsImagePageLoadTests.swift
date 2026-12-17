@@ -163,6 +163,64 @@ struct ReelsImagePageLoadTests {
         }
     }
 
+    /// Whether the window shows a spinner (the page's `ProgressView`, an activity indicator in the hierarchy).
+    private func showsSpinner(_ window: UIWindow) -> Bool {
+        func walk(_ view: UIView) -> Bool {
+            if view is UIActivityIndicatorView || String(describing: type(of: view)).contains("ActivityIndicator"), !view.isHidden {
+                return true
+            }
+            return view.subviews.contains(where: walk)
+        }
+        return walk(window)
+    }
+
+    // Fails if a retry hides the spinner again (`.task(id:)` keyed on the attempt): a load that fails for want of a network would
+    // flash empty for 400 ms at every attempt (I11-r1-05b).
+    @Test("the spinner stays up across the attempts of one load")
+    func spinnerStaysAcrossAttempts() async throws {
+        MediaOrigin.install()
+        defer { MediaOrigin.end() }
+        let url = MediaOrigin.url("spinner.png")
+        MediaOrigin.queue([.fail(.notConnectedToInternet), .fail(.notConnectedToInternet), .fail(.notConnectedToInternet)], for: url)
+        try png(url)
+        let watch = ReelsImageLoadTests.FakeWatch()
+        let reports = Reports()
+        let window = mount(Input(input(url.absoluteString, durationMs: 1_000)), reports, tuning: watch.tuning)
+        defer { ComponentTestHost.unmount(window) }
+
+        #expect(await waitUntilMedia { MediaOrigin.requests(for: url).count == 1 }, "the first attempt, which failed")
+        #expect(await waitUntilMedia { showsSpinner(window) }, "the spinner comes after its delay")
+        for attempt in 2 ... 3 {
+            await watch.clock.advance(by: attempt == 2 ? 2_100 : 4_100)
+            #expect(await waitUntilMedia { MediaOrigin.requests(for: url).count == attempt }, "attempt \(attempt)")
+            // The attempt was asked for and failed again: the spinner is up now and for the 400 ms the delay would take.
+            for _ in 0 ..< 12 {
+                #expect(showsSpinner(window), "the spinner stayed up through attempt \(attempt)")
+                try await Task.sleep(nanoseconds: 40_000_000)
+            }
+        }
+    }
+
+    // Fails if the timer counts the step it asked to sleep instead of the time that passed (a busy main thread would make a picture
+    // stay longer than its duration): a clock that runs four times as fast ends a 2 s picture in about half a second.
+    @Test("the timer counts the time that passed, not the step it slept")
+    func timerCountsElapsedTime() async throws {
+        MediaOrigin.install()
+        defer { MediaOrigin.end() }
+        let url = MediaOrigin.url("elapsed.png")
+        try png(url)
+        var tuning = ReelsImageLoadTuning()
+        let start = DispatchTime.now().uptimeNanoseconds
+        tuning.uptimeNs = { start + (DispatchTime.now().uptimeNanoseconds - start) * 4 }
+        let reports = Reports()
+        let window = mount(Input(input(url.absoluteString, durationMs: 2_000)), reports, tuning: tuning)
+        defer { ComponentTestHost.unmount(window) }
+
+        #expect(await waitUntilMedia { reports.ended == 1 })
+        let run = reports.endedAt.flatMap { end in reports.firstProgressAt.map { end.timeIntervalSince($0) } } ?? 99
+        #expect(run < 1.2, "2 s of a clock four times as fast: \(run)")
+    }
+
     // Fails if offline is a failure of the reel (a label, a `failure_kind`), if it is not asked for again when a real change comes
     // and when the timer is due, or if the timer starts before the picture has drawn. The loader is the real one; its transport
     // answers `NSURLErrorNotConnectedToInternet`, then the network is back.

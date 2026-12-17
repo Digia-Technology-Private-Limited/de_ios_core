@@ -71,6 +71,20 @@ struct ReelsImageRetryTests {
         #expect(retry.failed(nowMs: 10) == 4_000, "a path that exists but fails does grow it")
     }
 
+    // Fails if a path that changed while an attempt was in flight leaves the grown backoff in place (`failed()`'s in-flight branch
+    // resets it, as a real change does while waiting): the next unchanged failure would wait 8 s, not the first floor
+    // (I11-r1-05c).
+    @Test("a change during an attempt resets the grown backoff")
+    func changeDuringTheAttemptResetsTheBackoff() {
+        var retry = started(under: wifi)
+        #expect([retry.failed(nowMs: 0), retry.failed(nowMs: 0)] == [2_000, 4_000], "the backoff has grown to 8 s")
+        retry.attemptStarted(nowMs: 10_000)
+        _ = retry.pathUpdate(cellular, nowMs: 10_500, waiting: false)
+        #expect(retry.failed(nowMs: 11_000) == 1_000, "the floor from the attempt's start")
+        retry.attemptStarted(nowMs: 12_000)
+        #expect(retry.failed(nowMs: 12_000) == 2_000, "unchanged now: the first floor again, not 8 s")
+    }
+
     // Fails if a failure before the monitor's first report grows the backoff (no path is known to be usable yet).
     @Test("failures before any path is reported do not grow the backoff")
     func noPathYetDoesNotGrowTheBackoff() {
