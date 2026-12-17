@@ -70,7 +70,6 @@ struct ReelsMemoryProbe {
         var dragTimeHeldChanges = 0
         var settles = 0
         var layerIdentityChanges = 0
-        var layerChecks = 0
         /// Settles whose page had no layer at rest before the swipe: its view was not up before the drag.
         var noLayerBeforeSwipe = 0
         var pageViewsMade: [Int: Int] = [:]
@@ -182,7 +181,6 @@ struct ReelsMemoryProbe {
             try? await Task.sleep(nanoseconds: 700_000_000)
             pass.settles += 1
             // The page that comes in had its layer up before the swipe and has the same one after it (no rebuild, no re-attach).
-            pass.layerChecks += 1
             guard let before else {
                 pass.noLayerBeforeSwipe += 1
                 return
@@ -209,7 +207,7 @@ struct ReelsMemoryProbe {
         pass.samples.append(sample("\(label) · after 12 rapid swipes"))
         pass.pageViewsMade = tally.made
         print("[REELS-MEM] \(label) · settles=\(pass.settles) heldKeysChangedWhileMoving(slow swipes)=\(pass.slowDragHeldChanges) (rapid swipes, total)=\(pass.dragTimeHeldChanges) "
-            + "layerChecks=\(pass.layerChecks) noLayerBeforeSwipe=\(pass.noLayerBeforeSwipe) rapidPeakHeld=\(pass.rapidPeakHeld) layerIdentityChanges=\(pass.layerIdentityChanges) "
+            + "noLayerBeforeSwipe=\(pass.noLayerBeforeSwipe) rapidPeakHeld=\(pass.rapidPeakHeld) layerIdentityChanges=\(pass.layerIdentityChanges) "
             + "pageViewsMade=\(pass.pageViewsMade.sorted { $0.key < $1.key }.map { "\($0.key):\($0.value)" }.joined(separator: ","))")
         return pass
     }
@@ -239,7 +237,6 @@ struct ReelsMemoryProbe {
         for pass in passes {
             #expect(pass.slowDragHeldChanges == 0, "no player is opened or dropped while the pager moves")
             #expect(pass.rapidPeakHeld <= 3, "rapid swipes never hold more than page and its two neighbours")
-            #expect(pass.layerChecks == pass.settles, "every settle made its one layer-identity check")
             #expect(pass.noLayerBeforeSwipe == 0, "the page that comes in had its layer before the drag")
             #expect(pass.layerIdentityChanges == 0, "a neighbour's layer is the same object after the swipe")
             #expect(pass.pageViewsMade.values.allSatisfy { $0 == 1 }, "every page view is made once")
