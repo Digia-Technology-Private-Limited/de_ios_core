@@ -33,20 +33,22 @@ enum ReelsWindow {
     /// Whether the settled reel will never draw a frame, so the neighbours must not wait for one: its showing failed,
     /// or its link is in the session negative cache (a 4xx or invalid link that failed before, on any surface).
     /// `knownFailed` is the pool's `recordedFailure(for:) != nil`.
-    static func currentGaveUp(showingFailed: Bool, url: String, knownFailed: (URL) -> Bool) -> Bool {
+    /// An image reel (`url` nil) gives up only through its own failure, never the video negative cache (D17).
+    static func currentGaveUp(showingFailed: Bool, url: String?, knownFailed: (URL) -> Bool) -> Bool {
         if showingFailed { return true }
-        guard let usable = mediaUsableURL(url) else { return false }
+        guard let url, let usable = mediaUsableURL(url) else { return false }
         return knownFailed(usable)
     }
 
     /// The plan for the settled page: the engine's plan with the "gave up" overload, and on a LOW-memory device
-    /// without the hold on the previous page (page + next only). Every reel is a video.
+    /// without the hold on the previous page (page + next only). A reel is a video unless its page is in `images` (D17): the plan
+    /// gives an image a whole-file warm, never a player.
     static func plan(
         count: Int, settled: Int, firstFrameShown: Bool, currentGaveUp: Bool,
-        slowNetwork: Bool, rangeSupported: Bool, metered: Bool, lowClass: Bool
+        slowNetwork: Bool, rangeSupported: Bool, metered: Bool, lowClass: Bool, images: Set<Int> = []
     ) -> [StoryDownloadPlan.Action] {
         let planned = StoryDownloadPlan.plan(
-            stories: Array(repeating: StoryDownloadPlan.Item(isVideo: true), count: max(count, 0)),
+            stories: (0 ..< max(count, 0)).map { StoryDownloadPlan.Item(isVideo: !images.contains($0)) },
             currentIndex: settled, firstFrameShown: firstFrameShown, slowNetwork: slowNetwork,
             rangeSupported: rangeSupported, meteredNetwork: metered, currentGaveUp: currentGaveUp)
         guard lowClass else { return planned }

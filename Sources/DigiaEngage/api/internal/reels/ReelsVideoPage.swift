@@ -63,7 +63,7 @@ struct ReelsVideoPage: View {
                     .overlay { MediaImage(url: url, fit: .cover, blurHash: poster.blurHash).accessibilityIdentifier("ReelPoster") }
                     .clipped()
             }
-            if mounts { video(playingNow: playingNow) }
+            if mounts, let url = input.reel.videoUrl { video(url: url, playingNow: playingNow) }
             if failedNow { failureLabel }
             gestureLayer(failed: failedNow)
             if !input.releasesHeavy, let overlay = input.reel.overlay { overlayView(overlay) }
@@ -90,9 +90,9 @@ struct ReelsVideoPage: View {
 
     // MARK: Video
 
-    private func video(playingNow: Bool) -> some View {
+    private func video(url: String, playingNow: Bool) -> some View {
         MediaVideo(
-            url: input.reel.videoUrl,
+            url: url,
             loop: input.loop,
             muted: input.muted,
             autoplay: input.isSettled,

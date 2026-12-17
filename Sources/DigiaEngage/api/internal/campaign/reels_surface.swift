@@ -157,7 +157,7 @@ final class ReelsSurface: ObservableObject, CampaignSurface {
         switch config.entry {
         case .direct: return startDirect(request, config)
         case .floating(let floater): return startFloating(request, floater)
-        case .inSlot(let slotKey):
+        case .inSlot(let slotKey, _):
             return startInline(request) { sdk.inlineSurface.startReelsSlot(request, InlineReelsSlotConfig(slotKey: slotKey)) }
         case .inlineCanvas(let card):
             return startInline(request) { sdk.inlineSurface.startCanvas(request, card) }

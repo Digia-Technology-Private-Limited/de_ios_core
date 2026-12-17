@@ -86,9 +86,9 @@ struct DefaultReelsPage: View {
         let poster = input.reel.posterUrl ?? input.reel.poster?.url
         ZStack {
             mediaVideoBackdrop
-            if input.mountsPlayer {
+            if input.mountsPlayer, let videoUrl = input.reel.videoUrl {
                 MediaVideo(
-                    url: input.reel.videoUrl,
+                    url: videoUrl,
                     thumbnailUrl: poster,
                     blurHash: input.reel.poster?.blurHash,
                     loop: input.loop,

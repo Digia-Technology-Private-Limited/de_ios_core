@@ -78,7 +78,7 @@ extension CampaignModel {
             switch cfg.entry {
             case .direct: return .reels
             case .floating: return .floaterCollapsed
-            case .inSlot(let slotKey): return .inline(slot: slotKey)
+            case .inSlot(let slotKey, _): return .inline(slot: slotKey)
             case .inlineCanvas(let card): return .inline(slot: card.slotKey)
             }
         case .unsupported, .splash, .invalidConfig: return nil

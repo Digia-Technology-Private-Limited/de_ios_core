@@ -86,7 +86,8 @@ struct ReelsPlanTests {
         let list = reels(8)
         let (plan, pool, _) = make(list)
         defer { plan.cancel(); MediaOrigin.end() }
-        let broken = try #require(URL(string: list[3].videoUrl))
+        let link = try #require(list[3].videoUrl)
+        let broken = try #require(URL(string: link))
         pool.recordFailure(.invalidURL, for: broken)
 
         plan.drive(settled: 3, firstFrameShown: false, showingFailed: false)

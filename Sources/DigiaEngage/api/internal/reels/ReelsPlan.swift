@@ -50,6 +50,9 @@ final class ReelsPlan {
         driver.usesNegativeCache = true
     }
 
+    /// The pages of the image reels: they hold no player, the plan only warms them (D17).
+    private var imagePages: Set<Int> { Set(reels.indices.filter { reels[$0].isImage }) }
+
     /// Whether the network class changed since the last plan (slow, metered): the plan is then driven again.
     var networkChanged: Bool {
         guard let plannedSlow else { return false }
@@ -71,14 +74,15 @@ final class ReelsPlan {
             guard let self else { return }
             // Range support is per server; the playing page's fetch has already recorded its server's answer.
             var rangeSupported = true
-            if let url = mediaUsableURL(reels[settled].videoUrl),
+            if let link = reels[settled].videoUrl, let url = mediaUsableURL(link),
                let info = await services.videoStore.contentInfo(for: url) {
                 rangeSupported = info.byteRangeAccessSupported
             }
             guard !Task.isCancelled else { return }
             let actions = ReelsWindow.plan(
                 count: reels.count, settled: settled, firstFrameShown: firstFrameShown, currentGaveUp: gaveUp,
-                slowNetwork: isSlow, rangeSupported: rangeSupported, metered: metered, lowClass: lowClass)
+                slowNetwork: isSlow, rangeSupported: rangeSupported, metered: metered, lowClass: lowClass,
+                images: imagePages)
             let keep = ReelsWindow.keepPlayersFor(
                 count: reels.count, settled: settled, firstFrameShown: firstFrameShown, currentGaveUp: gaveUp,
                 lowClass: lowClass)
@@ -92,8 +96,8 @@ final class ReelsPlan {
             let namespace = namespace
             driver.update(
                 actions: actions,
-                urlOf: { reels[$0].videoUrl },
-                isVideoOf: { _ in true },
+                urlOf: { reels[$0].imageUrl ?? reels[$0].videoUrl ?? "" },
+                isVideoOf: { !reels[$0].isImage },
                 keyOf: { reelsPoolKey(namespace: namespace, index: $0) },
                 keepPlayersFor: keep)
             // After the update: the driver has freed the holds the plan dropped and holds the new ones, so a page that

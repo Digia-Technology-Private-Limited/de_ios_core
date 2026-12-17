@@ -317,12 +317,16 @@ struct ReelsRail: View {
     }
 }
 
-/// A reel as a rail tile: a video with its poster as the still (P10) and a fixed turn of ``reelsRailTileMs``.
+/// A reel as a rail tile: a video with its poster as the still (P10) and a fixed turn of ``reelsRailTileMs``; an image reel
+/// (D17) is an image tile for the same turn, which plays nothing and so has nothing to hand over.
 func reelRailItem(_ reel: Reel) -> StoryItemConfig {
+    if let imageUrl = reel.imageUrl {
+        return StoryItemConfig(type: .image, url: imageUrl, duration: reelsRailTileMs)
+    }
     let poster = reelPoster(reel)
     return StoryItemConfig(
         type: .video,
-        url: reel.videoUrl,
+        url: reel.videoUrl ?? "",
         duration: nil,
         thumbnailPlayback: StoryThumbnailPlaybackConfig(
             startTimeMs: 0, durationMode: .fixed, durationMs: Int64(reelsRailTileMs)),

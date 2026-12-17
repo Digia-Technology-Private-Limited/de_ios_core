@@ -22,8 +22,9 @@ enum ReelsEntry: Equatable {
     case direct
     /// A floating window (a story-less floater entry, as gamification uses) opens the player.
     case floating(FloaterStoryConfig)
-    /// `inline` / `inSlot`: the reels player inside the slot (D16); it never opens a full-screen one.
-    case inSlot(slotKey: String)
+    /// `inline` / `inSlot`: the reels player inside the slot (D16); it never opens a full-screen one. `heightPerWidth` is the
+    /// slot height over its width the campaign sets (D17: `canvasHeight` over `designWidth`), nil when it sets none.
+    case inSlot(slotKey: String, heightPerWidth: CGFloat? = nil)
     /// `inline` / `canvas`: a designed card, with at most one reels rail widget. Carries its own slot key.
     case inlineCanvas(InlineCanvasConfig)
 }
@@ -36,6 +37,16 @@ struct InlineReelsSlotConfig: Equatable {
     let slotKey: String
 }
 
+/// The slot height range an author can set (D17): design pixels at ``reelsSlotDefaultDesignWidth``, scaled with `designWidth`.
+let reelsSlotMinHeight = 48.0
+let reelsSlotMaxHeight = 800.0
+let reelsSlotDefaultDesignWidth = 360.0
+
+/// An image reel stays this long by default and within these bounds, in seconds (D17).
+let reelImageDefaultSec = 5.0
+let reelImageMinSec = 1.0
+let reelImageMaxSec = 60.0
+
 struct ReelsPlayerConfig: Equatable {
     var startMuted = true
     var endBehavior = ReelsEndBehavior.loop
@@ -44,8 +55,8 @@ struct ReelsPlayerConfig: Equatable {
 
 struct Reel: Equatable {
     let id: String
-    /// `https` only.
-    let videoUrl: String
+    /// `https` only. Nil for an image reel (D17), which has ``imageUrl`` instead.
+    let videoUrl: String?
     /// The author's own poster override; nil unless it is an `https` string. Poster order is this,
     /// then ``poster`` (P10).
     let posterUrl: String?
@@ -54,6 +65,14 @@ struct Reel: Equatable {
     var poster: VideoPoster? = nil
     /// Drawn over the video, transparent: its stored background is ignored. Nil when absent or unreadable.
     let overlay: CampaignCanvas?
+    /// The picture of an image reel (D17), `https` only; nil for a video reel.
+    var imageUrl: String? = nil
+    /// How long an image reel stays on screen, 1 to 60 s (default 5 s); unused by a video.
+    var imageDurationMs = 5_000
+    /// How the video or the picture fills the page (D17): the story's own fit, `cover` unless the reel says otherwise.
+    var fit = StoryMediaFit.cover
+
+    var isImage: Bool { imageUrl != nil }
 }
 
 /// A reels campaign's config. ``reels`` is never empty and holds at most ``ReelsConfig/maxReels``.
@@ -84,7 +103,7 @@ struct ReelsConfig: Equatable {
         copy.videoPosters = posters
         copy.reels = reels.map { reel in
             var reel = reel
-            reel.poster = posters.poster(forVideoUrl: reel.videoUrl)
+            reel.poster = reel.videoUrl.flatMap { posters.poster(forVideoUrl: $0) }
             return reel
         }
         switch entry {
@@ -162,7 +181,7 @@ struct ReelsConfig: Equatable {
             let style = entry["inlineStyle"] as? String
             switch style {
             case "inSlot":
-                return .ok(.inSlot(slotKey: slotKey))
+                return .ok(.inSlot(slotKey: slotKey, heightPerWidth: slotHeightPerWidth(entry, campaignKey: campaignKey)))
             case "canvas":
                 // The card is the inline canvas payload; its slot key sits beside it.
                 guard var cardJson = json["card"] as? [String: Any] else {
@@ -181,6 +200,30 @@ struct ReelsConfig: Equatable {
         default:
             return .bad("reels entry kind is missing or unknown ('\(kind ?? "")')")
         }
+    }
+
+    /// The slot height over the slot width the campaign sets (D17): `canvasHeight` in design pixels against `designWidth` (360
+    /// when missing), kept inside 48 to 800 at 360. Nil (no height set, the old slot rule) when `canvasHeight` is missing or
+    /// not a number, or `designWidth` is present and not a positive number. A `canvas` entry never reads them.
+    static func slotHeightPerWidth(_ entry: [String: Any], campaignKey: String) -> CGFloat? {
+        guard entry["canvasHeight"] != nil else { return nil }
+        let height = strictNumber(entry["canvasHeight"])
+        let designWidth = entry["designWidth"] == nil ? reelsSlotDefaultDesignWidth : strictNumber(entry["designWidth"])
+        guard let height, let designWidth, designWidth > 0 else {
+            log.w(
+                "inSlot canvasHeight or designWidth is unreadable; no slot height is set",
+                campaign: campaignKey, stage: .parse)
+            return nil
+        }
+        let limit = designWidth / reelsSlotDefaultDesignWidth
+        let clamped = min(max(height, reelsSlotMinHeight * limit), reelsSlotMaxHeight * limit)
+        return CGFloat(clamped / designWidth)
+    }
+
+    /// `durationSec` of an image reel in ms: missing, not a number or not positive is 5 s; outside 1 to 60 s is clamped (D17).
+    static func imageDurationMs(_ raw: Any?) -> Int {
+        let seconds = strictNumber(raw).flatMap { $0 > 0 ? $0 : nil } ?? reelImageDefaultSec
+        return Int((min(max(seconds, reelImageMinSec), reelImageMaxSec) * 1000).rounded())
     }
 
     private static func parsePlayer(_ json: [String: Any]?, campaignKey: String) -> ReelsPlayerConfig {
@@ -214,10 +257,18 @@ struct ReelsConfig: Equatable {
                 skipReel(campaignKey, index, "has no id")
                 continue
             }
-            guard let videoUrl = (item["videoUrl"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  isHttps(videoUrl)
+            // `type` missing or null is a video; anything but `video` or `image` leaves the reel out (D17).
+            let type = item["type"]
+            if let type, !(type is NSNull), (type as? String) != "video", (type as? String) != "image" {
+                skipReel(campaignKey, index, "'\(id)' has an unknown type")
+                continue
+            }
+            let isImage = (type as? String) == "image"
+            let linkKey = isImage ? "imageUrl" : "videoUrl"
+            guard let link = (item[linkKey] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  isHttps(link)
             else {
-                skipReel(campaignKey, index, "'\(id)' has no https videoUrl")
+                skipReel(campaignKey, index, "'\(id)' has no https \(linkKey)")
                 continue
             }
             if seen.contains(id) {
@@ -238,11 +289,15 @@ struct ReelsConfig: Equatable {
                                       background: .none, children: $0.children) }
             reels.append(Reel(
                 id: id,
-                videoUrl: videoUrl,
-                posterUrl: (item["posterUrl"] as? String)
+                videoUrl: isImage ? nil : link,
+                posterUrl: isImage ? nil : (item["posterUrl"] as? String)
                     .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                     .flatMap { isHttps($0) ? $0 : nil },
-                overlay: overlay))
+                overlay: overlay,
+                imageUrl: isImage ? link : nil,
+                imageDurationMs: imageDurationMs(item["durationSec"]),
+                // The story's own reading of the wire fit, with the image rule for both types: a reel video may be stretched (O40).
+                fit: StoryMediaFit.fromWireValue((item["fit"] as? String) ?? "", mediaType: .image)))
         }
         return reels
     }
@@ -271,6 +326,13 @@ struct ReelsConfig: Equatable {
         guard let text = (raw as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty
         else { return nil }
         return text
+    }
+
+    /// A finite JSON number only: a boolean bridges to `NSNumber` too, and is not one.
+    private static func strictNumber(_ raw: Any?) -> Double? {
+        guard let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        let value = number.doubleValue
+        return value.isFinite ? value : nil
     }
 
     /// A JSON boolean only: `0` and `1` bridge to `Bool` through `NSNumber`, and are not booleans.

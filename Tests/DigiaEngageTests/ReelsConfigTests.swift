@@ -236,4 +236,101 @@ struct ReelsConfigTests {
         let posterUrls: [String?] = parsed.map { reel in reel.poster?.url }
         #expect(posterUrls == ["https://cdn.test/a-poster.jpg", nil])
     }
+
+    // MARK: D17: image reels, fit, inSlot height
+
+    /// The reels of the Test Kit's `reels_bad_types.json` (the contract of §2.2), as one list.
+    private let badTypes = [
+        #"{"id":"ok1","type":"video","videoUrl":"https://cdn.test/movie.mp4"}"#,
+        #"{"id":"b_type","type":"gif","videoUrl":"https://cdn.test/bunny.mp4"}"#,
+        #"{"id":"b_http","type":"image","imageUrl":"http://cdn.test/a.jpg","durationSec":3}"#,
+        #"{"id":"b_noimg","type":"image","durationSec":3}"#,
+        #"{"id":"b_fit","type":"video","videoUrl":"https://cdn.test/movie.mp4?reel=2","fit":"zoom"}"#,
+        #"{"id":"b_dur","type":"image","imageUrl":"HTTPS://cdn.test/a.jpg","durationSec":"soon"}"#,
+        #"{"id":"b_neg","type":"image","imageUrl":"https://cdn.test/b.jpg","durationSec":-4}"#,
+        #"{"id":"b_big","type":"image","imageUrl":"https://cdn.test/c.jpg","durationSec":500,"fit":"contain"}"#,
+    ]
+
+    @Test("the bad-types fixture: an unknown type, a non-https or missing image link drop the reel; a bad duration or fit degrades")
+    func badTypesDecisionTable() throws {
+        let reels = try reelsConfig(try parse(reels: badTypes)).reels
+        #expect(reels.map(\.id) == ["ok1", "b_fit", "b_dur", "b_neg", "b_big"])
+        let byId = Dictionary(uniqueKeysWithValues: reels.map { ($0.id, $0) })
+        #expect(byId["ok1"]?.isImage == false)
+        #expect(byId["b_fit"]?.fit == .cover)
+        // A duration that is not a number or not positive is 5 s; one past the bound is 60 s; a link is read case-insensitively.
+        #expect(byId["b_dur"]?.isImage == true)
+        #expect(byId["b_dur"]?.imageDurationMs == 5_000)
+        #expect(byId["b_neg"]?.imageDurationMs == 5_000)
+        #expect(byId["b_big"]?.imageDurationMs == 60_000)
+        #expect(byId["b_big"]?.fit == .contain)
+        // An image reel has no video link and no poster.
+        #expect(byId["b_dur"]?.videoUrl == nil)
+    }
+
+    @Test("an image's duration: fractions allowed, clamped to 1 to 60 s, a boolean is not a number")
+    func imageDuration() throws {
+        let cases: [(String, Int)] = [
+            ("0.5", 1_000), ("2.5", 2_500), ("60", 60_000), ("0", 5_000), ("true", 5_000), ("null", 5_000), ("1e308", 60_000),
+        ]
+        for (raw, expected) in cases {
+            let item = #"{"id":"i","type":"image","imageUrl":"https://cdn.test/a.jpg","durationSec":\#(raw)}"#
+            #expect(try reelsConfig(try parse(reels: [item])).reels.first?.imageDurationMs == expected, "durationSec \(raw)")
+        }
+    }
+
+    @Test("`type` missing or null reads as a video, a number or a boolean drops the reel")
+    func typeMissingOrNull() throws {
+        let reels = [
+            #"{"id":"a","videoUrl":"https://cdn.test/a.mp4"}"#,
+            #"{"id":"b","type":null,"videoUrl":"https://cdn.test/b.mp4"}"#,
+            #"{"id":"c","type":5,"videoUrl":"https://cdn.test/c.mp4"}"#,
+            #"{"id":"d","type":true,"videoUrl":"https://cdn.test/d.mp4"}"#,
+        ]
+        let parsed = try reelsConfig(try parse(reels: reels)).reels
+        #expect(parsed.map(\.id) == ["a", "b"])
+        #expect(parsed.allSatisfy { !$0.isImage })
+    }
+
+    @Test("the slot height of an inSlot entry: canvasHeight over designWidth, clamped, only for a finite number")
+    func slotHeight() throws {
+        let cases: [(String, CGFloat?)] = [
+            (#""canvasHeight":480"#, 480.0 / 360.0),
+            (#""canvasHeight":480,"designWidth":720"#, 480.0 / 720.0),
+            (#""canvasHeight":10"#, 48.0 / 360.0),
+            (#""canvasHeight":5000"#, 800.0 / 360.0),
+            // The clamp scales with designWidth: 800 at 360 is 1600 at 720.
+            (#""canvasHeight":5000,"designWidth":720"#, 1600.0 / 720.0),
+            (#""canvasHeight":"480""#, nil),
+            (#""canvasHeight":true"#, nil),
+            (#""canvasHeight":480,"designWidth":0"#, nil),
+            (#""canvasHeight":480,"designWidth":-360"#, nil),
+            (#""canvasHeight":480,"designWidth":"360""#, nil),
+            (#""designWidth":360"#, nil),
+        ]
+        for (fields, expected) in cases {
+            let config = try reelsConfig(try parse(
+                entry: "{\"kind\":\"inline\",\"inlineStyle\":\"inSlot\",\(fields)}", extra: ",\"slotKey\":\"s\""))
+            guard case .inSlot(_, let ratio) = config.entry else {
+                Issue.record("expected the inSlot entry for \(fields)")
+                continue
+            }
+            if let expected, let ratio {
+                #expect(abs(ratio - expected) < 0.0001, "\(fields)")
+            } else {
+                #expect(ratio == expected, "\(fields)")
+            }
+        }
+    }
+
+    @Test("a canvas entry never reads a slot height")
+    func canvasEntryHasNoSlotHeight() throws {
+        let config = try reelsConfig(try parse(
+            entry: #"{"kind":"inline","inlineStyle":"canvas","canvasHeight":480,"designWidth":360}"#,
+            extra: ",\"slotKey\":\"s\",\"card\":{\"designWidth\":360,\"canvas\":\(canvas())}"))
+        guard case .inlineCanvas = config.entry else {
+            Issue.record("expected the canvas entry")
+            return
+        }
+    }
 }

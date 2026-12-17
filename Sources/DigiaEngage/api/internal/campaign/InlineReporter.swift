@@ -21,7 +21,7 @@ final class InlineReporter {
         if case .reels(let reels)? = ctx.sdk.reelsSurface.entryCampaign(payload)?.config {
             let slotKey: String
             switch reels.entry {
-            case .inSlot(let key): slotKey = key
+            case .inSlot(let key, _): slotKey = key
             case .inlineCanvas(let card): slotKey = card.slotKey
             case .direct, .floating: return
             }
