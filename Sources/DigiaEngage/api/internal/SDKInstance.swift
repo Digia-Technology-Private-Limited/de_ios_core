@@ -488,6 +488,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         floaterStoryOrchestrator = FloaterStoryOrchestrator(
             onDismissed: { [weak self] state, reason, metrics, wasVisible in
                 self?.floaterStoryReporter.emitFloaterStoryDismissed(state, reason, metrics, wasVisible)
+                // A reels floating entry's snapshot and open player end with its floater.
+                self?.reelsSurface.onFloaterEnded(state.payload)
             },
             onCompleted: { [weak self] state in self?.floaterStoryReporter.emitFloaterStoryCompleted(state) },
             onStepViewed: { [weak self] state in self?.floaterStoryReporter.emitFloaterStoryStepViewed(state) },
@@ -714,6 +716,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             GameBridgeStorage.clearAll(defaults: defaults)
             self?.gamification.clearRewardsForUserChange()
             self?.gamificationSurface.clearForUserChange()
+            self?.reelsSurface.clearForUserChange()
         }
         currentSession.set(services.sessionManager, identity: services.identityManager, requestHeaders: services.requestHeaders)
         // The startup session is reported before the buffered user change
@@ -1356,7 +1359,14 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             return campaign.floaterStoryConfig != nil ? "story_floater" : "pip"
         case .inline, .banner, .inlineCanvas, .story: return nil
         case .gamification: return "gamification"
-        case .unsupported, .splash, .reels, .invalidConfig: return nil
+        // A floating entry is held by its floater, a direct one by the player; an inline one by its slot.
+        case .reels(let reels):
+            switch reels.entry {
+            case .direct: return "reels"
+            case .floating: return "story_floater"
+            case .inSlot, .inlineCanvas: return nil
+            }
+        case .unsupported, .splash, .invalidConfig: return nil
         }
     }
 
@@ -1806,7 +1816,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             case .nudge: nudgeSurface.end(occupant, reason: .cancelled)
             case .survey: surveySurface.end(occupant, reason: .cancelled)
             case .guide: guideSurface.end(occupant, reason: .cancelled)
-            case .floaterExpanded, .floaterCollapsed, .inline, .gamification, .reels: continue
+            case .reels: reelsSurface.end(occupant, reason: .cancelled)
+            case .floaterExpanded, .floaterCollapsed, .inline, .gamification: continue
             }
         }
     }
@@ -2036,7 +2047,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         case .gamification:
             return gamificationSurface.start(request)
         // An unreadable reels campaign is final; a readable one is routed by its entry (the surface
-        // rule already ran) and, until the player exists, dropped by the surface.
+        // rule already ran).
         case .reels:
             return reelsSurface.start(request)
         case .invalidConfig(let reason):
@@ -2128,9 +2139,10 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         case .guide, .floater, .floaterStory,
              .nudge, .survey, .inline, .banner, .inlineCanvas, .story, .gamification:
             supportsLiveTest = true
-        // Reels live test arrives with the player (I7).
-        case .unsupported, .reels, .invalidConfig: supportsLiveTest = false
-        case .splash: supportsLiveTest = false
+        // An unrenderable reels campaign is a reels campaign too: its test answers with the drop's own reason
+        // (`invalid_config`) rather than `campaign_unsupported`.
+        case .reels, .invalidConfig: supportsLiveTest = true
+        case .unsupported, .splash: supportsLiveTest = false
         }
         guard supportsLiveTest else {
             reporter.postFailed(
@@ -2420,9 +2432,9 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
                     self?.floaterStoryOrchestrator.openStory(initialIndex: index)
                 }, openGame: { [weak self] in
                     self?.gamification.openGame(forPayload: state.payload)
-                }, openReels: { [weak self] index in
-                    self?.openReelsFromEntry(state.payload, index: index)
-                })
+                },
+                // `Action.openReels` was decided by the window's tap, synchronously (``reelsEntryTap(_:payload:)``).
+                openReels: { _ in })
             )
         }
     }
@@ -2431,16 +2443,30 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     //
     // Inline impressions fire at first render; dismissal fires at final removal.
 
-    /// `Action.openReels`: a tap on a reels campaign's entry (floater window or inline canvas) opens the
-    /// player at `index`, clamped to the campaign's reels (P7). Refused, not queued, under any blocking
-    /// occupant: wider than a story floater's open, which checks nudge, survey and guide only.
+    /// `Action.openReels`: a tap on a reels campaign's entry (floater window or inline canvas) opens the player at
+    /// `index`, clamped to the campaign's reels (P7). Refused, not queued, under any blocking occupant but the
+    /// entry's own (``ReelsSurface/blockingOccupant(_:for:)``; wider than a story floater's open, which checks
+    /// nudge, survey and guide only). Returns whether a player opened.
     @discardableResult
     func openReelsFromEntry(_ payload: CEPTriggerPayload, index: Int) -> Bool {
-        if surfaceOccupants().contains(where: { $0.kind.isBlocking }) {
+        if ReelsSurface.blockingOccupant(surfaceOccupants(), for: payload) != nil {
             log.d("Reels not opened — a blocking surface is on screen", campaign: payload.campaignKey)
             return false
         }
         return reelsSurface.openPlayer(payload, requestedIndex: index)
+    }
+
+    /// A tap on an entry canvas, decided synchronously by the host (before it sends its generic click or runs the
+    /// actions in a task). A tap carrying `Action.openReels` in a reels entry opens the player (or is refused) here
+    /// and the host sends no generic click for it either way: I9 sends the reels click when this answers
+    /// ``ReelsEntryTap/opened``. Any other tap, and the same action in another campaign type, is ``ReelsEntryTap/notReels``:
+    /// an ordinary tap that keeps its own click (P4r1-03).
+    func reelsEntryTap(_ actions: [EngageAction], payload: CEPTriggerPayload) -> ReelsEntryTap {
+        guard let index = actions.lazy.compactMap({ action -> Int? in
+            if case .openReels(let index) = action { return index }
+            return nil
+        }).first, reelsSurface.isReelsEntry(payload) else { return .notReels }
+        return openReelsFromEntry(payload, index: index) ? .opened : .refused
     }
 
     /// Resolves the campaign for `payload`: a live test's transient entry if
@@ -2801,6 +2827,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         AnchorRegistry.shared.resetForTesting()
         floaterOrchestrator.dispose()
         floaterStoryOrchestrator.dispose()
+        reelsSurface.reset()
         StoryLayerPresence.shared.reset()
         activeExternalGuide = nil
         events.clearImpressions()

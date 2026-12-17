@@ -436,7 +436,12 @@ private struct FloaterStorySessionView: View {
         // Exactly one event either way. Emitting both, which is what happened when the action
         // runner reported a step click of its own, put two identically-named "Digia Step Clicked"
         // events on the wire for a single tap on a story page.
-        if let step = request.step, step.kind == .storyPage {
+        //
+        // A tap on a reels entry that opens reels is decided here, synchronously, and sends no generic
+        // click whether the open is refused or not: the reels click is I9's. Another campaign type keeps
+        // its own click (P4r1-03).
+        if SDKInstance.shared.reelsEntryTap(request.actions, payload: state.payload) != .notReels {
+        } else if let step = request.step, step.kind == .storyPage {
             SDKInstance.shared.storyReporter.reportStoryStepClicked(
                 state.payload,
                 itemIndex: step.index + 1,

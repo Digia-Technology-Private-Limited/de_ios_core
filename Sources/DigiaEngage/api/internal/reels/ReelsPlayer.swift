@@ -2,8 +2,8 @@ import SwiftUI
 internal import DigiaVideoEngine
 
 /// The reels player's content (reels plan I5; Android `ReelsPlayerContent`): the session, the download plan and the
-/// pager. One value is one player open: the session, the mute and the plan start fresh each time it appears. The
-/// entry point I7 presents in `StoryLayer`; no entry opens it yet.
+/// pager. One value is one player open: the session, the mute and the plan start fresh each time it appears.
+/// ``ReelsRenderer`` presents it in `StoryLayer`.
 ///
 /// `startIndex` is the reel it opens at (already clamped by P7; clamped again here, never a failure). `chrome` is the
 /// canvas drawn once over the pager (nil: the SDK's own close alone, P9). `content` nil draws the real page
@@ -64,6 +64,8 @@ struct ReelsPlayer: View {
         // safe area the overlay and the chrome keep to is read by the pager's own controller (``ReelsPlayerModel/setSafeInsets(_:)``).
         .ignoresSafeArea()
         .background(Color.black.ignoresSafeArea())
+            // iOS has no back button: VoiceOver's escape gesture is the back (the same idempotent close).
+            .accessibilityAction(.escape) { model.close(.backGesture) }
             .onAppear {
                 model.setContext(variables: variables, campaignKey: campaignKey)
                 model.setPlaybackAllowed(layerPlaybackAllowed && applicationActive)

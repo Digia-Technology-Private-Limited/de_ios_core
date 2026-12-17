@@ -73,6 +73,11 @@ public struct DigiaHost<Content: View>: View {
                 .zIndex(5)
                 .shownIf(drawsOverlays)
 
+            // The reels player is presented in the story layer; this draws nothing itself.
+            ReelsRenderer()
+                .zIndex(5)
+                .shownIf(drawsOverlays)
+
             SurveyRenderer(orchestrator: surveyOrchestrator)
                 .mediaCoverExempt(.nudge)
                 .zIndex(4)

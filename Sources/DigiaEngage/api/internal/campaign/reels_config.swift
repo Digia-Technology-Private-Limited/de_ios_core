@@ -58,6 +58,10 @@ struct ReelsConfig: Equatable {
     /// The chrome drawn over every reel; nil means the SDK's own close alone (P9).
     let chrome: CampaignCanvas?
     var reels: [Reel]
+    /// The campaign's whole `videoPosters` map, for the videos of the overlays and the chrome: a player with no
+    /// presenting view (a `direct` entry) hands it to them through the environment (P0r3-08). Empty when the
+    /// campaign has none.
+    var videoPosters = VideoPosters.empty
 
     enum Result: Equatable {
         case ok(ReelsConfig)
@@ -69,6 +73,7 @@ struct ReelsConfig: Equatable {
     /// posters of the entry's own canvas videos.
     func withVideoPosters(_ posters: VideoPosters) -> ReelsConfig {
         var copy = self
+        copy.videoPosters = posters
         copy.reels = reels.map { reel in
             var reel = reel
             reel.poster = posters.poster(forVideoUrl: reel.videoUrl)
