@@ -19,10 +19,10 @@ struct ReelsHooksHostedTests {
         var log: [String] = []
         var sent: [EngageAnalyticsEvent] = []
 
-        init() {
+        init(itemTotal: Int = 3) {
             let box = SentBox()
             stats = ReelsShowingStats(
-                displayStyle: "reels_direct", itemTotal: 3, reelIdOf: { "r\($0)" }, startMuted: true,
+                displayStyle: "reels_direct", itemTotal: itemTotal, reelIdOf: { "r\($0)" }, startMuted: true,
                 clock: reelsUptimeMs, send: { box.events.append($0) })
             self.box = box
             stats.opened()
@@ -91,6 +91,36 @@ struct ReelsHooksHostedTests {
         #expect(ended.watchMs < elapsedMs - 800, "the 0.9 s pause is no watch time: \(ended.watchMs) of \(elapsedMs)")
         #expect(ended.loops == 0, "a scrub is no loop")
         #expect((ended.maxPercent ?? 0) >= 50 && Double(duration) > 0, "and the scrub's landing place counts for the percent")
+    }
+
+    // Fails if an image reel's first draw stops being its Step Viewed (D19), its numbers stop following the video's rules (the
+    // timer's elapsed time against its duration is its percent: 100 once it has run out, and no loop), its watch ignores the
+    // move at the end (the gate drops it part-way through, R46/R50), or the showing does not complete when its second reel is
+    // viewed: two images, the first of 1 s advancing to the second.
+    @Test("an image visit: Step Viewed on its draw, Step Dismissed at 100 % with no loop, Completed with the last reel")
+    func imageVisitOnTheWire() async throws {
+        let tee = Tee(itemTotal: 2)
+        var config = ReelsPlayerConfig()
+        config.endBehavior = .advance
+        func image(_ id: String) throws -> Reel {
+            let workspace = try #require(FixtureLoader.workspaceURL())
+            return Reel(
+                id: id, videoUrl: nil, posterUrl: nil, overlay: nil,
+                imageUrl: workspace.appendingPathComponent("testkit/mock-server/assets/strawberry.jpg").absoluteString,
+                imageDurationMs: 1_000)
+        }
+        let rig = try ReelsHostedRig(count: 0, config: config, reels: [image("a"), image("b")], observer: tee)
+        defer { rig.tearDown() }
+        try #require(await rig.wait(8) { tee.events.contains { $0 is ReelsEvent.Completed } }, "the second image was viewed")
+
+        let names = tee.events.map(\.eventName)
+        #expect(names == ["Digia Step Viewed", "Digia Step Dismissed", "Digia Step Viewed", "Digia Experience Completed"], "\(names)")
+        let ended = try #require(tee.events.compactMap { $0 as? ReelsEvent.StepDismissed }.first)
+        #expect(ended.maxPercent == 100 && ended.loops == 0)
+        // Its second, and then the first part of the move to the next reel, until the gate drops it (R46/R50): never more than the
+        // second plus the move (0.3 s), and not less than the second the timer ran.
+        #expect(ended.watchMs >= 900 && ended.watchMs < 1_400, "\(ended.watchMs)")
+        #expect(ended.itemIndex == 1 && ended.reelId == "r0")
     }
 }
 }
