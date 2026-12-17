@@ -410,6 +410,8 @@ extension DigiaEngageTests {
             }
 
             let neverShown = try #require(try open("cep-1"), "the first delivery shows")
+            // All three reels play, but the player never drew (no `markPlayerShown`): its held events are never sent.
+            for page in 0 ..< 3 { play(try #require(neverShown.stats), page) }
             sdk.reelsSurface.closePlayer(token: neverShown.token, reason: .cancelled)
 
             let partial = try #require(try open("cep-2"), "a showing that never displayed does not stop it")
