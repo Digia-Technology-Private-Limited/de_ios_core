@@ -80,6 +80,8 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
         view.backgroundColor = .black
         parking.frame = view.bounds
         parking.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        // A parked page has the frame of the page on screen: VoiceOver must not reach (or activate) its overlay.
+        parking.accessibilityElementsHidden = true
         view.addSubview(parking)
         let layout = UICollectionViewFlowLayout()
         layout.scrollDirection = .vertical

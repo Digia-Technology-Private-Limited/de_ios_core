@@ -54,9 +54,29 @@ struct ReelsPagerHostedTests {
             let eventsBefore = rig.pageEvents.count
             try swipe(rig, up: false)
             try #require(await rig.wait { rig.pagerOffset.map { abs($0 - CGFloat(page) * h) < 1 } ?? false }, "rests on reel \(page)")
-            if let before { #expect(rig.layer(of: page) === before, "reel \(page) kept its layer on the way back") }
+            let kept = try #require(before, "reel \(page)'s layer exists before the swipe back")
+            #expect(rig.layer(of: page) === kept, "reel \(page) kept its layer on the way back")
             #expect(rig.pageEvents[eventsBefore...].filter(\.moving).isEmpty, "no first frame while moving back to \(page)")
         }
+    }
+
+    // Fails if a parked neighbour's overlay is reachable by VoiceOver: it sits under the collection view at the frame of the
+    // page on screen, so a double-tap there would run the next reel's actions (P3i-r2-01).
+    @Test("at rest only the reel on screen has accessible overlay elements, and activating it acts for that reel")
+    func parkedPagesAreHiddenFromAccessibility() async throws {
+        let rig = try ReelsHostedRig(count: 3, overlay: try ReelsHostedRig.overlayWithDismissButton(), recordsPage: true, overlayOnEveryReel: true)
+        defer { rig.tearDown() }
+        try #require(await rig.waitPlaying())
+        try #require(await rig.wait { rig.layer(of: 1) != nil }, "reel 1 is parked")
+        await rig.pause(0.8)
+
+        // The call to action fills the bottom of the screen; the mute and close buttons of the chrome are above it.
+        let buttons = rig.accessibleElements().filter {
+            $0.accessibilityTraits.contains(.button) && $0.accessibilityFrame.minY > rig.size.height * 0.8
+        }
+        try #require(buttons.count == 1, "one button reachable at the overlay's frame, got \(buttons.count)")
+        buttons[0].accessibilityActivate()
+        #expect(rig.actions == [0], "activation ran reel 0's action only")
     }
 }
 }

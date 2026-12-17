@@ -25,7 +25,7 @@ final class ReelsHostedRig {
     init(
         count: Int = 3, config: ReelsPlayerConfig = ReelsPlayerConfig(), chrome: CampaignCanvas? = nil,
         overlay: CampaignCanvas? = nil, urls override: [String]? = nil, posterUrl: String? = nil,
-        recordsPage: Bool = false, rightToLeft: Bool = false
+        recordsPage: Bool = false, rightToLeft: Bool = false, overlayOnEveryReel: Bool = false
     ) throws {
         let workspace = try #require(FixtureLoader.workspaceURL())
         let movie = workspace.appendingPathComponent("testkit/mock-server/assets/movie.mp4")
@@ -39,7 +39,7 @@ final class ReelsHostedRig {
         self.folder = folder
         self.urls = urls
         let reels = urls.enumerated().map { index, url in
-            Reel(id: "r\(index)", videoUrl: url, posterUrl: posterUrl, overlay: index == 0 ? overlay : nil)
+            Reel(id: "r\(index)", videoUrl: url, posterUrl: posterUrl, overlay: index == 0 || overlayOnEveryReel ? overlay : nil)
         }
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         window = UIWindow(windowScene: scene)
@@ -67,7 +67,7 @@ final class ReelsHostedRig {
                     onMutedByOther: callbacks.onMutedByOther, onProgress: callbacks.onProgress)
                 return AnyView(ReelsVideoPage(
                     input: input, callbacks: recorded,
-                    env: ReelsPageEnv(showSeekBar: config.showSeekBar, onAction: { _, _ in })))
+                    env: ReelsPageEnv(showSeekBar: config.showSeekBar, onAction: { [weak self] page, _ in self?.actions.append(page) })))
             }
         }
         let player = ReelsPlayer(reels: reels, startIndex: 0, config: config, chrome: chrome, host: host, content: content)
@@ -148,6 +148,28 @@ final class ReelsHostedRig {
             try? await Task.sleep(nanoseconds: 50_000_000)
         }
         return condition()
+    }
+
+    /// The accessibility elements VoiceOver can reach in the window, in the order it walks them (a view or element under
+    /// `accessibilityElementsHidden` is not reached).
+    func accessibleElements() -> [NSObject] {
+        var found: [NSObject] = []
+        func walk(_ object: NSObject) {
+            if object.accessibilityElementsHidden { return }
+            if object.isAccessibilityElement { found.append(object); return }
+            if let elements = object.accessibilityElements {
+                for case let element as NSObject in elements { walk(element) }
+                return
+            }
+            let count = object.accessibilityElementCount()
+            if count != NSNotFound, count > 0 {
+                for index in 0 ..< count { if let element = object.accessibilityElement(at: index) as? NSObject { walk(element) } }
+                return
+            }
+            if let view = object as? UIView { for sub in view.subviews { walk(sub) } }
+        }
+        walk(window)
+        return found
     }
 
     func pause(_ seconds: TimeInterval) async {
