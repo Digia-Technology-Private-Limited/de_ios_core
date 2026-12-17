@@ -65,6 +65,23 @@ struct ReelsInlineTouchTests {
         #expect(!rig.surface.handoverPending)
     }
 
+    // Fails if a card with the rail off draws the rail anyway (`showRail`), or its `Action.openReels` button does not reach the
+    // surface through the card's own tap path: the button opens reel 3 (index 2) with no handover, and nothing was playing.
+    @Test("with the rail off, an openReels button on the card opens its reel and no tile plays")
+    func buttonOnACardWithTheRailOff() async throws {
+        let rig = try await ReelsInlineHostedRig(style: "canvasButton")
+        defer { rig.tearDown() }
+        _ = try rig.deliver()
+        try await rig.harness.settle(1.0)
+        #expect(rig.player(0) == nil && rig.player(1) == nil, "no rail: no tile plays")
+
+        try await rig.harness.tap(id: "watch_reel_3")
+
+        let showing = try #require(rig.surface.player, "the button opened the player")
+        #expect(showing.startIndex == 2)
+        #expect(showing.handedOverIndex == nil)
+    }
+
     // Fails if the preview's real tap does not open reel 0 with its handover: the same assertions as the accessibility
     // activation, through a finger.
     @Test("a tap on the inSlot preview opens reel 0 on the same player, never paused")

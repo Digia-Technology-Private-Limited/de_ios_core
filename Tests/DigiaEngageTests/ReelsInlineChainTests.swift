@@ -132,5 +132,18 @@ struct ReelsInlineChainTests {
         #expect(player.positionMs >= before, "the playhead was kept: \(before) -> \(player.positionMs)")
         #expect(player.isPlaying)
     }
+
+    // Fails if a metered network still plays the preview (the `metered` arm of the preview's rule, D6): the poster only, and
+    // no player is borrowed for it.
+    @Test("on a metered network the inSlot preview borrows no player")
+    func meteredNetworkBorrowsNoPlayer() async throws {
+        let (rig, _) = try await start(style: "inSlot", metered: true)
+        defer { rig.end() }
+
+        try await rig.harness.settle(1.5)
+
+        #expect(rig.pool.heldPlayer(for: rig.key(0)) == nil)
+        #expect(rig.harness.element(id: "ReelsInSlotPreview") != nil, "the preview itself is on screen")
+    }
 }
 }

@@ -44,23 +44,41 @@ final class ReelsInlineHostedRig {
     /// local files.
     private static func campaign(style: String, videos: [String], poster: String?) throws -> CampaignModel {
         var template: [String: Any] = [
-            "templateType": "reels", "slotKey": slotKey, "entry": ["kind": "inline", "inlineStyle": style],
+            "templateType": "reels", "slotKey": slotKey, "entry": ["kind": "inline", "inlineStyle": style == "inSlot" ? "inSlot" : "canvas"],
             "reels": videos.indices.map { ["id": "r\($0)", "videoUrl": "https://cdn.test/\($0).mp4"] },
         ]
-        if style == "canvas" {
+        if style == "canvas" || style == "canvasButton" {
+            // `canvasButton`: the rail is off and a button opens reel 3 (`Action.openReels { index: 2 }`).
+            let railOn = style == "canvas"
+            var children: [[String: Any]] = [
+                [
+                    "kind": "widget", "id": "rail", "rect": ["x": 0, "y": 0, "width": 1, "height": 1],
+                    "widget": [
+                        "type": "digia/reelsRail",
+                        "props": ["showRail": railOn, "cardAspectRatio": 0.5625, "cardSpacing": 12, "cardCornerRadius": 12],
+                    ],
+                ]
+            ]
+            if !railOn {
+                children.append([
+                    "kind": "widget", "id": "watch_reel_3", "rect": ["x": 0.05, "y": 0.55, "width": 0.9, "height": 0.3],
+                    "widget": [
+                        "type": "digia/button",
+                        "props": [
+                            "isPrimary": false,
+                            "style": ["variant": "fill", "fill": ["type": "solid", "color": "#4945FF"]],
+                            "cornerRadius": 8,
+                            "label": ["spans": [["text": "Watch reel 3", "typography": ["fontSize": 14, "fontWeight": 600], "color": "#FFFFFF"]]],
+                            "onClick": ["steps": [["type": "Action.openReels", "data": ["index": 2]]]],
+                        ],
+                    ],
+                ])
+            }
             template["card"] = [
                 "designWidth": 360,
                 "canvas": [
                     "version": 2, "canvasWidth": 360, "canvasHeight": 200,
-                    "children": [
-                        [
-                            "kind": "widget", "id": "rail", "rect": ["x": 0, "y": 0, "width": 1, "height": 1],
-                            "widget": [
-                                "type": "digia/reelsRail",
-                                "props": ["showRail": true, "cardAspectRatio": 0.5625, "cardSpacing": 12, "cardCornerRadius": 12],
-                            ],
-                        ]
-                    ],
+                    "children": children,
                 ] as [String: Any],
             ] as [String: Any]
         }
