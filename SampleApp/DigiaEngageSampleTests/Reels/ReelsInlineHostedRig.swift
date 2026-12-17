@@ -27,6 +27,11 @@ final class ReelsInlineHostedRig {
         case horizontalPager
         /// Two slots, 300 pt high each, one above the other, in the window (the pool cap and the slot turn).
         case twoSlots
+        /// The slot in the window, which the test removes and puts back through ``ReelsSlotToggle`` (a host that really tears
+        /// the slot down: a navigation push, a tab switch of a React Native screen).
+        case toggled(ReelsSlotToggle)
+        /// A SwiftUI `ScrollView` with the slot `offset` pt below the visible area and 1500 pt of content after it.
+        case belowTheFold(CGFloat)
     }
 
     /// A network class for the slot's metered rule (nil: the real one).
@@ -81,8 +86,21 @@ final class ReelsInlineHostedRig {
                 }
             }
         case .uiKitScroll, .horizontalPager:
-            let horizontal = host == .horizontalPager
+            let horizontal: Bool
+            if case .horizontalPager = host { horizontal = true } else { horizontal = false }
             try harness.mount { SlotScrollHost(horizontal: horizontal, content: slot(Self.slotKey)).ignoresSafeArea() }
+        case let .toggled(toggle):
+            try harness.mount { ReelsToggledSlotHost(toggle: toggle, content: slot(Self.slotKey)) }
+        case let .belowTheFold(offset):
+            try harness.mount {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        Color.clear.frame(height: offset)
+                        slot(Self.slotKey)
+                        Color.clear.frame(height: 1500)
+                    }
+                }
+            }
         case .twoSlots:
             try harness.mount {
                 VStack(spacing: 0) {
@@ -96,7 +114,7 @@ final class ReelsInlineHostedRig {
         var campaigns = [try Self.campaign(
             style: style, videos: videos, poster: posterUrl, startMuted: startMuted, overlay: overlay,
             imageAt: imageAt, picture: picture, slotEntry: slotEntry)]
-        if host == .twoSlots {
+        if case .twoSlots = host {
             campaigns.append(
                 try Self.campaign(
                     style: style, videos: videos, poster: posterUrl, startMuted: startMuted, overlay: overlay,
@@ -207,6 +225,33 @@ final class ReelsInlineHostedRig {
         harness.tearDown()
         try? FileManager.default.removeItem(at: folder)
         TouchSynthesizer.drainRunLoop(for: 0.2)
+    }
+}
+
+extension ReelsInlineHostedRig.Host: Equatable {
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        switch (lhs, rhs) {
+        case let (.toggled(a), .toggled(b)): return a === b
+        case let (.belowTheFold(a), .belowTheFold(b)): return a == b
+        case (.plain, .plain), (.swiftUIScroll, .swiftUIScroll), (.uiKitScroll, .uiKitScroll),
+            (.horizontalPager, .horizontalPager), (.twoSlots, .twoSlots): return true
+        default: return false
+        }
+    }
+}
+
+/// Whether a ``ReelsInlineHostedRig/Host/toggled(_:)`` slot is in the host's view tree.
+@MainActor
+final class ReelsSlotToggle: ObservableObject {
+    @Published var present = true
+}
+
+struct ReelsToggledSlotHost: View {
+    @ObservedObject var toggle: ReelsSlotToggle
+    let content: AnyView
+
+    var body: some View {
+        if toggle.present { content } else { Color.clear }
     }
 }
 

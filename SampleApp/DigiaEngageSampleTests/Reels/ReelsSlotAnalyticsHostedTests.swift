@@ -60,23 +60,22 @@ struct ReelsSlotAnalyticsHostedTests {
         defer { rig.tearDown() }
         _ = try rig.deliver()
         try await rig.wait("reel 0 plays") { (rig.player(0)?.positionMs ?? 0) > 1_000 }
-        let started = Date()
 
         var top = try #require(rig.window.rootViewController)
         while let next = top.presentedViewController { top = next }
         let cover = UIViewController()
         cover.modalPresentationStyle = .fullScreen
         top.present(cover, animated: false)
-        try await rig.harness.settle(1.0)
+        try await rig.harness.settle(3.0)
         cover.dismiss(animated: false)
         try await rig.wait("the reel plays again") { rig.player(0)?.isPlaying == true }
         try await rig.harness.settle(1.0)
 
         let slot = try #require(rig.harness.element(id: "ReelsInSlotPlayer"))
         let next = try #require(slot.accessibilityCustomActions?.first { $0.name == "Next reel" })
+        let playheadMs = Int(rig.player(0)?.positionMs ?? 0)
         _ = next.actionHandler?(next)
         try await rig.wait("reel 1 plays") { (rig.player(1)?.positionMs ?? 0) > 300 }
-        let elapsedMs = Int(Date().timeIntervalSince(started) * 1000)
         rig.sdk.inlineController.dismissCampaign(ReelsInlineHostedRig.slotKey)
 
         let viewed = try await wire(rig, "Digia Step Viewed").map { int($0, "item_index") }
@@ -84,7 +83,60 @@ struct ReelsSlotAnalyticsHostedTests {
         #expect(viewed == [1, 2], "one Step Viewed per reel: \(viewed)")
         #expect(dismissed.map { int($0, "item_index") } == [1, 2], "one Step Dismissed per reel")
         let first = try #require(dismissed.first.flatMap { int($0, "watch_ms") })
-        #expect(first < elapsedMs - 600, "the 1 s under the cover is no watch time: \(first) of \(elapsedMs)")
+        // The reel resumed at its playhead after the cover: its watch time is about the playhead (the start-up is the difference,
+        // ~0.5 s), and a counted cover would add 3 000 ms.
+        #expect(abs(first - playheadMs) < 1_500, "the 3 s under the cover is no watch time: \(first) for a playhead of \(playheadMs)")
+    }
+
+    // Fails if a host that really tears the slot down (the player's state released) does not end the slot's visit
+    // (`ReelsSlotState`'s teardown calling `slotTornDown`): the Step Dismissed would wait for the entry's end, and the slot's
+    // return (a new player, the same reel) would be swallowed into the old visit, without a second Step Viewed.
+    @Test("a slot the host removes ends its visit, and the slot back starts a new one")
+    func removedSlotEndsItsVisit() async throws {
+        let toggle = ReelsSlotToggle()
+        let rig = try await ReelsInlineHostedRig(style: "inSlot", count: 3, host: .toggled(toggle))
+        defer { rig.tearDown() }
+        _ = try rig.deliver()
+        try await rig.wait("reel 0 plays") { (rig.player(0)?.positionMs ?? 0) > 1_000 }
+
+        toggle.present = false
+        try await rig.harness.settle(1.0)
+        let atRemoval = try await wire(rig, "Digia Step Dismissed")
+        #expect(atRemoval.count == 1, "the Step Dismissed arrives with the removal, within 1 s: \(atRemoval.count)")
+        toggle.present = true
+        try await rig.wait("reel 0 plays again in the new player") { (rig.player(0)?.positionMs ?? 0) > 1_000 }
+        try await rig.harness.settle(0.5)
+        rig.sdk.inlineController.dismissCampaign(ReelsInlineHostedRig.slotKey)
+
+        let viewed = try await wire(rig, "Digia Step Viewed").map { int($0, "item_index") }
+        let dismissed = try await wire(rig, "Digia Step Dismissed").map { int($0, "item_index") }
+        #expect(viewed == [1, 1], "the same reel's second visit is a new visit: \(viewed)")
+        #expect(dismissed == [1, 1], "one Step Dismissed per visit: \(dismissed)")
+    }
+
+    // Fails if the slot scrolled in does not start the completion clock at its first activation (`ReelsPlayer` keying the clock on
+    // `started` instead of `active`): a non-metered slot below the fold has started since its composition, and the 3 s it
+    // waited would be in the number. (Metered or not decides nothing here: `ReelsInSlotPlayer` sets `metered` after the player
+    // has appeared, which would hide the break in the metered test.)
+    @Test("a non-metered slot below the fold starts its completion clock when it scrolls in")
+    func belowTheFoldClockStartsWhenItScrollsIn() async throws {
+        let rig = try await ReelsInlineHostedRig(style: "inSlot", count: 1, host: .belowTheFold(2_000), metered: false)
+        defer { rig.tearDown() }
+        _ = try rig.deliver()
+        try await rig.harness.settle(3.0)
+        try #require(try await wire(rig, "Digia Experience Completed").isEmpty, "nothing plays below the fold")
+
+        let scroll = try #require(Self.scrollView(in: rig.window), "the host's scroll view")
+        scroll.setContentOffset(CGPoint(x: 0, y: 2_000 - 200), animated: false)
+        try await rig.wait("the reel plays") { (rig.player(0)?.positionMs ?? 0) > 300 }
+        let completed = try #require(try await wire(rig, "Digia Experience Completed").first)
+        let ms = try #require(int(completed, "time_to_complete_ms"))
+        #expect(ms < 2_000, "from the scroll-in, not from the 3 s before it: \(ms)")
+    }
+
+    private static func scrollView(in view: UIView) -> UIScrollView? {
+        if let scroll = view as? UIScrollView, scroll.contentSize.height > 1_000 { return scroll }
+        return view.subviews.lazy.compactMap { scrollView(in: $0) }.first
     }
 }
 }
