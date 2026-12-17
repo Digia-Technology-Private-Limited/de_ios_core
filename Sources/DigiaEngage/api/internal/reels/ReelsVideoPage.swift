@@ -65,7 +65,7 @@ struct ReelsVideoPage: View {
             gestureLayer(failed: failedNow)
             if !input.releasesHeavy, let overlay = input.reel.overlay { overlayView(overlay) }
             if seekBarVisible(
-                campaignOn: env.showSeekBar, hostAllows: true, firstFrame: shownFrame, durationMs: durationMs,
+                campaignOn: env.showSeekBar, firstFrame: shownFrame, durationMs: durationMs,
                 failed: failedNow)
             {
                 seekBar

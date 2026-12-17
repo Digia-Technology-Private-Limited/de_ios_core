@@ -22,8 +22,9 @@ struct ReelsInlineTouchTests {
     }
 
     // Fails if a tap on the playing tile does not hand its player over (`storyRailHandover` in the rail, the handover through
-    // `openReelsFromEntry`): the open would carry none. The player must be the tile's own, still playing, with the
-    // playhead where the tile had it, and the page must have joined it and let the handover go.
+    // `openReelsFromEntry`): the open would carry none, which only the `handedOverIndex` line sees. The other lines state the
+    // outcome (the tile's own player, still playing, the playhead kept, the handover let go after the join) and also hold
+    // without the handover in this host; the hold itself is pinned by the `HeldPreview` tests in `ReelsEntryTests`.
     @Test("a tap on the rail's playing tile opens its reel on the same player, never paused, playhead kept")
     func tapOnThePlayingTile() async throws {
         let rig = try await ReelsInlineHostedRig(style: "canvas")
@@ -82,8 +83,8 @@ struct ReelsInlineTouchTests {
         #expect(showing.handedOverIndex == nil)
     }
 
-    // Fails if the preview's real tap does not open reel 0 with its handover: the same assertions as the accessibility
-    // activation, through a finger.
+    // Fails if the preview's real tap does not open reel 0 with its handover (the `handedOverIndex` line): the same
+    // assertions as the accessibility activation, through a finger.
     @Test("a tap on the inSlot preview opens reel 0 on the same player, never paused")
     func tapOnTheInSlotPreview() async throws {
         let rig = try await ReelsInlineHostedRig(style: "inSlot")

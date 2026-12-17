@@ -85,16 +85,16 @@ struct ReelsPageRulesTests {
         #expect(!chromeProvidesMute(nil))
     }
 
-    // Fails if any one of the five conditions stops hiding the bar: before the first frame, an unknown duration (a
-    // live stream), the failure state, the campaign switch, the host switch (the inSlot and rail previews).
+    // Fails if any one of the four conditions stops hiding the bar: before the first frame, an unknown duration (a
+    // live stream), the failure state, the campaign switch (already combined with the host's: the previews pass it off).
     @Test("the seek bar hides before the first frame, without a duration, on failure and when switched off")
     func seekBarVisibility() {
         func visible(
-            campaignOn: Bool = true, hostAllows: Bool = true, firstFrame: Bool = true, durationMs: Int64? = 30_000,
+            campaignOn: Bool = true, firstFrame: Bool = true, durationMs: Int64? = 30_000,
             failed: Bool = false
         ) -> Bool {
             seekBarVisible(
-                campaignOn: campaignOn, hostAllows: hostAllows, firstFrame: firstFrame, durationMs: durationMs,
+                campaignOn: campaignOn, firstFrame: firstFrame, durationMs: durationMs,
                 failed: failed)
         }
         #expect(visible())
@@ -103,7 +103,6 @@ struct ReelsPageRulesTests {
         #expect(!visible(durationMs: 0))
         #expect(!visible(failed: true))
         #expect(!visible(campaignOn: false))
-        #expect(!visible(hostAllows: false))
     }
 
     // Fails if a drag releases a reel the person had paused, or leaves a playing one paused (D11), or if a tap no

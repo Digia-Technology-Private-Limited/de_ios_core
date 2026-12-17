@@ -440,23 +440,24 @@ private struct FloaterStorySessionView: View {
         // A tap on a reels entry that opens reels is decided here, synchronously, and sends no generic
         // click whether the open is refused or not: the reels click is I9's. Another campaign type keeps
         // its own click (P4r1-03).
-        if SDKInstance.shared.reelsEntryTap(request.actions, payload: state.payload) != .notReels {
-        } else if let step = request.step, step.kind == .storyPage {
-            SDKInstance.shared.storyReporter.reportStoryStepClicked(
-                state.payload,
-                itemIndex: step.index + 1,
-                ctaLabel: request.label,
-                actionType: action?.analyticsType,
-                actionUrl: action?.analyticsURL
-            )
-        } else {
-            SDKInstance.shared.floaterStoryReporter.reportFloaterStoryClicked(
-                elementId: request.elementId,
-                actionType: action?.analyticsType ?? "",
-                ctaRole: request.isPrimary ? "primary" : "secondary",
-                ctaLabel: request.label,
-                actionUrl: action?.analyticsURL
-            )
+        if SDKInstance.shared.reelsEntryTap(request.actions, payload: state.payload) == .notReels {
+            if let step = request.step, step.kind == .storyPage {
+                SDKInstance.shared.storyReporter.reportStoryStepClicked(
+                    state.payload,
+                    itemIndex: step.index + 1,
+                    ctaLabel: request.label,
+                    actionType: action?.analyticsType,
+                    actionUrl: action?.analyticsURL
+                )
+            } else {
+                SDKInstance.shared.floaterStoryReporter.reportFloaterStoryClicked(
+                    elementId: request.elementId,
+                    actionType: action?.analyticsType ?? "",
+                    ctaRole: request.isPrimary ? "primary" : "secondary",
+                    ctaLabel: request.label,
+                    actionUrl: action?.analyticsURL
+                )
+            }
         }
         SDKInstance.shared.runFloaterStoryAction(state: state, request: request)
     }

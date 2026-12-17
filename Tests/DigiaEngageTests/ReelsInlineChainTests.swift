@@ -104,9 +104,10 @@ struct ReelsInlineChainTests {
         var everPaused: Bool { statuses.contains(.paused) }
     }
 
-    // Fails if a tap on the playing preview does not hand its player over (the `storyRailHandover` in `open`): the preview
-    // then lets go of the player before the page joins, the pool pauses and parks it, and the page picks it up again. The
-    // player must be the same one throughout, never paused, and its playhead must not go back.
+    // Fails if a tap on the playing preview does not hand its player over (the `storyRailHandover` in `open`), through the
+    // `handedOverIndex` line only: in this host the page borrows before the preview lets go, so "same player, never paused,
+    // playhead kept" holds without the handover too. Those lines state the outcome; the hold itself is pinned by the
+    // `HeldPreview` tests in `ReelsEntryTests`.
     @Test("a tap on the playing inSlot preview opens reel 0 on the same player, never paused, playhead kept")
     func inSlotHandover() async throws {
         let (rig, _) = try await start(style: "inSlot")
