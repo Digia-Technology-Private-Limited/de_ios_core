@@ -31,6 +31,8 @@ struct StoryItemConfig: Equatable {
     var ctaCornerRadius: Int = 8
     var ctaAction: StoryCtaAction?
     var actions: [EngageAction] = []
+    /// A video item's rail-card-only poster (D20); the viewer never reads it. See ``storyRailItem(_:)``.
+    var railPosterUrl: String?
 
     static func fromJson(_ json: [String: Any]) -> StoryItemConfig? {
         guard let url = json["url"] as? String, !url.isEmpty else { return nil }
@@ -65,7 +67,8 @@ struct StoryItemConfig: Equatable {
             ctaBackgroundColor: json.nonBlankString("ctaBackgroundColor") ?? "#4945FF",
             ctaCornerRadius: json.int("ctaCornerRadius", default: 8),
             ctaAction: ctaAction,
-            actions: actions
+            actions: actions,
+            railPosterUrl: mediaType == .video ? railPosterUrlOf(json["railPosterUrl"]) : nil
         )
     }
 

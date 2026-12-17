@@ -36,12 +36,14 @@ struct StoryThumbnail: View {
     var holding: () -> Bool = { false }
 
     var body: some View {
+        // The tile's own still (D20 rail poster chain); the viewer's page keeps reading `item`.
+        let tile = storyRailItem(item)
         ZStack {
             // Contained media leaves letterbox space: opaque black, as on `main`.
             Color.black
             if item.type == .video, playing {
                 StoryThumbnailVideo(
-                    item: item,
+                    item: tile,
                     poolKey: poolKey,
                     usesNegativeCache: usesNegativeCache,
                     repeatWindow: repeatWindow,
@@ -54,10 +56,20 @@ struct StoryThumbnail: View {
                 // A rail restart starts every card's window again.
                 .id(restartGeneration)
             } else {
-                StoryThumbnailStill(item: item)
+                StoryThumbnailStill(item: tile)
             }
         }
     }
+}
+
+/// The item a rail card draws its still from (D20). A video with a `railPosterUrl` shows that plain image (no
+/// BlurHash, so the dark backdrop holds while it loads) in the card's own fit, ahead of its own thumbnail and the
+/// generated poster; any other item is returned as it is. The viewer never calls this: it keeps reading `thumbnail`.
+func storyRailItem(_ item: StoryItemConfig) -> StoryItemConfig {
+    guard let rail = item.railPosterUrl else { return item }
+    var tile = item
+    tile.thumbnail = .image(source: rail, fit: item.thumbnailBoxFit, placeholder: nil)
+    return tile
 }
 
 extension StoryItemConfig {

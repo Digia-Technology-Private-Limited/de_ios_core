@@ -237,6 +237,40 @@ struct ReelsConfigTests {
         #expect(posterUrls == ["https://cdn.test/a-poster.jpg", nil])
     }
 
+    // Fails if `ReelsConfig.parse` stops reading `railPosterUrl` (the override loses), reads it for an image reel (the image
+    // row), `railPosterUrlOf` lets an unusable value through (the bad rows), or `reelRailItem` stops handing it to the tile.
+    @Test("a reel's tile draws railPosterUrl, else posterUrl, else the generated poster; the page never does")
+    func reelRailPosterChain() throws {
+        func extra(_ rail: String?, own: Bool) -> String {
+            (own ? ",\"posterUrl\":\"https://cdn.test/own.jpg\"" : "") + (rail.map { ",\"railPosterUrl\":\($0)" } ?? "")
+        }
+        let reels = [
+            reel("a", extra: extra("\"https://cdn.test/rail.jpg\"", own: true)),
+            reel("b", extra: extra("\"http://cdn.test/rail.jpg\"", own: true)),
+            reel("c", extra: extra("\"HTTPS://cdn.test/rail.jpg\"", own: false)),
+            reel("d", extra: extra("5", own: false)),
+            reel("e", extra: extra(nil, own: false)),
+            "{\"id\":\"f\",\"type\":\"image\",\"imageUrl\":\"https://cdn.test/f.jpg\",\"railPosterUrl\":\"https://cdn.test/rail.jpg\"}",
+        ]
+        let json = try object(
+            "{\"id\":\"c1\",\"campaignKey\":\"k1\",\"campaignType\":\"reels\","
+                + "\"videoPosters\":{\"https://cdn.test/c.mp4\":{\"url\":\"https://cdn.test/gen.jpg\"},"
+                + "\"https://cdn.test/d.mp4\":{\"url\":\"https://cdn.test/gen.jpg\"}},"
+                + "\"templateConfig\":{\"entry\":{\"kind\":\"direct\"},\"reels\":[\(reels.joined(separator: ","))]}}")
+        let parsed = try reelsConfig(try #require(try CampaignModel.fromJson(json)).config).reels
+        let tile = parsed.map { RailPosterProbe.tile(reelRailItem($0)) }
+        let rail = RailPosterProbe.image("https://cdn.test/rail.jpg")
+        #expect(tile[0] == rail)
+        #expect(reelPoster(parsed[0]).url == "https://cdn.test/own.jpg")
+        #expect(tile[1] == RailPosterProbe.image("https://cdn.test/own.jpg"))
+        #expect(tile[2] == rail)
+        #expect(reelPoster(parsed[2]).url == "https://cdn.test/gen.jpg")
+        #expect(tile[3] == RailPosterProbe.image("https://cdn.test/gen.jpg"))
+        #expect(tile[4] == nil)
+        #expect(parsed[5].railPosterUrl == nil)
+        #expect(reelRailItem(parsed[5]).railPosterUrl == nil)
+    }
+
     // MARK: D17: image reels, fit, inSlot height
 
     /// The reels of the Test Kit's `reels_bad_types.json` (the contract of §2.2), as one list.

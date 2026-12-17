@@ -408,5 +408,7 @@ func reelRailItem(_ reel: Reel) -> StoryItemConfig {
             .image(
                 source: $0, fit: .cover,
                 placeholder: poster.blurHash.map { ImagePlaceholder(type: .blurhash, blurHash: $0) })
-        })
+        },
+        // D20: the rail tile draws this ahead of the poster above; the player's page never reads it.
+        railPosterUrl: reel.railPosterUrl)
 }

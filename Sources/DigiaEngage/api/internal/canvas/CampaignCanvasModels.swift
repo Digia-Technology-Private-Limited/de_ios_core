@@ -174,6 +174,8 @@ struct CampaignCanvasStoryPage: Equatable, Sendable {
     let canvas: CampaignCanvas
     /// The dashboard-cut still of a video page (`thumbnailPoster`), shown before its first frame.
     var thumbnailPoster: VideoPoster? = nil
+    /// The rail card's own poster (D20): `https` only, video pages only. The rail tile alone draws it.
+    var railPosterUrl: String? = nil
 }
 
 /// `Sendable` is declared rather than inferred, and has to be.

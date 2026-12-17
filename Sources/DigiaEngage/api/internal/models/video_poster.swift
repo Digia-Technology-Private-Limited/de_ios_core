@@ -29,6 +29,18 @@ struct VideoPoster: Equatable {
     }
 }
 
+/// A video item's `railPosterUrl` (D20): the poster drawn on its rail card only, never in the full-screen player.
+/// Nil unless it is a non-blank `https` string (scheme lowercased: the image loader compares it case-sensitively),
+/// so a missing, non-string or unusable value just drops out of the rail card's poster chain. A plain URL: it has
+/// no BlurHash. Never throws.
+func railPosterUrlOf(_ value: Any?) -> String? {
+    guard let trimmed = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+          trimmed.lowercased().hasPrefix("https://"),
+          trimmed.count > "https://".count
+    else { return nil }
+    return "https://" + trimmed.dropFirst("https://".count)
+}
+
 /// The posters the backend generated for the videos in one campaign: its `videoPosters` map, a
 /// sibling of `templateConfig`, keyed by the video URL with its signing and expiry query
 /// parameters removed (`mediaCacheIdentity(of:)`, the engine's cache identity).

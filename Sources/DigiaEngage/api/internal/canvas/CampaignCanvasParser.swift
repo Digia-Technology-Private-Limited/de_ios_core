@@ -176,7 +176,8 @@ struct CampaignCanvasParser {
                     ),
                     duration: seconds > 0 ? seconds : fallbackSeconds,
                     canvas: canvas,
-                    thumbnailPoster: VideoPoster.from(propertyObject(page["thumbnailPoster"]))
+                    thumbnailPoster: VideoPoster.from(propertyObject(page["thumbnailPoster"])),
+                    railPosterUrl: page["thumbnailType"] as? String == "video" ? railPosterUrlOf(page["railPosterUrl"]) : nil
                 )
             )
         }

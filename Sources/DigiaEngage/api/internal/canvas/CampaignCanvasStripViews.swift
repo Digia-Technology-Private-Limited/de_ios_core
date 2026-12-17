@@ -91,7 +91,8 @@ func canvasStoryItem(_ page: CampaignCanvasStoryPage) -> StoryItemConfig {
             )
         } : nil,
         boxFit: boxFit,
-        thumbnailBoxFit: thumbnailBoxFit
+        thumbnailBoxFit: thumbnailBoxFit,
+        railPosterUrl: page.railPosterUrl
     )
 }
 

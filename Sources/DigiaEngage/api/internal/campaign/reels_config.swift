@@ -71,6 +71,8 @@ struct Reel: Equatable {
     var imageDurationMs = 5_000
     /// How the video or the picture fills the page (D17): the story's own fit, `cover` unless the reel says otherwise.
     var fit = StoryMediaFit.cover
+    /// The rail card's own poster (D20): `https` only, video reels only. The rail tile alone draws it; the player never reads it.
+    var railPosterUrl: String? = nil
 
     var isImage: Bool { imageUrl != nil }
 }
@@ -297,7 +299,8 @@ struct ReelsConfig: Equatable {
                 imageUrl: isImage ? link : nil,
                 imageDurationMs: imageDurationMs(item["durationSec"]),
                 // The story's own reading of the wire fit, with the image rule for both types: a reel video may be stretched (O40).
-                fit: StoryMediaFit.fromWireValue((item["fit"] as? String) ?? "", mediaType: .image)))
+                fit: StoryMediaFit.fromWireValue((item["fit"] as? String) ?? "", mediaType: .image),
+                railPosterUrl: isImage ? nil : railPosterUrlOf(item["railPosterUrl"])))
         }
         return reels
     }
