@@ -179,9 +179,12 @@ final class ReelsSurface: ObservableObject, CampaignSurface {
         guard let campaign = entryCampaign(payload), case .reels(let config) = campaign.config, !config.reels.isEmpty else {
             return nil
         }
+        var heightPerWidth: CGFloat?
+        if case .inSlot(_, let ratio) = config.entry { heightPerWidth = ratio }
         return ReelsSlotShowing(
             reels: config.reels, player: config.player,
-            variables: buildVariableContext(schemas: campaign.variableSchemas, cepVars: payload.variables))
+            variables: buildVariableContext(schemas: campaign.variableSchemas, cepVars: payload.variables),
+            heightPerWidth: heightPerWidth)
     }
 
     /// The reels an inline entry of `payload` shows (its snapshot), or nil when the entry has none.

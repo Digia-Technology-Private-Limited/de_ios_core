@@ -46,7 +46,8 @@ final class ReelsInlineHostedRig {
 
     init(
         style: String, count: Int = 3, poster: Bool = false, host: Host = .plain, metered: Bool? = nil,
-        startMuted: Bool = true, overlay: CampaignCanvas? = nil, imageAt: Set<Int> = []
+        startMuted: Bool = true, overlay: CampaignCanvas? = nil, imageAt: Set<Int> = [],
+        slotEntry: [String: Any] = [:]
     ) async throws {
         self.style = style
         let workspace = try #require(FixtureLoader.workspaceURL())
@@ -94,7 +95,7 @@ final class ReelsInlineHostedRig {
         let picture = assets.appendingPathComponent("strawberry.jpg").absoluteString
         var campaigns = [try Self.campaign(
             style: style, videos: videos, poster: posterUrl, startMuted: startMuted, overlay: overlay,
-            imageAt: imageAt, picture: picture)]
+            imageAt: imageAt, picture: picture, slotEntry: slotEntry)]
         if host == .twoSlots {
             campaigns.append(
                 try Self.campaign(
@@ -108,10 +109,13 @@ final class ReelsInlineHostedRig {
     /// local files.
     private static func campaign(
         style: String, videos: [String], poster: String?, startMuted: Bool = true, overlay: CampaignCanvas? = nil,
-        key: String = campaignKey, slotKey: String = slotKey, imageAt: Set<Int> = [], picture: String = ""
+        key: String = campaignKey, slotKey: String = slotKey, imageAt: Set<Int> = [], picture: String = "",
+        slotEntry: [String: Any] = [:]
     ) throws -> CampaignModel {
         var template: [String: Any] = [
-            "templateType": "reels", "slotKey": slotKey, "entry": ["kind": "inline", "inlineStyle": style == "inSlot" ? "inSlot" : "canvas"],
+            "templateType": "reels", "slotKey": slotKey,
+            // `slotEntry`: the inSlot entry's own fields (D17: `canvasHeight`, `designWidth`).
+            "entry": ["kind": "inline", "inlineStyle": style == "inSlot" ? "inSlot" : "canvas"].merging(slotEntry) { _, new in new },
             "player": ["startMuted": startMuted],
             "reels": videos.indices.map { ["id": "r\($0)", "videoUrl": "https://cdn.test/\($0).mp4"] },
         ]

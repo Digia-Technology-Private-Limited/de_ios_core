@@ -202,6 +202,20 @@ struct ReelsInlineRulesTests {
         #expect(reelsSlotHeight(width: 360, offeredHeight: 0) == 0)
     }
 
+    // Fails if the campaign's height stops scaling with the width, keeps the 9:16 cap, ignores a bounded host's smaller height,
+    // or is cut by an unbounded one (D17).
+    @Test("a campaign height is the slot's width times the ratio; a bounded host caps it, an unbounded one does not")
+    func campaignSlotHeight() {
+        let ratio: CGFloat = 480.0 / 360.0
+        #expect(reelsSlotHeight(width: 360, offeredHeight: nil, heightPerWidth: ratio) == 480)
+        #expect(reelsSlotHeight(width: 390, offeredHeight: nil, heightPerWidth: ratio) == 520, "scales with the width")
+        #expect(reelsSlotHeight(width: 360, offeredHeight: .infinity, heightPerWidth: ratio) == 480, "a scroll view offers none")
+        #expect(reelsSlotHeight(width: 360, offeredHeight: 900, heightPerWidth: ratio) == 480, "the host's room is not taken")
+        #expect(reelsSlotHeight(width: 360, offeredHeight: 300, heightPerWidth: ratio) == 300, "a fixed host caps it")
+        #expect(abs(reelsSlotHeight(width: 360, offeredHeight: nil, heightPerWidth: 2.2) - 792) < 0.001, "taller than 9:16 is allowed")
+        #expect(abs(reelsSlotHeight(width: 360, offeredHeight: 1000, heightPerWidth: 2.2) - 792) < 0.001)
+    }
+
     // Fails if a tile loses its poster or its fixed turn: the tile shows the reel's poster (P10) and takes a 5 s turn.
     @Test("a reel is a rail tile with its poster and a fixed 5 s turn")
     func reelRailItemShape() {
