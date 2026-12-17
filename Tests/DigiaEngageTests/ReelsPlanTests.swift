@@ -153,5 +153,36 @@ struct ReelsPlanTests {
         }
         #expect(MediaOrigin.requests(for: dead).isEmpty, "a cached failure is never requested by the warm")
     }
+
+    // Fails if the plan's repeated image warms leave a decoded copy of a GIF in the memory cache: the plan warms the page
+    // on screen and every image within two on each update, and a page reached later would draw frozen on its first frame.
+    @Test("a GIF reel the plan warmed on several updates still animates when its page draws")
+    func warmedGIFReelAnimates() async throws {
+        let gif = try MediaPrefetchTests.twoFrameGIF()
+        let links = (0 ..< 4).map { _ in MediaOrigin.rawURL("plan-\(UUID().uuidString).gif") }
+        let list = links.enumerated().map { Reel(id: "g\($0)", videoUrl: nil, posterUrl: nil, overlay: nil, imageUrl: $1) }
+        let (plan, _, _) = make(list)
+        defer { plan.cancel(); MediaOrigin.end() }
+        let urls = try links.map { try #require(URL(string: $0)) }
+        for url in urls { MediaOrigin.set(.status(200, gif), for: url) }
+
+        plan.drive(settled: 0, firstFrameShown: true, showingFailed: false)
+        #expect(await waitUntilMedia { urls[0...2].allSatisfy { !MediaOrigin.requests(for: $0).isEmpty } })
+        plan.drive(settled: 1, firstFrameShown: true, showingFailed: false)
+        #expect(await waitUntilMedia { urls.allSatisfy { !MediaOrigin.requests(for: $0).isEmpty } })
+        try? await Task.sleep(nanoseconds: 800_000_000)
+
+        let drawn = CallCount()
+        let window = MediaStage.image(url: links[2], fit: .contain, onSuccess: { drawn.value += 1 })
+        defer { ComponentTestHost.unmount(window) }
+        #expect(await waitUntilMedia { drawn.value > 0 })
+        var seen = Set<Data>()
+        for _ in 0 ..< 10 {
+            ComponentTestHost.drainRunLoop(for: 0.25)
+            if let data = ComponentTestHost.settledImage(of: window).pngData() { seen.insert(data) }
+        }
+        #expect(seen.count > 1, "the frames change: the picture plays")
+        #expect(MediaOrigin.requests(for: urls[2]).count == 1, "warmed once, drawn from the cache")
+    }
 }
 }

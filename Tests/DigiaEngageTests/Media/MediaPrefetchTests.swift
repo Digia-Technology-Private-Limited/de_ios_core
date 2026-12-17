@@ -2,6 +2,7 @@ import Foundation
 import SwiftUI
 import Testing
 import ImageIO
+import SDWebImage
 import UIKit
 
 @testable import DigiaEngage
@@ -63,7 +64,7 @@ struct MediaPrefetchTests {
     }
 
     /// A looping two-frame GIF (red, then blue, one second each).
-    private static func twoFrameGIF() throws -> Data {
+    static func twoFrameGIF() throws -> Data {
         let data = NSMutableData()
         let dest = try #require(CGImageDestinationCreateWithData(data, "com.compuserve.gif" as CFString, 2, nil))
         CGImageDestinationSetProperties(dest, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary)
@@ -104,6 +105,84 @@ struct MediaPrefetchTests {
         let later = ComponentTestHost.settledImage(of: window).pngData()
         #expect(first != later, "the frames change: the picture plays")
         #expect(MediaOrigin.requests(for: image).count == 1, "the draw read the warmed bytes")
+    }
+
+    /// Whether the mounted picture plays: snapshots over two frame lengths (1 s each) are not all the same.
+    private func plays(_ window: UIWindow) -> Bool {
+        var seen = Set<Data>()
+        for _ in 0 ..< 10 {
+            ComponentTestHost.drainRunLoop(for: 0.25)
+            if let data = ComponentTestHost.settledImage(of: window).pngData() { seen.insert(data) }
+        }
+        return seen.count > 1
+    }
+
+    /// Mounts the picture and answers whether it plays.
+    private func drawnAndPlays(_ image: URL) async -> (drawn: Bool, plays: Bool) {
+        let drawn = CallCount()
+        let window = MediaStage.image(url: image.absoluteString, fit: .contain, onSuccess: { drawn.value += 1 })
+        defer { ComponentTestHost.unmount(window) }
+        guard await waitUntilMedia(condition: { drawn.value > 0 }) else { return (false, false) }
+        return (true, plays(window))
+    }
+
+    // Fails if a second warm of a picture already cached loads it again: the load copies the picture decoded from disk
+    // into the memory cache as a plain image, and the plan warms the same picture on every update.
+    @Test("warming an animated image twice, then drawing it, still animates with one request")
+    func warmTwiceThenDrawAnimates() async throws {
+        MediaOrigin.install()
+        defer { MediaOrigin.end() }
+        let image = MediaOrigin.url("warm-twice-\(UUID().uuidString).gif")
+        MediaOrigin.set(.status(200, try Self.twoFrameGIF()), for: image)
+
+        await MediaPrefetch.warm(image.absoluteString, kind: .image)
+        await MediaPrefetch.warm(image.absoluteString, kind: .image)
+
+        let result = await drawnAndPlays(image)
+        #expect(result.drawn)
+        #expect(result.plays, "the frames change: the picture plays")
+        #expect(MediaOrigin.requests(for: image).count == 1)
+    }
+
+    // Fails if the warm loads a picture already on disk (an earlier session's): same copy into memory as above.
+    @Test("warming an animated image already on disk, then drawing it, still animates with no request")
+    func warmOnDiskThenDrawAnimates() async throws {
+        MediaOrigin.install()
+        defer { MediaOrigin.end() }
+        let image = MediaOrigin.url("warm-disk-\(UUID().uuidString).gif")
+        let gif = try Self.twoFrameGIF()
+        MediaOrigin.set(.status(200, gif), for: image)
+        let key = try #require(DigiaImagePipeline.imageManager.cacheKey(for: image))
+        DigiaImagePipeline.imageCache.storeImageData(toDisk: gif, forKey: key)
+
+        await MediaPrefetch.warm(image.absoluteString, kind: .image)
+
+        let result = await drawnAndPlays(image)
+        #expect(result.drawn)
+        #expect(result.plays, "the frames change: the picture plays")
+        #expect(MediaOrigin.requests(for: image).isEmpty)
+    }
+
+    // Fails if the warm's request decodes without the animated class: a draw mounted while the warm still downloads
+    // joins that request and gets what the warm's context decodes.
+    @Test("a draw joining a warm still downloading animates, with one request")
+    func drawJoiningTheWarmAnimates() async throws {
+        MediaOrigin.install()
+        defer { MediaOrigin.end() }
+        let image = MediaOrigin.url("warm-inflight-\(UUID().uuidString).gif")
+        MediaOrigin.set(.status(200, try Self.twoFrameGIF()), for: image, held: true)
+
+        let warm = Task { await MediaPrefetch.warm(image.absoluteString, kind: .image) }
+        #expect(await waitUntilMedia { MediaOrigin.requests(for: image).count == 1 })
+        let drawn = CallCount()
+        let window = MediaStage.image(url: image.absoluteString, fit: .contain, onSuccess: { drawn.value += 1 })
+        defer { ComponentTestHost.unmount(window) }
+        ComponentTestHost.drainRunLoop(for: 0.3)
+        MediaOrigin.release(image)
+        await warm.value
+        #expect(await waitUntilMedia { drawn.value > 0 })
+        #expect(plays(window), "the frames change: the picture plays")
+        #expect(MediaOrigin.requests(for: image).count == 1)
     }
 }
 }
