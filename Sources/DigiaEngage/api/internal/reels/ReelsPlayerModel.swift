@@ -309,7 +309,7 @@ struct ReelsPlayerHost {
     /// Whether the entry still holds the handed-over player for the page to join. False once the page joined it or the
     /// entry's 2 s fallback gave it up: the page then starts at 0 like any other (N-r2-1).
     var handoverHeld: () -> Bool = { true }
-    /// What the entry's accumulators hear (I9): the visits, the frames, the play state, the stalls, the seeks and the mute.
+    /// What the entry's accumulators hear (I9): the visits, the frames, the play state, the seeks and the mute.
     var observer: ReelsPlayerObserver?
     /// The player is on screen (an `inSlot` player's composition) or left it. An `inSlot` entry opens its showing's numbers on the
     /// first and has nothing to do on the second: a disappearance is idle, not the end of the visit.

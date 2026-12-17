@@ -14,7 +14,7 @@ final class ReelsHostedRig {
     var dismissals: [DismissReason] = []
     var progress: [(page: Int, position: Int64, duration: Int64?)] = []
     var actions: [Int] = []
-    /// With `recordsPage`: the `failure_kind` of every failure (nil: the engine gave none) and the first-frame events.
+    /// With `recordsPage`: the failure kind of every image failure (nil: a video, which has none) and the first-frame events.
     var failures: [String?] = []
     var firstFrames: [Bool] = []
     /// With `recordsPage`: every first-frame event with its page and whether the pager was moving when it fired.
