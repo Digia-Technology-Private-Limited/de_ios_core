@@ -42,7 +42,7 @@ struct ReelsSlotStateTests {
         let state = slot(ReelsSlotTurn(), metered: true)
         visible(state)
         #expect(!state.started && !state.active)
-        state.tap()
+        #expect(state.tap() == false, "it was not playing before the tap")
         #expect(state.started && state.active)
         state.metered = false
         state.metered = true

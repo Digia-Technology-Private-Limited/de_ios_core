@@ -174,6 +174,25 @@ struct ReelsPlayerModelTests {
         #expect(resumes(1) == false, "a page that was left starts at 0 when moved back to")
     }
 
+    // Fails if a tap on a slot that was not playing toggles the sound (`ReelsPlayerModel.slotTap`, D16i-r1-02): a tap on a
+    // visible slot without the turn, or on a started one under half visible, only asks for the turn; the sound stays as it was.
+    @Test("a tap toggles the sound only on a slot that was playing; the first tap on a metered slot unmutes")
+    func slotTapTogglesTheSoundOnlyWhenPlaying() {
+        let model = handoverModel(start: 0, handedOver: nil)
+        var playing = false
+        model.setEmbedded(started: true, tap: { playing })
+        let muted = model.session.muted
+        model.slotTap()
+        #expect(model.session.muted == muted, "not playing: the tap only asks for the turn")
+        playing = true
+        model.slotTap()
+        #expect(model.session.muted == !muted, "playing: the tap toggles the sound")
+        model.session.chooseMuted(true)
+        model.setEmbedded(started: false, tap: { false })
+        model.slotTap()
+        #expect(model.session.muted == false, "the first tap on a metered slot plays with sound")
+    }
+
     // Fails if `pagerSettled` does not put the page it settles on into `started` when that page already drew its first
     // frame while parked (D16i-r1-01): the reel swiped to would restart at 0 on any remount.
     @Test("a neighbour that drew while parked resumes on a remount once it is settled; one that did not starts at 0")

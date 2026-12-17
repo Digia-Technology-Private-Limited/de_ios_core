@@ -25,11 +25,11 @@ internal import DigiaVideoEngine
 /// (rotation, a scene resize) re-lays the pager out pinned to the settled page.
 /// What turns ``ReelsPlayer`` into the `inSlot` player (D16; Android `ReelsEmbedded`). `active`: the slot plays now (at least
 /// half visible, nothing covers it, started, and it holds the slot turn); `started`: false on a metered network until the
-/// first tap (posters only, no player, no download); `tap`: the slot's own part of a tap (take the slot turn, mark started).
+/// first tap (posters only, no player, no download); `tap`: the slot's own part of a tap (take the slot turn, mark started); it returns whether the slot was playing before the tap.
 struct ReelsEmbedded {
     var active: Bool
     var started: Bool
-    var tap: () -> Void
+    var tap: () -> Bool
 }
 
 struct ReelsPlayer: View {

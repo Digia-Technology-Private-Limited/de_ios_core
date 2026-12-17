@@ -350,7 +350,7 @@ struct ReelsInSlotPlayerTests {
     }
 
     // Fails if two slots on one screen both hold players (`ReelsSlotTurn`): up to six players past the pool, or if a tap on the
-    // slot without the turn is ignored (D16a-r1-04: it takes the turn).
+    // slot without the turn is ignored (D16a-r1-04: it takes the turn), or unmutes it (D16i-r1-02).
     @Test("two slots on one screen: one plays at a time, and a tap on the other takes the turn")
     func oneSlotAtATime() async throws {
         let rig = try await ReelsInlineHostedRig(style: "inSlot", host: .twoSlots)
@@ -374,6 +374,10 @@ struct ReelsInSlotPlayerTests {
             return idleIndex == 0 ? now.first > 0 && now.second == 0 : now.second > 0 && now.first == 0
         }
         #expect(rig.surface.player == nil)
+        // Android's branch: the tap that takes the turn does not unmute (D16i-r1-02).
+        try await wait(rig, "the tapped slot's reel plays") { (rig.player(0, second: idleIndex == 1)?.positionMs ?? 0) > 300 }
+        let tapped = try #require(rig.player(0, second: idleIndex == 1))
+        #expect(tapped.avPlayer.isMuted, "the tap took the turn and did not unmute the slot")
     }
 }
 }

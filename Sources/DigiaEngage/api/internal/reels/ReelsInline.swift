@@ -168,10 +168,14 @@ final class ReelsSlotState: ObservableObject {
     var active: Bool { wantsToPlay && holdsTurn }
 
     /// The slot's part of a tap (the sound is the player's): take the turn when visible, start a metered slot.
-    func tap() {
+    /// Returns whether the slot was playing before the tap (the sound toggles only then).
+    @discardableResult
+    func tap() -> Bool {
+        let wasActive = active
         if eligible { turn.take(self) }
         if !started { tapped = true }
         settle()
+        return wasActive
     }
 
     private func settle() {

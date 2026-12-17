@@ -38,7 +38,7 @@ final class ReelsPlayerModel: ObservableObject {
     /// The `inSlot` player (D16): a slot, not a screen. Its tap toggles the sound and its plan runs only while it is active.
     let embedded: Bool
     private var embeddedStarted = true
-    private var embeddedTap: () -> Void = {}
+    private var embeddedTap: () -> Bool = { false }
     private let lowClass: Bool
     private var plan: ReelsPlan?
     private var lastDriven: DriveKey?
@@ -89,16 +89,21 @@ final class ReelsPlayerModel: ObservableObject {
 
     /// The slot's side of its player (D16): whether it has started (false on a metered link until the first tap) and what the
     /// slot does besides the sound on a tap (it takes the slot turn and starts).
-    func setEmbedded(started: Bool, tap: @escaping () -> Void) {
+    func setEmbedded(started: Bool, tap: @escaping () -> Bool) {
         embeddedStarted = started
         embeddedTap = tap
     }
 
-    /// A tap on the slot: the first one on a metered link starts the reel with sound; every later one toggles the sound.
+    /// A tap on the slot: the first one on a metered link starts the reel with sound; one on a slot that is playing toggles the
+    /// sound; one on a visible slot that does not hold the turn only asks for it (the sound stays as it was).
     func slotTap() {
         let started = embeddedStarted
-        embeddedTap()
-        session.chooseMuted(started ? !session.muted : false)
+        let wasPlaying = embeddedTap()
+        if !started {
+            session.chooseMuted(false)
+        } else if wasPlaying {
+            session.chooseMuted(!session.muted)
+        }
     }
 
     /// The slot went idle (scrolled below half, covered, another slot has the turn): every player is given back and its
