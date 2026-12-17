@@ -54,6 +54,18 @@ struct ReelsImagePageLoadTests {
                 env: ReelsPageEnv(showSeekBar: true, onAction: { _, _ in })
             )
             .environment(\.reelsImageLoadTuning, tuning)
+            .environment(\.digiaCampaignKey, "reels_k")
+        }
+    }
+
+    /// What reached `sdk_health` through the media services (D19: media failures are health, not analytics), as
+    /// `"<campaign key> <media kind> <cause>"`.
+    final class HealthLog: @unchecked Sendable {
+        private let lock = NSLock()
+        private var entries: [String] = []
+        var all: [String] { lock.withLock { entries } }
+        func record(_ key: String?, _ kind: HealthMediaKind, _ cause: String) {
+            lock.withLock { entries.append("\(key ?? "-") \(kind.rawValue) \(cause)") }
         }
     }
 
@@ -125,6 +137,9 @@ struct ReelsImagePageLoadTests {
         defer { MediaOrigin.end(); ReelsImageNegativeCache.reset() }
         let url = MediaOrigin.url("missing.png")
         MediaOrigin.set(.status(404, Data()), for: url)
+        let health = HealthLog()
+        MediaServices.override(reportHealth: health.record)
+        defer { MediaServices.reset() }
         let reports = Reports()
         let window = mount(Input(input(url.absoluteString, durationMs: 1_000)), reports)
         defer { ComponentTestHost.unmount(window) }
@@ -132,6 +147,7 @@ struct ReelsImagePageLoadTests {
         #expect(await waitUntilMedia { !reports.failed.isEmpty })
         try await Task.sleep(nanoseconds: 1_500_000_000)
         #expect(reports.failed == ["http_4xx"])
+        #expect(health.all == ["reels_k image http_4xx"], "the failure is health, against the campaign")
         #expect(reports.ended == 0 && !reports.firstFrames.contains(true))
         #expect(MediaOrigin.requests(for: url).count == 1, "not asked for again")
 
@@ -232,6 +248,9 @@ struct ReelsImagePageLoadTests {
         MediaOrigin.queue([.fail(.notConnectedToInternet), .fail(.notConnectedToInternet)], for: url)
         try png(url)
         let watch = ReelsImageLoadTests.FakeWatch()
+        let health = HealthLog()
+        MediaServices.override(reportHealth: health.record)
+        defer { MediaServices.reset() }
         let reports = Reports()
         let window = mount(Input(input(url.absoluteString, durationMs: 1_000)), reports, tuning: watch.tuning)
         defer { ComponentTestHost.unmount(window) }
@@ -251,6 +270,7 @@ struct ReelsImagePageLoadTests {
         #expect(await waitUntilMedia { MediaOrigin.requests(for: url).count == 3 }, "and the change did")
         #expect(await waitUntilMedia { reports.firstFrames.contains(true) }, "the network was back: the picture drew")
         #expect(reports.failed.isEmpty)
+        #expect(health.all.isEmpty, "a transport failure that keeps its spinner is no failure of the reel: nothing in sdk_health")
         #expect(await waitUntilMedia { reports.ended == 1 }, "its timer ran from the draw")
     }
 }
