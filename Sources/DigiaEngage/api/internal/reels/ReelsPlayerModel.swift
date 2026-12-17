@@ -305,9 +305,9 @@ struct ReelsPlayerHost {
     /// The player is on screen (an `inSlot` player's composition) or left it: the entry's showing starts or ends its visit.
     var onPlayerAppeared: () -> Void = {}
     var onPlayerDisappeared: () -> Void = {}
-    /// Playhead and length of a page's video (the I9 accumulators).
+    /// Playhead and length of a page's video (also what the observer hears).
     var onProgress: (_ page: Int, _ positionMs: Int64, _ durationMs: Int64?) -> Void = { _, _, _ in }
-    /// Sees every overlay and chrome click before its actions run (the I9 click hook); `page` is the settled one for the chrome.
+    /// Sees every overlay and chrome click before its actions run (the entry's click report); `page` is the settled one for the chrome.
     var onAction: (_ page: Int, _ request: CampaignCanvasActionRequest) -> Void = { _, _ in }
     /// Runs the actions of a click. The default is the SDK's action flow; a test passes its own.
     var runActions: @MainActor (

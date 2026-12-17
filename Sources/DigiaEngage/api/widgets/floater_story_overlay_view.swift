@@ -440,7 +440,7 @@ private struct FloaterStorySessionView: View {
         // events on the wire for a single tap on a story page.
         //
         // A tap on a reels entry that opens reels is decided here, synchronously, and sends no generic
-        // click whether the open is refused or not: the reels click is I9's. Another campaign type keeps
+        // click whether the open is refused or not: the reels click is the surface's (`reels_open`, once presented). Another campaign type keeps
         // its own click (P4r1-03).
         if SDKInstance.shared.reelsEntryTap(request.actions, payload: state.payload) == .notReels {
             if let step = request.step, step.kind == .storyPage {

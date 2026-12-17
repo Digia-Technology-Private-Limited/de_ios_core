@@ -147,7 +147,7 @@ struct DigiaInlineCanvasView: View {
         if timerContext == nil { SDKInstance.shared.inlineReporter.reportSlotFirstRender(payload) }
         guard SDKInstance.shared.inlineController.getCampaign(config.slotKey) == payload else { return }
         // A tap on a reels entry that opens reels is decided here, synchronously, and sends no generic or
-        // primary click whether the open is refused or not: the reels click is I9's. Another campaign type
+        // primary click whether the open is refused or not: the reels click is the surface's (`reels_open`, once presented). Another campaign type
         // keeps its own clicks (P4r1-03).
         let reelsTap = SDKInstance.shared.reelsEntryTap(request.actions, payload: payload)
         if reelsTap == .notReels {

@@ -164,7 +164,7 @@ extension DigiaEngageTests {
         }
 
         // Fails if a tap under another entry's blocking surface stops being refused, or reports an open for it: the
-        // host would send a generic click for it (and I9 a reels click).
+        // host would send a generic click for it (and the surface a reels click).
         @Test("a tap under another entry's blocking surface is refused and reports not opened")
         func refusedTapReportsNotOpened() async throws {
             let sdk = try await makeSdk(published: [nudgeJson("n")])

@@ -6,7 +6,7 @@ import UIKit
 
 extension HostedUITests {
 /// What the two hosts of a reels entry send for a tap (P4i-r1-04): a reels entry's `openReels` tap sends no generic or
-/// primary click (the reels click is I9's), and any other campaign with the same actions keeps its click. Counted at the
+/// primary click (the reels click is the surface's `reels_open`), and any other campaign with the same actions keeps its click. Counted at the
 /// analytics sink, through real touches on the real card and floater.
 @Suite("Reels host clicks", .serialized, .tags(.component, .media))
 @MainActor

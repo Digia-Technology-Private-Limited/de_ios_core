@@ -2470,7 +2470,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
 
     /// A tap on an entry canvas, decided synchronously by the host (before it sends its generic click or runs the
     /// actions in a task). A tap carrying `Action.openReels` in a reels entry opens the player (or is refused) here
-    /// and the host sends no generic click for it either way: I9 sends the reels click when this answers
+    /// and the host sends no generic click for it either way: the reels click (`reels_open`) goes out once the layer has presented the player when this answers
     /// ``ReelsEntryTap/opened``. Any other tap, and the same action in another campaign type, is ``ReelsEntryTap/notReels``:
     /// an ordinary tap that keeps its own click (P4r1-03).
     func reelsEntryTap(_ actions: [EngageAction], payload: CEPTriggerPayload) -> ReelsEntryTap {
