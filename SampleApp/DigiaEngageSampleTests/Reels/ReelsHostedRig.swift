@@ -26,7 +26,7 @@ final class ReelsHostedRig {
         count: Int = 3, config: ReelsPlayerConfig = ReelsPlayerConfig(), chrome: CampaignCanvas? = nil,
         overlay: CampaignCanvas? = nil, urls override: [String]? = nil, posterUrl: String? = nil,
         recordsPage: Bool = false, rightToLeft: Bool = false, overlayOnEveryReel: Bool = false,
-        reels reelsOverride: [Reel]? = nil, imageTuning: ReelsImageLoadTuning? = nil
+        reels reelsOverride: [Reel]? = nil, imageTuning: ReelsImageLoadTuning? = nil, observer: ReelsPlayerObserver? = nil
     ) throws {
         let workspace = try #require(FixtureLoader.workspaceURL())
         let movie = workspace.appendingPathComponent("testkit/mock-server/assets/movie.mp4")
@@ -49,6 +49,7 @@ final class ReelsHostedRig {
         host.onProgress = { [weak self] page, position, duration in self?.progress.append((page, position, duration)) }
         host.onAction = { [weak self] page, _ in self?.actions.append(page) }
         host.onDismiss = { [weak self] reason in self?.dismissals.append(reason) }
+        host.observer = observer
         host.runActions = { actions, executor, _, _ in actions.forEach { _ = executor.execute($0) } }
         var content: ReelsPageContent?
         if recordsPage {
