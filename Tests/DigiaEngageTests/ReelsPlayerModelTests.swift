@@ -219,6 +219,23 @@ struct ReelsPlayerModelTests {
         }
     }
 
+    // Fails if the playhead of one reel is used for another (`ReelsPlayerModel.playhead` carries its page, and is dropped when
+    // the page is left; D16a-r3-01): reel 0 at 4 s, a swipe to reel 1 that had not opened (it fails, then recovers its first
+    // frame with no progress reported) must start at 0, not at 4 s.
+    @Test("a reel reached by a swipe that has reported no progress starts at 0, never at the previous reel's playhead")
+    func playheadIsNotUsedForAnotherReel() {
+        let reels = (0 ..< 3).map { Reel(id: "r\($0)", videoUrl: "https://cdn.test/\($0).mp4", posterUrl: nil, overlay: nil) }
+        let model = ReelsPlayerModel(
+            reels: reels, startIndex: 0, config: ReelsPlayerConfig(), lowClass: false, host: ReelsPlayerHost(), embedded: true)
+        func input(_ page: Int) -> ReelsPageInput? { model.input(for: page, namespace: Self.namespace) }
+        model.callbacks(for: 0).onFirstFrame(true)
+        model.callbacks(for: 0).onProgress(4_000, 10_000)
+        #expect(input(0)?.resumeAtMs == 4_000)
+        model.pagerSettled(1)
+        model.callbacks(for: 1).onFirstFrame(true)
+        #expect(input(1)?.resumesRemount == true && input(1)?.resumeAtMs == nil, "reel 1 has no playhead of its own: it starts at 0")
+    }
+
     // Fails if `pagerSettled` does not put the page it settles on into `started` when that page already drew its first
     // frame while parked (D16i-r1-01): the reel swiped to would restart at 0 on any remount.
     @Test("a neighbour that drew while parked resumes on a remount once it is settled; one that did not starts at 0")
