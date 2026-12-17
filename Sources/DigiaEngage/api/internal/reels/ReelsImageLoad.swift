@@ -80,14 +80,14 @@ struct ReelsImageRetry {
 
     /// The attempt failed for want of a network, at `nowMs`: how long to wait for the next one. A path that changed while the
     /// request was in flight is a real change (the floor from its start, the backoff reset); otherwise the timer's backoff,
-    /// which doubles for the next failure unless there is no path at all.
+    /// which doubles for the next failure only while a path is known to be usable (none reported yet counts as none).
     mutating func failed(nowMs: Int64) -> Int64 {
         if let startPath, let latest, latest != startPath {
             backoffMs = firstFloor
             return max(attemptStartMs + firstFloor - nowMs, 0)
         }
         let wait = backoffMs
-        if latest?.satisfied != false { backoffMs = min(backoffMs * 2, maxFloor) }
+        if latest?.satisfied == true { backoffMs = min(backoffMs * 2, maxFloor) }
         return wait
     }
 
@@ -167,6 +167,14 @@ final class ReelsImageLoad: ObservableObject {
     private var delayed: Task<Void, Never>?
     private var needsAttempt = false
     private var unreported = false
+    /// The page is on screen (``begin`` sets it, ``stop`` clears it). A failure that lands after the page left must not start a
+    /// watch or a timer: WebImage does not cancel an in-flight load when its view disappears.
+    private var active = false
+
+    deinit {
+        // `NWPathMonitor.cancel` is thread-safe; the closure is the main actor's, so it is called from there.
+        if let stop = stopWatch { Task { @MainActor in stop() } }
+    }
 
     /// Loading: the spinner is up (after its delay), through every attempt.
     var loading: Bool { !drawn && failedKind == nil }
@@ -179,6 +187,7 @@ final class ReelsImageLoad: ObservableObject {
 
     /// The page appeared: the first attempt starts, under the path the watch reports first.
     func begin() {
+        active = true
         guard loading else { return }
         startWatching()
         retry.attemptStarted(nowMs: tuning.nowMs())
@@ -204,6 +213,11 @@ final class ReelsImageLoad: ObservableObject {
         guard failedKind == nil else { return }
         if kind == "network" {
             drawn = false
+            // The page is gone: nothing watches or waits for it; it asks again when it is back (`begin`).
+            guard active else {
+                needsAttempt = true
+                return
+            }
             waiting = true
             startWatching()
             schedule(afterMs: retry.failed(nowMs: tuning.nowMs()))
@@ -246,7 +260,10 @@ final class ReelsImageLoad: ObservableObject {
     func undraw() { if failedKind == nil { drawn = false } }
 
     /// The page left the screen: no watch, no timer.
-    func stop() { stopAll() }
+    func stop() {
+        active = false
+        stopAll()
+    }
 
     private func startWatching() {
         guard stopWatch == nil else { return }

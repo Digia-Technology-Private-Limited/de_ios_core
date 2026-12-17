@@ -71,6 +71,14 @@ struct ReelsImageRetryTests {
         #expect(retry.failed(nowMs: 10) == 4_000, "a path that exists but fails does grow it")
     }
 
+    // Fails if a failure before the monitor's first report grows the backoff (no path is known to be usable yet).
+    @Test("failures before any path is reported do not grow the backoff")
+    func noPathYetDoesNotGrowTheBackoff() {
+        var retry = ReelsImageRetry()
+        retry.attemptStarted(nowMs: 0)
+        #expect((0 ..< 3).map { _ in retry.failed(nowMs: 0) } == [2_000, 2_000, 2_000])
+    }
+
     @Test("a drawn picture resets the backoff")
     func drewResets() {
         var retry = started(under: wifi)
@@ -120,7 +128,8 @@ struct ReelsImageLoadTests {
                 watch: ReelsPathWatch { [unowned self] handler in
                     starts += 1
                     handlers.append(handler)
-                    return { [unowned self] in stops += 1 }
+                    // Strong: a freed load stops its watch from a task that may run after the test is over.
+                    return { [self] in stops += 1 }
                 },
                 nowMs: { [unowned self] in clock.nowMs },
                 sleepMs: { [unowned self] in await clock.sleep($0) })
@@ -251,6 +260,34 @@ struct ReelsImageLoadTests {
             #expect(reported == ["http_4xx"], Comment(rawValue: "\(status)"))
             #expect(ReelsImageNegativeCache.contains(url) == remembered, Comment(rawValue: "\(status)"))
         }
+    }
+
+    // Fails if a failure that lands after the page left (WebImage does not cancel its load) starts a watch and a timer for a page
+    // that is gone (I11-r1-09); the page asks again when it is back.
+    @Test("a network failure after the page left starts no watch and no timer; the page asks again when it is back")
+    func lateNetworkFailureAfterStop() async {
+        let watch = FakeWatch()
+        let load = begun(watch, under: wifi)
+        load.stop()
+        load.didFail(kind: "network", url: link)
+        await watch.clock.advance(by: 2_100)
+        #expect(watch.starts == 1, "no new watch")
+        #expect(load.attempt == 0, "no timer attempt with the page gone")
+        load.begin()
+        #expect(load.attempt == 1, "back on screen it asks at once")
+        #expect(load.loading)
+    }
+
+    // Fails if a load that is freed while it watches leaves its monitor running.
+    @Test("a load that is freed stops its watch")
+    func freedLoadStopsItsWatch() async {
+        let watch = FakeWatch()
+        var load: ReelsImageLoad? = begun(watch, under: wifi)
+        #expect(watch.stops == 0)
+        load = nil
+        await watch.clock.advance(by: 0)
+        #expect(watch.stops == 1)
+        _ = load
     }
 
     @Test("a settle asks again; a drawn picture stops the watch")
