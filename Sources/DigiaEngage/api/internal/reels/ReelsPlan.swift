@@ -43,7 +43,10 @@ final class ReelsPlan {
         driver = StoryPlanDriver(
             pool: services.videoPool,
             warm: { [services] url, kind, bytes in
-                await MediaPrefetch.warm(url, kind: kind, bytes: bytes, services: services)
+                // A link known to fail with a 4xx is not asked for again (O43): an image warm answers 0, so the
+                // driver never records it as warmed and would request it on every update.
+                if kind == .image, await MainActor.run(body: { ReelsImageNegativeCache.contains(url) }) { return 0 }
+                return await MediaPrefetch.warm(url, kind: kind, bytes: bytes, services: services)
             },
             onWarm: { [slow] bytes, elapsed in slow.noteWarm(bytes: bytes, elapsed: elapsed) }
         )

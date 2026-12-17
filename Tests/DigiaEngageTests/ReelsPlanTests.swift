@@ -132,5 +132,26 @@ struct ReelsPlanTests {
         #expect(await waitUntilMedia { plan.published == [2, 3, 4] }, "no first frame needed: the reel gave up")
         #expect(pool.heldKeys == keys(2, 4), "nothing is held for the known-bad link")
     }
+
+    // Fails if the plan warms an image link already in the session negative cache (a 404 next to the page on screen
+    // would be requested again at every settle, against PRD §6).
+    @Test("a known-4xx image link is not warmed again on any update")
+    func knownFailureIsNotWarmed() async throws {
+        var list = reels(4)
+        for i in [1, 3] { list[i] = Reel(id: "i\(i)", videoUrl: nil, posterUrl: nil, overlay: nil, imageUrl: MediaOrigin.rawURL("dead\(i).png")) }
+        let (plan, _, _) = make(list)
+        ReelsImageNegativeCache.reset()
+        defer { plan.cancel(); ReelsImageNegativeCache.reset(); MediaOrigin.end() }
+        let deadLink = try #require(list[1].imageUrl)
+        let dead = try #require(URL(string: deadLink))
+        MediaOrigin.set(.status(404, Data()), for: dead)
+        ReelsImageNegativeCache.record(dead.absoluteString)
+
+        for settled in [0, 2, 0, 2] {
+            plan.drive(settled: settled, firstFrameShown: true, showingFailed: false)
+            try? await Task.sleep(nanoseconds: 500_000_000)
+        }
+        #expect(MediaOrigin.requests(for: dead).isEmpty, "a cached failure is never requested by the warm")
+    }
 }
 }
