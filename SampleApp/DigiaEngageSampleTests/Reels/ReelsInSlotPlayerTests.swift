@@ -405,6 +405,53 @@ struct ReelsInSlotPlayerTests {
         #expect(first >= before - 400, "A resumed where it was: before \(before), first seen after \(first)")
     }
 
+    // Fails if a new showing of the same campaign picks up the old showing's playhead (D16a-r2-02; Android
+    // `aNewShowingOfTheSameCampaignStartsAtZero`): the pool keys are per campaign, not per showing, so reel 0 at 3 s, the showing
+    // removed and the same campaign delivered again must play reel 0 from 0, not from 3 s.
+    @Test("a new showing of the same campaign starts at 0")
+    func aNewShowingOfTheSameCampaignStartsAtZero() async throws {
+        let rig = try await ReelsInlineHostedRig(style: "inSlot", host: .plain)
+        defer { rig.tearDown() }
+        let showing = try rig.deliver()
+        try await playing(rig, 0, past: 3_000)
+
+        rig.sdk.inlineSurface.dismiss(showing.trigger)
+        try await wait(rig, "the removed showing holds no player") { rig.player(0) == nil && rig.player(1) == nil }
+
+        _ = try rig.deliver()
+        var first: Int64 = -1
+        try await wait(rig, "the new showing plays reel 0") {
+            first = rig.player(0)?.positionMs ?? -1
+            return first >= 0
+        }
+        #expect(first < 1_500, "the new showing started at 0, not at the old showing's 3 s: first seen at \(first)")
+        try await wait(rig, "it plays on") { (rig.player(0)?.positionMs ?? 0) > 300 }
+    }
+
+    // Fails if a redelivered showing inherits the old one's state (D16a-r3-03, iOS side): the slot's state is per showing, so after
+    // the old showing was left on reel 2 with the sound on, the new showing is on reel 1, muted, and plays reel 1 from 0.
+    @Test("a redelivered showing inherits neither the pager page nor the sound of the old one")
+    func aRedeliveredShowingStartsClean() async throws {
+        let rig = try await ReelsInlineHostedRig(style: "inSlot", host: .plain)
+        defer { rig.tearDown() }
+        let showing = try rig.deliver()
+        try await playing(rig)
+        try drag(rig, from: slotCentre(rig), dy: -300)
+        try await wait(rig, "reel 2 is the page") { page(try! pager(rig)) == 1 }
+        try await wait(rig, "reel 2 plays") { (rig.player(1)?.positionMs ?? 0) > 500 }
+        try TouchSynthesizer.tap(at: slotCentre(rig), in: rig.window)
+        try await wait(rig, "the sound is on") { rig.player(1)?.avPlayer.isMuted == false }
+
+        rig.sdk.inlineSurface.dismiss(showing.trigger)
+        try await wait(rig, "the removed showing holds no player") { (0 ..< 3).allSatisfy { rig.player($0) == nil } }
+        _ = try rig.deliver()
+        try await wait(rig, "the new showing plays reel 1") { rig.player(0) != nil }
+        #expect(page(try pager(rig)) == 0, "the new showing is on its first reel")
+        try await wait(rig, "it plays") { (rig.player(0)?.positionMs ?? 0) > 300 }
+        #expect(rig.player(0)?.avPlayer.isMuted == true, "the new showing starts muted")
+        #expect(rig.player(1)?.isPlaying != true, "the old showing's reel does not play")
+    }
+
     // Fails if two slots on one screen both hold players (`ReelsSlotTurn`): up to six players past the pool, or if a tap on the
     // slot without the turn is ignored (D16a-r1-04: it takes the turn), or unmutes it (D16i-r1-02).
     @Test("two slots on one screen: one plays at a time, and a tap on the other takes the turn")
