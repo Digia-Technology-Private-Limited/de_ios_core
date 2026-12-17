@@ -65,9 +65,14 @@ struct ReelsShowingTotals: Equatable {
 /// `Step Dismissed` carries that visit's own `watch_ms`, `max_percent` and `loops`, and the mute at its end. A reel that never drew
 /// sends its `Step Dismissed` and no `Step Viewed`.
 ///
-/// **Completed:** once per showing, when every reel has had a `Step Viewed` at least once, in any order (D19), with the time since
-/// the showing's `Experience Viewed` (``markShown()``); `onCompleted` runs with it, where the surface feeds the frequency's "stop
-/// after completed".
+/// **Completed:** once per showing, when every reel has had a `Step Viewed` at least once, in any order (D19); `onCompleted` runs
+/// with it, where the surface feeds the frequency's "stop after completed". `time_to_complete_ms` starts at the later of the
+/// first time the player is in use and the showing's `Experience Viewed` (``markShown()``): a floating or canvas entry's first
+/// tap that opens the player (``opened()``; not its impression, so the wait before the tap is not counted), a `direct` player's
+/// first draw (its display), and an in-slot entry's first activation (``slotActive()``: at least half exposed, uncovered, started,
+/// holding the turn), not its first composition. Closing and opening again keeps the first use, so the time the player sits
+/// closed between opens counts. A guard: an in-slot `Step Viewed` needs the slot active, so a Completed always follows an
+/// activation; if that ever changes, the clock falls back to the later of the first composition and `markShown`.
 ///
 /// **Watch time** runs only while the reel is playing (not held by a tap, a long press or a scrub, not in the background, not
 /// covered, not a page the pager is leaving) and its first frame is on screen. **A loop** is the playhead wrapping from the end
@@ -109,6 +114,8 @@ final class ReelsShowingStats: ReelsPlayerObserver {
 
     private var shown = false
     private var shownAt: Int64?
+    private var firstInUseAt: Int64?
+    private var slotComposedAt: Int64?
     private var held: [() -> Void] = []
     private var open = false
     private var visit: Visit?
@@ -147,16 +154,24 @@ final class ReelsShowingStats: ReelsPlayerObserver {
 
     /// A player open of the showing begins.
     func opened() {
+        if firstInUseAt == nil { firstInUseAt = clock() }
         open = true
         muted = startMuted
     }
 
-    /// An `inSlot` player is on screen (D16): the showing's numbers run as for an open, but it is no player open. A slot starts
+    /// An `inSlot` player is on screen (D16): the showing's numbers run as for an open, but it is no player open. It does not
+    /// start the `time_to_complete_ms` clock (``slotActive()`` does): the composition is only the clock's fallback. A slot starts
     /// muted whatever the campaign's `startMuted` says.
     func slotShown() {
+        if slotComposedAt == nil { slotComposedAt = clock() }
         guard !open else { return }
         open = true
         muted = true
+    }
+
+    /// The `inSlot` player became active for the first time (see ``slotShown()``): the `time_to_complete_ms` clock starts.
+    func slotActive() {
+        if firstInUseAt == nil { firstInUseAt = clock() }
     }
 
     /// The player closed: the visit in progress ends. The showing goes on (the entry may open it again).
@@ -313,7 +328,9 @@ final class ReelsShowingStats: ReelsPlayerObserver {
         if !completed, itemTotal > 0, viewedReels.count >= itemTotal {
             completed = true
             emit { [self] in
-                send(ReelsEvent.Completed(displayStyle: displayStyle, itemTotal: itemTotal, timeToCompleteMs: max(clock() - (shownAt ?? clock()), 0)))
+                let now = clock()
+                let startedAt = max(firstInUseAt ?? slotComposedAt ?? now, shownAt ?? now)
+                send(ReelsEvent.Completed(displayStyle: displayStyle, itemTotal: itemTotal, timeToCompleteMs: max(now - startedAt, 0)))
                 onCompleted()
             }
         }

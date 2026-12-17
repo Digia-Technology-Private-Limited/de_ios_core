@@ -89,10 +89,19 @@ final class ReelsPlayerModel: ObservableObject {
     /// begins, and the entry hears the player is on screen. Idempotent for the accumulator, which ignores a visit it is in.
     func playerAppeared() {
         host.onPlayerAppeared()
+        // The kept session holds the person's mute, which the entry's own start (an in-slot starts muted) may have overwritten.
+        observer?.onMuted(session.muted)
         observer?.onVisit(session.index)
     }
 
-    /// The player left the screen: the entry's numbers stop (an `inSlot` player's visit ends with its composition).
+    /// The `inSlot` player is active (at least half exposed, uncovered, started, holding the turn): the entry hears it. Idempotent
+    /// for the accumulator, which keeps the first activation.
+    func slotActivated() {
+        host.onSlotActive()
+    }
+
+    /// The player left the screen (a cover, a tab switch): the pages report no frame and no play, so the watch time stops, and an
+    /// `inSlot` visit stays open for the same reel (O50); it ends when the entry ends, not with a disappearance.
     func playerDisappeared() {
         host.onPlayerDisappeared()
     }
@@ -302,9 +311,12 @@ struct ReelsPlayerHost {
     var handoverHeld: () -> Bool = { true }
     /// What the entry's accumulators hear (I9): the visits, the frames, the play state, the stalls, the seeks and the mute.
     var observer: ReelsPlayerObserver?
-    /// The player is on screen (an `inSlot` player's composition) or left it: the entry's showing starts or ends its visit.
+    /// The player is on screen (an `inSlot` player's composition) or left it. An `inSlot` entry opens its showing's numbers on the
+    /// first and has nothing to do on the second: a disappearance is idle, not the end of the visit.
     var onPlayerAppeared: () -> Void = {}
     var onPlayerDisappeared: () -> Void = {}
+    /// The `inSlot` player is active (the `time_to_complete_ms` clock starts with the first one).
+    var onSlotActive: () -> Void = {}
     /// Playhead and length of a page's video (also what the observer hears).
     var onProgress: (_ page: Int, _ positionMs: Int64, _ durationMs: Int64?) -> Void = { _, _, _ in }
     /// Sees every overlay and chrome click before its actions run (the entry's click report); `page` is the settled one for the chrome.
@@ -321,4 +333,4 @@ struct ReelsPlayerHost {
 }
 
 /// Milliseconds on the monotonic clock the visit's watch time and `time_to_complete_ms` are measured with.
-func reelsUptimeMs() -> Int64 { Int64(ProcessInfo.processInfo.systemUptime * 1000) }
+func reelsUptimeMs() -> Int64 { Int64(MonotonicClock.nowMs()) }

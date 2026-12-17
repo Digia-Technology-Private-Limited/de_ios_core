@@ -267,13 +267,14 @@ struct ReelsInSlotPlayer: View {
     private var network: any SlowNetworkSource { slowOverride ?? PathSlowNetworkSource.shared }
 
     /// The entry's numbers run while the slot is composed (even below the fold), as a visit that is no player open; a slot has
-    /// no player to close, so it hands no dismiss.
+    /// no player to close, so it hands no dismiss. A disappearance (a host cover, a tab switch) is idle: the visit stays open
+    /// and ends with the entry (O50).
     private var slotHost: ReelsPlayerHost {
         var host = ReelsPlayerHost()
         host.observer = showing.stats
         host.onAction = showing.onAction
         host.onPlayerAppeared = { [stats = showing.stats] in stats?.slotShown() }
-        host.onPlayerDisappeared = { [stats = showing.stats] in stats?.playerClosed() }
+        host.onSlotActive = { [stats = showing.stats] in stats?.slotActive() }
         return host
     }
 

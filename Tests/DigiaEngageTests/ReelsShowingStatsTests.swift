@@ -267,6 +267,70 @@ final class ReelsShowingStatsTests {
         #expect(completions == 1)
     }
 
+    private func completedMs() -> Int64? { sent.compactMap { $0 as? ReelsEvent.Completed }.first?.timeToCompleteMs }
+
+    private func unopened(itemTotal: Int = 2) -> ReelsShowingStats {
+        ReelsShowingStats(
+            displayStyle: "reels_floating", itemTotal: itemTotal, reelIdOf: { "r\($0)" }, startMuted: true,
+            clock: { [unowned self] in now }, send: { [unowned self] in sent.append($0) })
+    }
+
+    // Fails if `time_to_complete_ms` starts at the showing's Experience Viewed (`markShown`) instead of the first open of a floating
+    // or canvas entry (`opened()` setting `firstInUseAt`), or restarts at a second open: the wait before the first tap, and the
+    // time the player sits closed between opens, are not the same thing.
+    @Test("a floating showing's completion clock starts at its first open, and a reopen keeps it")
+    func floatingClockStartsAtFirstOpen() {
+        let s = unopened()
+        at(0); s.markShown()
+        at(120_000); s.opened(); play(s, 0)
+        at(123_000); s.playerClosed()
+        at(124_000); s.opened(); play(s, 0)
+        at(126_000); s.onVisit(1); s.onFirstFrame(1)
+        s.playerClosed()
+
+        #expect(completedMs() == 6_000)
+    }
+
+    // Fails if an in-slot showing's clock starts at its composition (`slotShown` setting the clock) rather than its first activation
+    // (`slotActive()`).
+    @Test("an in-slot completion clock starts at the first activation, not the composition")
+    func slotClockStartsAtActivation() {
+        let s = unopened()
+        at(0); s.slotShown()
+        at(10); s.markShown()
+        at(90_000); s.slotActive(); play(s, 0)
+        at(110_000); s.onVisit(1); s.onFirstFrame(1)
+
+        #expect(completedMs() == 20_000)
+    }
+
+    // Fails if a second activation (the slot scrolled away and back) moves the clock (`firstInUseAt == nil` guard).
+    @Test("a slot's second activation keeps the first")
+    func slotReactivationKeepsFirst() {
+        let s = unopened()
+        at(0); s.slotShown(); s.markShown()
+        at(1_000); s.slotActive()
+        at(5_000); s.playerClosed()
+        at(60_000); s.slotShown(); s.slotActive()
+        play(s, 0)
+        at(61_000); s.onVisit(1); s.onFirstFrame(1)
+
+        #expect(completedMs() == 60_000)
+    }
+
+    // Fails if the fallback is not the later of the composition and `markShown`: a slot that never reported active (a guard only) still
+    // starts at the later of the two.
+    @Test("with no activation the clock falls back to the later of composition and shown")
+    func slotClockFallback() {
+        let s = unopened()
+        at(0); s.markShown()
+        at(2_000); s.slotShown()
+        play(s, 0)
+        at(5_000); s.onVisit(1); s.onFirstFrame(1)
+
+        #expect(completedMs() == 3_000)
+    }
+
     // Fails if a failed first reel, a reel left unseen, or an unviewed reel counts toward Completed, or Completed is sent for a
     // campaign with a reel never viewed.
     @Test("a reel that fails before drawing does not count toward completed")

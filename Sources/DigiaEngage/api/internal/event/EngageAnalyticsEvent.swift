@@ -1000,7 +1000,7 @@ enum ReelsEvent {
     }
 
     /// Every reel of the campaign has had a `Step Viewed` in this showing (D19): once per showing, in any order. As stories'
-    /// `Completed` it carries `display_style`, `item_total` and `time_to_complete_ms` (from the showing's `Experience Viewed`).
+    /// `Completed` it carries `display_style`, `item_total` and `time_to_complete_ms` (from the later of the player's first use and the showing's `Experience Viewed`).
     struct Completed: EngageAnalyticsEvent {
         let displayStyle: String
         let itemTotal: Int

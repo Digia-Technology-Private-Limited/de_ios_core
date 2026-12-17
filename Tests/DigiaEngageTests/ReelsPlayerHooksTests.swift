@@ -66,6 +66,20 @@ struct ReelsPlayerHooksTests {
         #expect(recorder.log.filter { $0.hasPrefix("muted") } == ["muted:true", "muted:false"])
     }
 
+    // Fails if a player that appears again does not hand the observer the person's current mute (`playerAppeared`): the entry may
+    // have reset its own mute as the player appeared (an in-slot showing starts muted), and the session still holds the choice, so
+    // the next Step Dismissed would say muted while the player is audible.
+    @Test("a player that appears again reports the mute the person chose")
+    func appearanceReportsTheMute() {
+        let recorder = Recorder()
+        let model = make(recorder, embedded: true)
+        model.session.chooseMuted(false)
+        recorder.log.removeAll()
+        model.playerAppeared()
+
+        #expect(recorder.log == ["muted:false", "visit:0"])
+    }
+
     // Fails if the pages' play state, seeks and progress are not handed to the observer with their page.
     @Test("the page's play state, seeks and progress reach the observer under their page")
     func pageReports() {
