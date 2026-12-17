@@ -124,5 +124,39 @@ struct ReelsPagerHostedTests {
         buttons[0].accessibilityActivate()
         #expect(rig.actions == [0], "activation ran reel 0's action only")
     }
+
+    // Fails if the anchor flips at exactly half a page (`ReelsPagerViewController.anchor`, no hysteresis): a finger resting near
+    // the middle would make the reel play and pause at the frame rate, and a person would hear it stutter (D16i-r2-02).
+    @Test("a finger hovering around the middle of a page does not start and stop the reel; a clear crossing silences it")
+    func midpointHoverDoesNotChatter() async throws {
+        let rig = try ReelsHostedRig(count: 3, recordsPage: true)
+        defer { rig.tearDown() }
+        try #require(await rig.waitPlaying())
+        try #require(await rig.wait { rig.player(1) != nil }, "reel 1's player is held as the neighbour")
+        let h = rig.size.height
+        let player = try #require(rig.player(0))
+        var rateChanges = 0
+        let observation = player.avPlayer.observe(\.rate, options: [.new]) { _, _ in rateChanges += 1 }
+        defer { observation.invalidate() }
+
+        let x = rig.size.width / 2
+        let finger = try TouchSynthesizer.Finger(window: rig.window, start: CGPoint(x: x, y: h * 0.9))
+        // Up to 0.45 of a page, then back and forth across the middle by 0.03 of a page either way.
+        for step in 1 ... 9 { try finger.move(to: CGPoint(x: x, y: h * (0.9 - 0.05 * CGFloat(step)))) }
+        await rig.pause(0.3)
+        rateChanges = 0
+        for round in 0 ..< 20 {
+            try finger.move(to: CGPoint(x: x, y: h * (0.9 - (round.isMultiple(of: 2) ? 0.53 : 0.47))))
+            await rig.pause(0.03)
+        }
+        try #require((rig.pagerOffset ?? 0) > h * 0.4 && (rig.pagerOffset ?? 0) < h * 0.6, "the finger is around half a page")
+        #expect(rateChanges == 0, "the reel did not play and pause \(rateChanges) times around the middle")
+        #expect(player.isPlaying, "reel 0 plays on under the hovering finger")
+
+        for step in 1 ... 5 { try finger.move(to: CGPoint(x: x, y: h * (0.9 - 0.53 - 0.04 * CGFloat(step)))) }
+        try #require((rig.pagerOffset ?? 0) > h * 0.65, "clearly past half")
+        #expect(await rig.wait(2) { player.isPlaying == false }, "reel 0 goes quiet once the pager is clearly past half")
+        try finger.release()
+    }
 }
 }

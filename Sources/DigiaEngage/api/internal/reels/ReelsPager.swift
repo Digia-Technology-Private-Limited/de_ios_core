@@ -234,6 +234,20 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
         min(max(Int((offset / pinnedHeight).rounded()), 0), max(model.reels.count - 1, 0))
     }
 
+    /// How far past the middle of a page the offset must be before the anchor changes hands: a finger resting at the
+    /// middle must not make the reel play and pause at the frame rate (D16i-r2-02). 0.05 of a page is 42 pt on a 844 pt
+    /// screen: wider than a resting finger's jitter, narrow enough that the starting reel still goes quiet within a
+    /// short move past half.
+    static let anchorBand: CGFloat = 0.05
+
+    /// The page nearest the middle of the viewport, held until the offset is `anchorBand` past half a page from it.
+    static func anchor(offset: CGFloat, height: CGFloat, current: Int, count: Int) -> Int {
+        guard height > 0, count > 0 else { return current }
+        let position = offset / height
+        if abs(position - CGFloat(current)) < 0.5 + anchorBand { return current }
+        return min(max(Int(position.rounded()), 0), count - 1)
+    }
+
     // MARK: Data source
 
     func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
@@ -282,7 +296,8 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard pinnedSize.height > 0 else { return }
-        model.setAnchor(page(atOffset: scrollView.contentOffset.y))
+        model.setAnchor(Self.anchor(
+            offset: scrollView.contentOffset.y, height: pinnedHeight, current: model.state.anchor, count: model.reels.count))
     }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
