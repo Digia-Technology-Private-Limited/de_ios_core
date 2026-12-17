@@ -428,13 +428,15 @@ struct ReelsInSlotPlayerTests {
         try await wait(rig, "it plays on") { (rig.player(0)?.positionMs ?? 0) > 300 }
     }
 
-    // Fails if a redelivered showing inherits the old one's state (D16a-r3-03, iOS side): the slot's state is per showing, so after
-    // the old showing was left on reel 2 with the sound on, the new showing is on reel 1, muted, and plays reel 1 from 0.
-    @Test("a redelivered showing inherits neither the pager page nor the sound of the old one")
+    // Fails if the slot's state outlives its delivery (D16a-r3-03, iOS side; break line: `.id(deliveryID)` in `DigiaSlot.content`):
+    // the payload of a showing swapped in place for one with a new presentation id (the slot never empties, so nothing but the
+    // key rebuilds its state) comes back on reel 1, muted, and the old showing's reel 2 is quiet. Without the key it stays on
+    // reel 2 with the sound on (probe D, D16i-r2-03).
+    @Test("a showing swapped in place for a new delivery inherits neither the pager page nor the sound of the old one")
     func aRedeliveredShowingStartsClean() async throws {
         let rig = try await ReelsInlineHostedRig(style: "inSlot", host: .plain)
         defer { rig.tearDown() }
-        let showing = try rig.deliver()
+        _ = try rig.deliver()
         try await playing(rig)
         try drag(rig, from: slotCentre(rig), dy: -300)
         try await wait(rig, "reel 2 is the page") { page(try! pager(rig)) == 1 }
@@ -442,14 +444,16 @@ struct ReelsInSlotPlayerTests {
         try TouchSynthesizer.tap(at: slotCentre(rig), in: rig.window)
         try await wait(rig, "the sound is on") { rig.player(1)?.avPlayer.isMuted == false }
 
-        rig.sdk.inlineSurface.dismiss(showing.trigger)
-        try await wait(rig, "the removed showing holds no player") { (0 ..< 3).allSatisfy { rig.player($0) == nil } }
-        _ = try rig.deliver()
-        try await wait(rig, "the new showing plays reel 1") { rig.player(0) != nil }
-        #expect(page(try pager(rig)) == 0, "the new showing is on its first reel")
+        let current = try #require(rig.sdk.inlineController.getCampaign(ReelsInlineHostedRig.slotKey))
+        rig.sdk.inlineController.setCampaign(
+            ReelsInlineHostedRig.slotKey, payload: current.stamped(presentationId: "swapped-in-place"))
+        try await wait(rig, "the new delivery plays reel 1 from the start") {
+            (rig.player(0)?.positionMs ?? -1) >= 0 && (try? page(pager(rig))) == 0
+        }
         try await wait(rig, "it plays") { (rig.player(0)?.positionMs ?? 0) > 300 }
-        #expect(rig.player(0)?.avPlayer.isMuted == true, "the new showing starts muted")
-        #expect(rig.player(1)?.isPlaying != true, "the old showing's reel does not play")
+        #expect(page(try pager(rig)) == 0, "the new delivery is on its first reel")
+        #expect(rig.player(0)?.avPlayer.isMuted == true, "the new delivery starts muted")
+        #expect(rig.player(1)?.isPlaying != true, "the old delivery's reel does not play")
     }
 
     // Fails if two slots on one screen both hold players (`ReelsSlotTurn`): up to six players past the pool, or if a tap on the
