@@ -16,6 +16,9 @@ extension HostedUITests {
 struct ReelsFitTests {
     private enum Band { case red, green, blue, ground }
 
+    /// The three-band picture the fit tests draw, for the visual probe too.
+    static func bandsForProbe(in folder: URL) throws -> String { try bands(in: folder) }
+
     private static func bands(in folder: URL) throws -> String {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let format = UIGraphicsImageRendererFormat.default()
