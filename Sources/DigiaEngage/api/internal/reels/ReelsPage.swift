@@ -52,8 +52,8 @@ struct ReelsPageCallbacks {
     /// reported once at every seek (a scrub move, its release, VoiceOver's adjust), also while paused; nil duration
     /// when unknown, and for a live stream.
     var onProgress: (_ positionMs: Int64, _ durationMs: Int64?) -> Void = { _, _ in }
-    /// The page marked ``ReelsPageInput/resumeHandedOver`` has taken its hold on the player the preview handed over
-    /// (it drew a frame, or failed): the preview's hold may go now, and not before (P11).
+    /// The page marked ``ReelsPageInput/resumeHandedOver`` has taken its hold on the player the rail tile handed over
+    /// (it drew a frame, or failed): the tile's hold may go now, and not before (P11).
     var onHandedOverJoined: () -> Void = {}
 }
 

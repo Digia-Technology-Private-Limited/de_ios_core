@@ -69,7 +69,7 @@ final class ReelsPlayerModel: ObservableObject {
         session = ReelsSession(count: reels.count, startIndex: startIndex, config: config)
         state = ReelsPlayerState(anchor: session.index)
         // Only the page the open starts at can be a handover; it is mounted from the start, so it takes the held player
-        // before the preview lets go (and the plan then names it like any settled page).
+        // before the tile lets go (and the plan then names it like any settled page).
         let settled = session.index
         let handedOver = handedOverIndex.flatMap { $0 == settled && reels.indices.contains($0) ? $0 : nil }
         self.handedOver = handedOver
@@ -221,7 +221,7 @@ final class ReelsPlayerModel: ObservableObject {
             onHandedOverJoined: { [weak self] in self?.handoverJoined() })
     }
 
-    /// The handed-over page joined its player: told once to the host (the surface lets the preview's hold go).
+    /// The handed-over page joined its player: told once to the host (the surface lets the tile's hold go).
     private func handoverJoined() {
         guard handedOver != nil, !handoverReported else { return }
         handoverReported = true
@@ -249,7 +249,7 @@ final class ReelsPlayerModel: ObservableObject {
 struct ReelsPlayerHost {
     /// Why the person closed the player: a back, the SDK's close or a close the chrome places, or an overlay element's dismiss.
     var onDismiss: (DismissReason) -> Void = { _ in }
-    /// The page of a handed-over player joined it: the entry's preview or tile may let go of its hold (P11).
+    /// The page of a handed-over player joined it: the entry's rail tile may let go of its hold (P11).
     var onHandoverJoined: () -> Void = {}
     /// Whether the entry still holds the handed-over player for the page to join. False once the page joined it or the
     /// entry's 2 s fallback gave it up: the page then starts at 0 like any other (N-r2-1).

@@ -22,14 +22,14 @@ enum ReelsEntry: Equatable {
     case direct
     /// A floating window (a story-less floater entry, as gamification uses) opens the player.
     case floating(FloaterStoryConfig)
-    /// `inline` / `inSlot`: the SDK draws the preview of reel 0 in the slot.
+    /// `inline` / `inSlot`: the reels player inside the slot (D16); it never opens a full-screen one.
     case inSlot(slotKey: String)
     /// `inline` / `canvas`: a designed card, with at most one reels rail widget. Carries its own slot key.
     case inlineCanvas(InlineCanvasConfig)
 }
 
-/// The slot content of a reels `inSlot` entry (reels plan I8): the SDK draws a muted, looping preview of reel 0 in the
-/// slot. It carries nothing else: the reels come from the entry's snapshot (``ReelsSurface``), so the slot and the
+/// The slot content of a reels `inSlot` entry (reels plan I8, D16): the SDK draws the reels player in the slot. It carries
+/// nothing else: the reels come from the entry's snapshot (``ReelsSurface``), so the slot and the
 /// player read one list. A `canvas` entry is an ordinary ``InlineCanvasConfig`` instead. It is not a campaign model
 /// case, so `CampaignModel.inlineSlotKey` (and with it the rule picker's slot grouping) stays as it was.
 struct InlineReelsSlotConfig: Equatable {

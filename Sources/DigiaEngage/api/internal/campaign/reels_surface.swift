@@ -109,11 +109,11 @@ struct ReelsHandedOver {
 @MainActor
 final class ReelsSurface: ObservableObject, CampaignSurface {
     /// How long a handed-over player's hold waits for the player's page to join it before it lets go anyway (a page
-    /// that never mounts must not hold the preview's player for ever). Tests shorten it.
+    /// that never mounts must not hold the tile's player for ever). Tests shorten it.
     nonisolated(unsafe) static var handoverJoinTimeoutNanoseconds: UInt64 = 2_000_000_000
 
     /// How long the entry keeps looking as it did after the player's page has joined: the player fades in over it
-    /// (``storyFadeInDuration``, and the presentation before it), and a preview that fell back to its poster at the join
+    /// (``storyFadeInDuration``, and the presentation before it), and a tile that fell back to its poster at the join
     /// would show it through the fade. The engine's hold itself is let go at the join.
     nonisolated(unsafe) static var handoverFadeNanoseconds: UInt64 = 500_000_000
 
@@ -139,7 +139,7 @@ final class ReelsSurface: ObservableObject, CampaignSurface {
     }
 
     /// The open player carries a handover its start page has not yet joined, or has joined but is still fading in over
-    /// the entry: a rail that handed a tile over keeps the tile's turn and player, and a preview keeps its video, until
+    /// the entry: a rail that handed a tile over keeps the tile's turn and player until
     /// the player is up (P11, P4r2-01), so the entry never shows its still under the opening player.
     @Published private(set) var handoverPending = false
 
@@ -293,7 +293,7 @@ final class ReelsSurface: ObservableObject, CampaignSurface {
                 "Reels index \(requestedIndex) is out of range (0..\(config.reels.count - 1)) — opening \(index)",
                 campaign: payload.campaignKey)
         }
-        // Only the reel the open starts at can be a handover (a preview hands over its own reel).
+        // Only the reel the open starts at can be a handover (a tile hands over its own reel).
         let kept = handedOver.flatMap { $0.index == index ? $0 : nil }
         guard open(payload, campaign, config, startIndex: index, direct: false, handedOver: kept) else {
             log.d("Reels not opened — a player is already open", campaign: payload.campaignKey)
@@ -318,7 +318,7 @@ final class ReelsSurface: ObservableObject, CampaignSurface {
         return true
     }
 
-    /// The handed-over player's page has taken its hold on the player (it mounted its video): the preview's hold is
+    /// The handed-over player's page has taken its hold on the player (it mounted its video): the tile's hold is
     /// let go now, and not before, so the player is never freed between the two (P11). Idempotent per open.
     func handoverJoined(token: Int64) {
         guard let showing = player, showing.token == token, showing.holdsHandover else { return }

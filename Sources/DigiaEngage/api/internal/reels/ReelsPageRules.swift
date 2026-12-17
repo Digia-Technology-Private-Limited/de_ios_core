@@ -77,8 +77,8 @@ final class ReelsPlayGate: ObservableObject {
     }
 }
 
-/// The seek bar shows (D11) only when the campaign has it on (`showSeekBar`, which defaults to on, already combined with
-/// the host: the previews pass it off), the reel has drawn its first frame, the duration is known (a live stream
+/// The seek bar shows (D11) only when the campaign has it on (`showSeekBar`, which defaults to on; the full-screen and the
+/// `inSlot` player both show it), the reel has drawn its first frame, the duration is known (a live stream
 /// has none: AVFoundation reports it as indefinite, which the engine reads as nil) and the reel has not failed.
 func seekBarVisible(
     campaignOn: Bool, firstFrame: Bool, durationMs: Int64?, failed: Bool
