@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import Testing
+import ImageIO
 import UIKit
 
 @testable import DigiaEngage
@@ -59,6 +60,50 @@ struct MediaPrefetchTests {
         #expect(await waitUntilMedia { drawn.value > 0 })
         try await Task.sleep(nanoseconds: 500_000_000)
         #expect(MediaOrigin.requests(for: image).count == 1, "the draw read the warmed picture")
+    }
+
+    /// A looping two-frame GIF (red, then blue, one second each).
+    private static func twoFrameGIF() throws -> Data {
+        let data = NSMutableData()
+        let dest = try #require(CGImageDestinationCreateWithData(data, "com.compuserve.gif" as CFString, 2, nil))
+        CGImageDestinationSetProperties(dest, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary)
+        for color in [UIColor.red, UIColor.blue] {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            let frame = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 20), format: format).image { context in
+                color.setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 40, height: 20))
+            }
+            CGImageDestinationAddImage(
+                dest, try #require(frame.cgImage),
+                [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: 1.0]] as CFDictionary)
+        }
+        CGImageDestinationFinalize(dest)
+        return data as Data
+    }
+
+    // Fails if the image warm decodes into the memory cache: an animated picture stored there is a plain decoded image
+    // the wrapper draws frozen on its first frame (a warmed neighbour story page would never animate).
+    @Test("a warmed animated image still animates when drawn, with one request")
+    func warmedGIFAnimates() async throws {
+        MediaOrigin.install()
+        defer { MediaOrigin.end() }
+        let image = MediaOrigin.url("warm-gif-\(UUID().uuidString).gif")
+        MediaOrigin.set(.status(200, try Self.twoFrameGIF()), for: image)
+
+        await MediaPrefetch.warm(image.absoluteString, kind: .image)
+        #expect(MediaOrigin.requests(for: image).count == 1)
+
+        let drawn = CallCount()
+        let window = MediaStage.image(url: image.absoluteString, fit: .contain, onSuccess: { drawn.value += 1 })
+        defer { ComponentTestHost.unmount(window) }
+        #expect(await waitUntilMedia { drawn.value > 0 })
+        ComponentTestHost.drainRunLoop(for: 0.3)
+        let first = ComponentTestHost.settledImage(of: window).pngData()
+        ComponentTestHost.drainRunLoop(for: 1.1)
+        let later = ComponentTestHost.settledImage(of: window).pngData()
+        #expect(first != later, "the frames change: the picture plays")
+        #expect(MediaOrigin.requests(for: image).count == 1, "the draw read the warmed bytes")
     }
 }
 }

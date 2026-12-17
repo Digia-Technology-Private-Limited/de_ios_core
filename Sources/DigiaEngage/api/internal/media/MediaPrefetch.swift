@@ -21,10 +21,19 @@ enum MediaPrefetch {
         case .video:
             return await warmVideoBytes(url, bytes: bytes, store: services.videoStore)
         case .image:
+            // A local file is read from where it is: nothing to download, so nothing to warm.
+            guard !parsed.isFileURL else { return 0 }
             DigiaImagePipeline.configureIfNeeded()
             // The draw's own manager, options and context (the owned cache, the SDK's User-Agent), so the
-            // warmed picture is the entry the wrapper reads: it is not downloaded twice.
-            let load = await MainActor.run { ImageLoad(options: MediaImage.loadOptions, context: MediaImage.loadContext(for: parsed)) }
+            // warmed picture is the entry the wrapper reads: it is not downloaded twice. The bytes go to the
+            // disk cache only: a picture decoded into memory here would be a plain `UIImage` for an animated
+            // GIF/WebP/APNG, which the wrapper draws frozen on its first frame (it only plays what it decodes itself).
+            let load = await MainActor.run {
+                ImageLoad(
+                    options: MediaImage.loadOptions,
+                    context: MediaImage.loadContext(for: parsed)
+                        .merging([.storeCacheType: SDImageCacheType.disk.rawValue]) { _, new in new })
+            }
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
                 DigiaImagePipeline.imageManager.loadImage(
                     with: parsed, options: load.options, context: load.context, progress: nil
