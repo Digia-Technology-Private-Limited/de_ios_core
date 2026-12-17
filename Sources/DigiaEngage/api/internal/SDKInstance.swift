@@ -1348,6 +1348,11 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     private static func isInlineKind(_ campaign: CampaignModel) -> Bool {
         switch campaign.config {
         case .inline, .banner, .inlineCanvas, .story: return true
+        case .reels(let reels):
+            switch reels.entry {
+            case .inSlot, .inlineCanvas: return true
+            case .direct, .floating: return false
+            }
         default: return false
         }
     }

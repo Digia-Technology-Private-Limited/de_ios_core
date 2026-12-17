@@ -378,6 +378,22 @@ extension DigiaEngageTests {
             #expect(sdk.inlineController.getCampaign("home_slot") == payload, "not taken off by the watchdog")
         }
 
+        // Fails if an inline reels entry gets the 5 s window of the other kinds instead of the inline 10 s one
+        // (`isInlineKind`, P4i-r1-03): a slot that first renders at 6 s (its screen opened late) would already have been
+        // taken off by the watchdog, and the test would never hear shown.
+        @Test("a live-test inline entry that renders at 6 s is still there and shown", arguments: ["inSlot", "canvas"])
+        func inlineEntryRenderedLateGetsTheInlineWindow(style: String) async throws {
+            let sdk = try await makeSdk()
+            liveTest(sdk, inlineJson(style))
+            let payload = try #require(sdk.inlineController.getCampaign("home_slot"))
+            try await Task.sleep(nanoseconds: 6_000_000_000)
+            #expect(sdk.inlineController.getCampaign("home_slot") == payload, "not taken off at 5 s")
+
+            sdk.inlineReporter.reportSlotFirstRender(payload)
+
+            #expect(sdk.liveTestCampaigns[payload.cepCampaignId] == nil, "the live test heard shown")
+        }
+
         // Fails if clearing the slot leaves the entry's snapshot or its open player behind (the `onInlineEnded` call in
         // the controller's removal hook): a live-test payload would still open the draft after its slot was cleared.
         @Test("clearing the slot ends the entry and its player")
