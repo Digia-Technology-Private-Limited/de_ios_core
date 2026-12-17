@@ -1,0 +1,320 @@
+import AVFoundation
+import SwiftUI
+import Testing
+import UIKit
+
+@testable import DigiaEngage
+@testable import DigiaVideoEngine
+
+extension HostedUITests {
+/// The `inSlot` reels player inside real host screens, through real touches (reels plan R41, D16; port of Android
+/// `ReelsInSlotPlayerTest`): a swipe in the slot changes reels, a tap toggles the sound, the drag passes to the host at the
+/// first and last reel, a horizontal drag and a drag outside the slot are the host's, the seek bar's drag is its own, and an idle
+/// slot gives its players back and resumes where it was. Hosts: a SwiftUI `ScrollView`, a UIKit `UIScrollView` and a horizontal
+/// paging scroll view. Never a full-screen player.
+@Suite("Reels inSlot player", .serialized, .tags(.component, .media))
+@MainActor
+struct ReelsInSlotPlayerTests {
+    // MARK: Helpers
+
+    private func views<T: UIView>(_ type: T.Type, in root: UIView) -> [T] {
+        var found: [T] = []
+        if let match = root as? T { found.append(match) }
+        for subview in root.subviews { found += views(type, in: subview) }
+        return found
+    }
+
+    private func pagers(_ rig: ReelsInlineHostedRig) -> [ReelsPagerCollectionView] {
+        views(ReelsPagerCollectionView.self, in: rig.window).filter { $0.window != nil }
+            .sorted { $0.convert($0.bounds, to: rig.window).minY < $1.convert($1.bounds, to: rig.window).minY }
+    }
+
+    private func pager(_ rig: ReelsInlineHostedRig, _ index: Int = 0) throws -> ReelsPagerCollectionView {
+        let all = pagers(rig)
+        try #require(all.indices.contains(index), "the slot's pager is on screen")
+        return all[index]
+    }
+
+    private func page(_ pager: ReelsPagerCollectionView) -> Int {
+        Int((pager.contentOffset.y / max(pager.bounds.height, 1)).rounded())
+    }
+
+    /// The host app's own scroll view: the one that scrolls past the slot.
+    private func hostScroll(_ rig: ReelsInlineHostedRig, horizontal: Bool = false) throws -> UIScrollView {
+        let all = views(UIScrollView.self, in: rig.window).filter { !($0 is UICollectionView) && $0.window != nil }
+        let match = all.first { horizontal ? $0.contentSize.width > $0.bounds.width + 100 : $0.contentSize.height > 1500 }
+        return try #require(match, "the host's scroll view")
+    }
+
+    private func slotCentre(_ rig: ReelsInlineHostedRig, _ index: Int = 0) throws -> CGPoint {
+        let frame = try pager(rig, index).convert(pager(rig, index).bounds, to: rig.window)
+        return CGPoint(x: frame.midX, y: frame.midY)
+    }
+
+    private func drag(_ rig: ReelsInlineHostedRig, from start: CGPoint, dx: CGFloat = 0, dy: CGFloat) throws {
+        try TouchSynthesizer.drag(from: start, by: CGVector(dx: dx, dy: dy), in: rig.window, duration: 0.3, hold: 0.25)
+    }
+
+    private func wait(_ rig: ReelsInlineHostedRig, _ what: String, _ condition: () -> Bool) async throws {
+        try await rig.wait(what, timeout: 10, condition)
+    }
+
+    private func start(
+        _ host: ReelsInlineHostedRig.Host, count: Int = 3, metered: Bool? = nil, startMuted: Bool = true,
+        overlay: CampaignCanvas? = nil
+    ) async throws -> ReelsInlineHostedRig {
+        let rig = try await ReelsInlineHostedRig(
+            style: "inSlot", count: count, host: host, metered: metered, startMuted: startMuted, overlay: overlay)
+        _ = try rig.deliver()
+        return rig
+    }
+
+    private func playing(_ rig: ReelsInlineHostedRig, _ index: Int = 0, past ms: Int64 = 1_000) async throws {
+        try await wait(rig, "reel \(index) plays") { (rig.player(index)?.positionMs ?? 0) > ms }
+    }
+
+    // MARK: Gestures
+
+    // Fails if a vertical drag that starts in the slot does not drive the slot's pager, or also moves the host
+    // (`pagerTakesDrag`'s interior case): the page would scroll under the finger as the reels change.
+    @Test("a drag in the slot changes reels and leaves the host where it was", arguments: [ReelsInlineHostedRig.Host.swiftUIScroll, .uiKitScroll])
+    func interiorDragChangesReels(host: ReelsInlineHostedRig.Host) async throws {
+        let rig = try await start(host)
+        defer { rig.tearDown() }
+        try await playing(rig)
+        let scroll = try hostScroll(rig)
+        let before = scroll.contentOffset.y
+
+        try drag(rig, from: slotCentre(rig), dy: -300)
+        try await wait(rig, "reel 1 is the page") { page(try! pager(rig)) == 1 }
+        #expect(abs(scroll.contentOffset.y - before) < 1, "the host did not move")
+        try await wait(rig, "reel 1 plays") { (rig.player(1)?.positionMs ?? 0) > 500 }
+
+        try drag(rig, from: slotCentre(rig), dy: 300)
+        try await wait(rig, "back on reel 0") { page(try! pager(rig)) == 0 }
+        #expect(abs(scroll.contentOffset.y - before) < 1)
+        #expect(rig.surface.player == nil, "the slot never opens a full-screen player")
+    }
+
+    // Fails if the pager keeps a drag at its first or last reel (`pagerTakesDrag`'s edge cases): the page would not scroll
+    // past the slot, which is nearly the whole screen (O30).
+    @Test("at the first reel a drag down and at the last a drag up scroll the host", arguments: [ReelsInlineHostedRig.Host.swiftUIScroll, .uiKitScroll])
+    func endsPassToTheHost(host: ReelsInlineHostedRig.Host) async throws {
+        let rig = try await start(host)
+        defer { rig.tearDown() }
+        try await playing(rig)
+        let scroll = try hostScroll(rig)
+        scroll.setContentOffset(CGPoint(x: 0, y: 200), animated: false)
+        try await rig.harness.settle(0.6)
+        let start = scroll.contentOffset.y
+
+        // First reel, finger down: the host scrolls back up, the pager stays.
+        try drag(rig, from: slotCentre(rig), dy: 150)
+        #expect(scroll.contentOffset.y < start - 20, "the host scrolled: \(start) -> \(scroll.contentOffset.y)")
+        #expect(page(try pager(rig)) == 0)
+
+        // Last reel, finger up: the host scrolls on.
+        scroll.setContentOffset(CGPoint(x: 0, y: 200), animated: false)
+        try await rig.harness.settle(0.6)
+        try drag(rig, from: slotCentre(rig), dy: -300)
+        try drag(rig, from: slotCentre(rig), dy: -300)
+        try await wait(rig, "the pager rests on the last reel") {
+            let pager = try! self.pager(rig)
+            return abs(pager.contentOffset.y - (pager.contentSize.height - pager.bounds.height)) < 1 && !pager.isDecelerating
+        }
+        let atLast = scroll.contentOffset.y
+        try drag(rig, from: slotCentre(rig), dy: -150)
+        let end = try pager(rig)
+        #expect(
+            scroll.contentOffset.y > atLast + 20,
+            "the host scrolled on: \(atLast) -> \(scroll.contentOffset.y); pager at \(end.contentOffset.y) of \(end.contentSize.height - end.bounds.height)")
+        #expect(page(try pager(rig)) == 2)
+    }
+
+    // Fails if a one-reel slot traps the page (`pagerTakesDrag`: no reel to go to in either direction) or a drag that starts
+    // outside the slot is not the host's.
+    @Test("a one-reel slot never traps the page; a drag outside the slot is the host's")
+    func oneReelAndOutsideDrags() async throws {
+        let rig = try await start(.uiKitScroll, count: 1)
+        defer { rig.tearDown() }
+        try await playing(rig)
+        let scroll = try hostScroll(rig)
+        scroll.setContentOffset(CGPoint(x: 0, y: 200), animated: false)
+        try await rig.harness.settle(0.6)
+        var offset = scroll.contentOffset.y
+
+        try drag(rig, from: slotCentre(rig), dy: -200)
+        #expect(scroll.contentOffset.y > offset + 20, "finger up in a one-reel slot scrolls the host")
+        offset = scroll.contentOffset.y
+        try drag(rig, from: slotCentre(rig), dy: 200)
+        #expect(scroll.contentOffset.y < offset - 20, "finger down in a one-reel slot scrolls the host")
+
+        // Outside: the slot starts at 300 - offset; touch above it.
+        scroll.setContentOffset(CGPoint(x: 0, y: 0), animated: false)
+        try await rig.harness.settle(0.6)
+        let outside = CGPoint(x: 195, y: 150)
+        try drag(rig, from: outside, dy: -120)
+        #expect(scroll.contentOffset.y > 20, "a drag that starts above the slot scrolls the host")
+    }
+
+    // Fails if a horizontal drag that starts in the slot is trapped (`pagerTakesDrag`'s horizontal case): a tab view or a
+    // horizontal pager around the slot could not be swiped from most of the page (D16a-r1-01).
+    @Test("a horizontal drag in the slot goes to a horizontal parent")
+    func horizontalDragGoesToTheParent() async throws {
+        let rig = try await start(.horizontalPager)
+        defer { rig.tearDown() }
+        try await playing(rig)
+        let scroll = try hostScroll(rig, horizontal: true)
+
+        try drag(rig, from: slotCentre(rig), dx: -250, dy: 0)
+
+        try await wait(rig, "the parent paged") { scroll.contentOffset.x > 300 }
+        #expect(page(try pager(rig)) == 0, "the slot's pager did not change reel")
+    }
+
+    // Fails if a drag that starts on the seek bar moves the host or a horizontal parent (`ReelsSeekTouchView` holds every
+    // enclosing pan off for its touch), or does not seek.
+    @Test("a drag on the seek bar seeks and moves neither the host nor a horizontal parent", arguments: [ReelsInlineHostedRig.Host.uiKitScroll, .horizontalPager])
+    func seekBarDragIsItsOwn(host: ReelsInlineHostedRig.Host) async throws {
+        let rig = try await start(host)
+        defer { rig.tearDown() }
+        try await playing(rig, past: 600)
+        let scroll = try hostScroll(rig, horizontal: host == .horizontalPager)
+        // The slot's bottom edge, where the bar is, is below the screen at the host's top: bring it up.
+        if host == .uiKitScroll { scroll.setContentOffset(CGPoint(x: 0, y: 200), animated: false) }
+        try await rig.harness.settle(0.6)
+        try await wait(rig, "the seek bar shows") { SdkHarness.find(in: rig.window) { SdkHarness.identifier(of: $0) == "ReelSeekBar" } != nil }
+        let bar = try #require(SdkHarness.find(in: rig.window) { SdkHarness.identifier(of: $0) == "ReelSeekBar" })
+        let frame = rig.window.convert(bar.accessibilityFrame, from: rig.window.screen.coordinateSpace)
+        let offset = scroll.contentOffset
+
+        // A drift upward as well: the bar keeps the touch.
+        try drag(rig, from: CGPoint(x: frame.minX + frame.width * 0.2, y: frame.midY), dx: frame.width * 0.6, dy: -30)
+
+        #expect(scroll.contentOffset == offset, "the host did not move: \(offset) -> \(scroll.contentOffset)")
+        #expect(page(try pager(rig)) == 0)
+        let position = rig.player(0)?.positionMs ?? 0
+        let duration = rig.player(0)?.durationMs ?? 1
+        #expect(Double(position) / Double(duration) > 0.5, "the drag sought toward the right of the bar: \(position)/\(duration)")
+    }
+
+    // MARK: Sound, start and overlay
+
+    // Fails if a tap does not toggle the sound (`ReelsPlayerModel.slotTap`), or the slot does not start muted although the
+    // campaign says `startMuted: false` (`ReelsInSlotPlayer`'s forced config).
+    @Test("a tap toggles the sound; the slot starts muted whatever the campaign says")
+    func tapTogglesTheSound() async throws {
+        let rig = try await start(.plain, startMuted: false)
+        defer { rig.tearDown() }
+        try await playing(rig)
+        let player = try #require(rig.player(0))
+        #expect(player.avPlayer.isMuted, "starts muted")
+
+        try TouchSynthesizer.tap(at: slotCentre(rig), in: rig.window)
+        try await wait(rig, "unmuted") { !player.avPlayer.isMuted }
+        try TouchSynthesizer.tap(at: slotCentre(rig), in: rig.window)
+        try await wait(rig, "muted again") { player.avPlayer.isMuted }
+        #expect(rig.surface.player == nil, "a tap never opens a full-screen player")
+    }
+
+    // Fails if a metered link plays before a tap, or the first tap does not start it with sound (`ReelsSlotState.started`,
+    // `ReelsPlayerModel.slotTap`).
+    @Test("on a metered network the poster waits for a tap, which plays with sound")
+    func meteredTapPlaysWithSound() async throws {
+        let rig = try await start(.plain, metered: true)
+        defer { rig.tearDown() }
+        try await rig.harness.settle(1.5)
+        #expect(rig.player(0) == nil, "poster only: no player")
+
+        try TouchSynthesizer.tap(at: slotCentre(rig), in: rig.window)
+
+        try await playing(rig, past: 500)
+        #expect(rig.player(0)?.avPlayer.isMuted == false, "the first tap plays with sound")
+    }
+
+    // Fails if the overlay or the seek bar is missing in the slot, the slot draws a close, or an overlay `Action.dismiss`
+    // closes anything (`ReelsPlayerModel.close`'s embedded guard).
+    @Test("the overlay and the seek bar show inside the slot; there is no close, and Action.dismiss does nothing")
+    func overlaySeekBarAndNoClose() async throws {
+        let rig = try await start(.plain, overlay: try ReelsHostedRig.overlayWithDismissButton())
+        defer { rig.tearDown() }
+        try await playing(rig)
+        let slotFrame = try pager(rig).convert(pager(rig).bounds, to: rig.window)
+        try await wait(rig, "the seek bar shows") { rig.harness.element(id: "ReelSeekBar") != nil }
+
+        let bar = try #require(rig.harness.element(id: "ReelSeekBar"))
+        let barFrame = rig.window.convert(bar.accessibilityFrame, from: rig.window.screen.coordinateSpace)
+        #expect(slotFrame.insetBy(dx: -1, dy: -1).contains(barFrame), "the seek bar is inside the slot")
+        #expect(rig.harness.element(text: "Go") != nil, "the overlay shows")
+        #expect(rig.harness.element(text: "Close reels") == nil, "no close button")
+        #expect(rig.harness.element(text: "Unmute reels") != nil, "the SDK's mute is there")
+
+        try await rig.harness.tap(text: "Go")
+        try await rig.harness.settle(0.5)
+        let current = try page(pager(rig))
+        #expect(rig.player(0)?.isPlaying == true && current == 0, "Action.dismiss closed nothing")
+    }
+
+    // MARK: Idle and the pool
+
+    // Fails if an idle slot keeps its players (`ReelsPlayerModel.releasePlayers`) or restarts the reel when it plays again
+    // (the `started` remount rule, D16a-r1-03): scrolled below half, then back; a cover over the slot, then dismissed.
+    @Test("an idle slot gives its players back and resumes the reel where it was", arguments: ["scroll", "cover"])
+    func idleSlotResumes(how: String) async throws {
+        let rig = try await start(.swiftUIScroll)
+        defer { rig.tearDown() }
+        try await playing(rig, past: 2_000)
+        let scroll = try hostScroll(rig)
+        let before = rig.player(0)?.positionMs ?? 0
+        var cover: UIViewController?
+
+        if how == "scroll" {
+            scroll.setContentOffset(CGPoint(x: 0, y: 900), animated: false)
+        } else {
+            var top = try #require(rig.window.rootViewController)
+            while let next = top.presentedViewController { top = next }
+            let screen = UIViewController()
+            screen.modalPresentationStyle = .overFullScreen
+            top.present(screen, animated: false)
+            cover = screen
+        }
+        try await wait(rig, "the idle slot holds no player") { rig.player(0) == nil && rig.player(1) == nil }
+
+        if how == "scroll" { scroll.setContentOffset(.zero, animated: false) } else { cover?.dismiss(animated: false) }
+        try await wait(rig, "the reel plays again") { rig.player(0) != nil }
+        var first: Int64 = -1
+        try await wait(rig, "a position is read") {
+            first = rig.player(0)?.positionMs ?? -1
+            return first >= 0
+        }
+        #expect(first >= before - 400, "it resumed where it was: before \(before), first seen after \(first)")
+    }
+
+    // Fails if two slots on one screen both hold players (`ReelsSlotTurn`): up to six players past the pool, or if a tap on the
+    // slot without the turn is ignored (D16a-r1-04: it takes the turn).
+    @Test("two slots on one screen: one plays at a time, and a tap on the other takes the turn")
+    func oneSlotAtATime() async throws {
+        let rig = try await ReelsInlineHostedRig(style: "inSlot", host: .twoSlots)
+        defer { rig.tearDown() }
+        _ = try rig.deliver()
+        _ = try rig.deliverSecond()
+        try await wait(rig, "a slot plays") { (rig.player(0)?.positionMs ?? 0) > 500 || (rig.player(0, second: true)?.positionMs ?? 0) > 500 }
+        try await rig.harness.settle(1.0)
+
+        func holders() -> (first: Int, second: Int) {
+            ((0 ..< 3).filter { rig.player($0) != nil }.count, (0 ..< 3).filter { rig.player($0, second: true) != nil }.count)
+        }
+        let before = holders()
+        #expect((before.first > 0) != (before.second > 0), "exactly one slot holds players: \(before)")
+        #expect(before.first + before.second <= 2, "never more players than a slot's window: \(before)")
+
+        let idleIndex = before.first > 0 ? 1 : 0
+        try TouchSynthesizer.tap(at: slotCentre(rig, idleIndex), in: rig.window)
+        try await wait(rig, "the tapped slot plays") {
+            let now = holders()
+            return idleIndex == 0 ? now.first > 0 && now.second == 0 : now.second > 0 && now.first == 0
+        }
+        #expect(rig.surface.player == nil)
+    }
+}
+}

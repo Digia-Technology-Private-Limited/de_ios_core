@@ -42,10 +42,11 @@ struct ReelsInlineChainTests {
         }
     }
 
-    private static func campaign(style: String, videos: [URL], railOn: Bool = true) -> [String: Any] {
+    private static func campaign(style: String, videos: [URL], railOn: Bool = true, startMuted: Bool = true) -> [String: Any] {
         var template: [String: Any] = [
             "templateType": "reels",
             "slotKey": slotKey,
+            "player": ["startMuted": startMuted],
             "entry": ["kind": "inline", "inlineStyle": style],
             "reels": videos.enumerated().map { ["id": "r\($0.offset)", "videoUrl": $0.element.absoluteString] },
         ]
@@ -73,7 +74,7 @@ struct ReelsInlineChainTests {
     }
 
     private func start(
-        style: String, reels: Int = 3, metered: Bool = false, railOn: Bool = true
+        style: String, reels: Int = 3, metered: Bool = false, railOn: Bool = true, startMuted: Bool = true
     ) async throws -> (Rig, CampaignPresentation) {
         MediaOrigin.install()
         MediaServices.override(videoSession: MediaOrigin.session())
@@ -81,7 +82,7 @@ struct ReelsInlineChainTests {
         let videos = (0..<reels).map { MediaOrigin.url("reel-\($0).mp4") }
         for video in videos { MediaOrigin.set(.status(200, movie), for: video) }
         let harness = try await SdkHarness.start(
-            campaigns: [Self.campaign(style: style, videos: videos, railOn: railOn)])
+            campaigns: [Self.campaign(style: style, videos: videos, railOn: railOn, startMuted: startMuted)])
         try harness.mount {
             DigiaSlot(Self.slotKey)
                 .environment(\.storySlowNetwork, FixedNetwork(metered: metered))
@@ -91,52 +92,48 @@ struct ReelsInlineChainTests {
         return (Rig(harness: harness, videos: videos), presentation)
     }
 
-    /// Every `timeControlStatus` the player goes through from now on.
-    @MainActor
-    private final class StatusLog {
-        var statuses: [AVPlayer.TimeControlStatus] = []
-        private var observation: NSKeyValueObservation?
-        init(_ player: DigiaVideoPlayer) {
-            observation = player.avPlayer.observe(\.timeControlStatus, options: [.new]) { [weak self] _, change in
-                if let status = change.newValue { self?.statuses.append(status) }
-            }
-        }
-        var everPaused: Bool { statuses.contains(.paused) }
-    }
-
-    // Fails if a tap on the playing preview does not hand its player over (the `storyRailHandover` in `open`), through the
-    // `handedOverIndex` line only: in this host the page borrows before the preview lets go, so "same player, never paused,
-    // playhead kept" holds without the handover too. Those lines state the outcome; the hold itself is pinned by the
-    // `HeldPreview` tests in `ReelsEntryTests`.
-    @Test("a tap on the playing inSlot preview opens reel 0 on the same player, never paused, playhead kept")
-    func inSlotHandover() async throws {
-        let (rig, _) = try await start(style: "inSlot")
+    // Fails if the `inSlot` entry does not play its own player in its slot (`InlineReelsView` -> `ReelsInSlotPlayer`), plays
+    // with sound although the campaign says `startMuted: false` (the forced `startMuted` in `ReelsInSlotPlayer`), or opens a
+    // full-screen player (D16).
+    @Test("an inSlot entry plays reel 0 in its slot at first draw, muted, and never opens a player")
+    func inSlotPlaysInItsSlot() async throws {
+        let (rig, _) = try await start(style: "inSlot", startMuted: false)
         defer { rig.end() }
         let key = rig.key(0)
-        try await rig.harness.waitUntil("the preview plays", timeout: 10) {
-            (rig.pool.heldPlayer(for: key)?.positionMs ?? 0) > 1_500
+
+        try await rig.harness.waitUntil("reel 0 plays in the slot", timeout: 10) {
+            (rig.pool.heldPlayer(for: key)?.positionMs ?? 0) > 1_000
         }
+
         let player = try #require(rig.pool.heldPlayer(for: key))
-        let before = player.positionMs
-        let log = StatusLog(player)
-
-        try await rig.harness.activate(id: "ReelsInSlotPreview")
-        let showing = try #require(rig.surface.player)
-        #expect(showing.handedOverIndex == 0, "the open carries the preview's handover")
-        try await rig.harness.waitUntil("the player's page joined the handover", timeout: 10) {
-            !rig.surface.handoverPending
-        }
-        try await rig.harness.settle(0.5)
-
-        #expect(rig.pool.heldPlayer(for: key) === player, "the page plays the player the preview held")
-        #expect(!log.everPaused, "the player was never paused on the way: \(log.statuses)")
-        #expect(player.positionMs >= before, "the playhead was kept: \(before) -> \(player.positionMs)")
         #expect(player.isPlaying)
+        #expect(player.avPlayer.isMuted, "a slot starts muted whatever the campaign says")
+        #expect(rig.surface.player == nil, "the slot is the player: no full-screen one is open")
+        #expect(rig.harness.element(id: "ReelsInSlotPlayer") != nil)
     }
 
-    // Fails if a metered network still plays the preview (the `metered` arm of the preview's rule, D6): the poster only, and
+    // Fails if removing the slot leaves the player's hold behind (`ReelsPlayer`'s `onDisappear` stopping the plan). The
+    // entry's snapshot is pinned by `ReelsEntryTests.clearingTheSlotEndsTheEntry`.
+    @Test("removing the slot ends the inSlot player and the entry")
+    func removingTheSlotEndsIt() async throws {
+        let (rig, presentation) = try await start(style: "inSlot")
+        defer { rig.end() }
+        let key = rig.key(0)
+        try await rig.harness.waitUntil("reel 0 plays in the slot", timeout: 10) {
+            (rig.pool.heldPlayer(for: key)?.positionMs ?? 0) > 500
+        }
+        _ = presentation
+
+        rig.harness.sdk.inlineController.dismissCampaign(Self.slotKey)
+
+        try await rig.harness.waitUntil("the player's hold is given back", timeout: 5) { rig.pool.heldPlayer(for: key) == nil }
+        #expect(rig.harness.sdk.inlineController.getCampaign(Self.slotKey) == nil, "the slot is empty")
+        #expect(rig.surface.player == nil)
+    }
+
+    // Fails if a metered network still plays the slot (the `started` rule of `ReelsSlotState`, D6): the poster only, and
     // no player is borrowed for it.
-    @Test("on a metered network the inSlot preview borrows no player")
+    @Test("on a metered network the inSlot player borrows no player")
     func meteredNetworkBorrowsNoPlayer() async throws {
         let (rig, _) = try await start(style: "inSlot", metered: true)
         defer { rig.end() }
@@ -144,7 +141,8 @@ struct ReelsInlineChainTests {
         try await rig.harness.settle(1.5)
 
         #expect(rig.pool.heldPlayer(for: rig.key(0)) == nil)
-        #expect(rig.harness.element(id: "ReelsInSlotPreview") != nil, "the preview itself is on screen")
+        #expect(rig.harness.element(id: "ReelsInSlotPlayer") != nil, "the slot itself is on screen")
+        #expect(rig.surface.player == nil)
     }
 }
 }

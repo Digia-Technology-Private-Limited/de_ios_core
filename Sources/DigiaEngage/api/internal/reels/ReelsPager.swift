@@ -18,9 +18,12 @@ struct ReelsPager: UIViewControllerRepresentable {
     let namespace: String?
     let environment: StoryLayerEnvironment
     let content: ReelsPageContent
+    /// The pager of the `inSlot` player (D16): see ``ReelsPagerViewController/embedded``.
+    var embedded = false
 
     func makeUIViewController(context: Context) -> ReelsPagerViewController {
-        ReelsPagerViewController(model: model, namespace: namespace, environment: environment, content: content)
+        ReelsPagerViewController(
+            model: model, namespace: namespace, environment: environment, content: content, embedded: embedded)
     }
 
     func updateUIViewController(_ controller: ReelsPagerViewController, context: Context) {}
@@ -46,12 +49,48 @@ private struct ReelsPageHost: View {
 
 final class ReelsPagerCell: UICollectionViewCell {}
 
+/// The pager's collection view. In the `inSlot` player (D16) its pan hands the drag to the host instead of trapping it
+/// (UIKit has no "do not intercept" flag; a recognizer that does not begin leaves the touches to the enclosing scroll view,
+/// the way a nested scroll view is made to pass its drag on):
+/// - a vertical drag that would take the pager past its first reel (finger moving down) or its last (finger moving up) does
+///   not begin, so the host's own scroll view scrolls past the slot, and a slot of one reel never traps the page;
+/// - a mostly horizontal drag does not begin, so a horizontal parent (a pager, a tab view, a horizontal scroll view) gets it.
+///   A drag that starts on the seek bar never reaches here: the bar holds every enclosing pan off for its touch
+///   (``ReelsSeekTouchView``).
+/// Decided at the start of each drag and kept for none after it, so a host that cannot take the drag mid-gesture still gets
+/// the next one.
+final class ReelsPagerCollectionView: UICollectionView {
+    var handsOffAtEnds = false
+
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard handsOffAtEnds, gestureRecognizer === panGestureRecognizer else {
+            return super.gestureRecognizerShouldBegin(gestureRecognizer)
+        }
+        let move = panGestureRecognizer.translation(in: self)
+        return Self.pagerTakesDrag(
+            translation: move, offsetY: contentOffset.y,
+            maxOffsetY: max(contentSize.height - bounds.height, 0)) && super.gestureRecognizerShouldBegin(gestureRecognizer)
+    }
+
+    /// Whether the slot's pager takes a drag that moved by `translation` while resting at `offsetY` of `maxOffsetY`
+    /// (first reel at 0, last at `maxOffsetY`): a vertical drag that has somewhere to go.
+    static func pagerTakesDrag(translation: CGPoint, offsetY: CGFloat, maxOffsetY: CGFloat) -> Bool {
+        if abs(translation.x) > abs(translation.y) { return false }
+        if translation.y > 0, offsetY <= 0.5 { return false }
+        if translation.y < 0, offsetY >= maxOffsetY - 0.5 { return false }
+        return true
+    }
+}
+
 @MainActor
 final class ReelsPagerViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate {
     private let model: ReelsPlayerModel
     private let namespace: String?
     private let environment: StoryLayerEnvironment
     private let content: ReelsPageContent
+    /// The pager of the `inSlot` player (D16): it is not full screen, so it publishes no safe area, and a drag that cannot
+    /// move it passes to the host (``ReelsPagerCollectionView``).
+    let embedded: Bool
     private(set) var collectionView: UICollectionView!
     private var hosts: [Int: UIHostingController<AnyView>] = [:]
     private var pinnedSize: CGSize = .zero
@@ -62,7 +101,11 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
     /// Test seam: false moves the offset without animation and settles at once (an animation needs a running display link).
     var animatesMoves = true
 
-    init(model: ReelsPlayerModel, namespace: String?, environment: StoryLayerEnvironment, content: @escaping ReelsPageContent) {
+    init(
+        model: ReelsPlayerModel, namespace: String?, environment: StoryLayerEnvironment, content: @escaping ReelsPageContent,
+        embedded: Bool = false
+    ) {
+        self.embedded = embedded
         self.model = model
         self.namespace = namespace
         self.environment = environment
@@ -87,10 +130,11 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
         layout.scrollDirection = .vertical
         layout.minimumLineSpacing = 0
         layout.minimumInteritemSpacing = 0
-        let collection = UICollectionView(frame: view.bounds, collectionViewLayout: layout)
+        let collection = ReelsPagerCollectionView(frame: view.bounds, collectionViewLayout: layout)
+        collection.handsOffAtEnds = embedded
         collection.backgroundColor = .black
         collection.isPagingEnabled = true
-        collection.alwaysBounceVertical = true
+        collection.alwaysBounceVertical = !embedded
         collection.showsVerticalScrollIndicator = false
         // A page's own touches (the seek bar's, an overlay button's) reach it at once; the scroll view would hold them back
         // for 150 ms, and a drag that starts on the seek bar would reach the pager's pan first.
@@ -122,6 +166,7 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
     /// The safe area of this full-screen view is the device's: the overlay and the chrome keep to it (the pages draw
     /// edge to edge, ``ReelsPageHost``).
     private func publishSafeArea() {
+        guard !embedded else { return }
         let insets = view.safeAreaInsets
         model.setSafeInsets(EdgeInsets(top: insets.top, leading: insets.left, bottom: insets.bottom, trailing: insets.right))
     }

@@ -39,7 +39,7 @@ final class ReelsPlayerShowing {
     let direct: Bool
     let variables: VariableContext
     fileprivate(set) var shownReported = false
-    /// The reel whose player an `inSlot` preview or a rail tile handed over with this open (P11), kept only when it is
+    /// The reel whose player a rail tile handed over with this open (P11), kept only when it is
     /// the reel the open starts at; nil for every other open. The player's page for it joins the player where it is.
     let handedOverIndex: Int?
     /// The hold that keeps the handed-over player alive until the page has joined it (the engine's `StoryHandover`).
@@ -69,7 +69,7 @@ final class ReelsPlayerShowing {
     }
 }
 
-/// The player a preview or a tile hands to the player it opens, and the reel it shows (P11).
+/// The player a rail tile hands to the player it opens, and the reel it shows (P11).
 struct ReelsHandedOver {
     let index: Int
     let handover: StoryHandover
@@ -87,10 +87,10 @@ struct ReelsHandedOver {
 ///   the floater is untouched; closing the player returns to the floater as it was. Closing the floater itself
 ///   follows today's floater rules and ends its player with it (``onFloaterEnded(_:)``).
 /// - inline: the entry shows in its slot through the inline machinery the other inline campaigns use (the inline
-///   controller's slot, so the slot's occupancy, supersede, cancel and removal are the inline surface's own): the SDK's
-///   preview of reel 0 for `inSlot`, the card with its reels rail for `canvas`. A tap opens the player through
-///   ``openPlayer(_:requestedIndex:handedOver:)``; when the slot clears, its snapshot and open player end with it
-///   (``onInlineEnded(_:)``). The campaign model's `inlineSlotKey` stays nil for reels, so the O17 gates are unchanged.
+///   controller's slot, so the slot's occupancy, supersede, cancel and removal are the inline surface's own): the reels
+///   player inside the slot for `inSlot` (D16: it never opens a full-screen player), the card with its reels rail for
+///   `canvas`. A rail tile's tap opens the player through ``openPlayer(_:requestedIndex:handedOver:)``; when the slot
+///   clears, its snapshot and open player end with it (``onInlineEnded(_:)``). The campaign model's `inlineSlotKey` stays nil for reels, so the O17 gates are unchanged.
 ///
 /// **The entry snapshot.** ``start(_:)`` stores the campaign it started with under ``entryKey(_:)``;
 /// ``openPlayer(_:requestedIndex:)`` reads it first, so the clamp and the player use the list the entry started
@@ -171,6 +171,17 @@ final class ReelsSurface: ObservableObject, CampaignSurface {
         let verdict = route()
         if case .dropped = verdict { forgetEntry(request.payload) }
         return verdict
+    }
+
+    /// What the `inSlot` player of `payload`'s entry plays (D16): its snapshot's reels and player settings, and the
+    /// campaign's variables for its overlay's actions. Nil when the entry has no reels.
+    func slotShowing(_ payload: CEPTriggerPayload) -> ReelsSlotShowing? {
+        guard let campaign = entryCampaign(payload), case .reels(let config) = campaign.config, !config.reels.isEmpty else {
+            return nil
+        }
+        return ReelsSlotShowing(
+            reels: config.reels, player: config.player,
+            variables: buildVariableContext(schemas: campaign.variableSchemas, cepVars: payload.variables))
     }
 
     /// The reels an inline entry of `payload` shows (its snapshot), or nil when the entry has none.
@@ -260,13 +271,19 @@ final class ReelsSurface: ObservableObject, CampaignSurface {
     /// occupant. Returns whether a player opened: false for an unreadable campaign and while a player is already
     /// open.
     ///
-    /// `handedOver` is the player an `inSlot` preview or a rail tile holds for its reel (P11): kept only when that reel
+    /// `handedOver` is the player a rail tile holds for its reel (P11): kept only when that reel
     /// is the one the open starts at, and given back at once when the open is refused or starts elsewhere; otherwise
     /// the open owns it until its page has joined it (``handoverJoined(token:)``) or the open ends.
     @discardableResult
     func openPlayer(_ payload: CEPTriggerPayload, requestedIndex: Int, handedOver: ReelsHandedOver? = nil) -> Bool {
         guard let campaign = entryCampaign(payload), let config = reelsConfig(payload) else {
             log.w("Reels not opened — the campaign has no reels config", campaign: payload.campaignKey)
+            handedOver?.handover.release()
+            return false
+        }
+        // An `inSlot` entry is the player itself, in its slot: it never opens a full-screen one (D16).
+        if case .inSlot = config.entry {
+            log.d("Reels not opened — an inSlot entry is its own player", campaign: payload.campaignKey)
             handedOver?.handover.release()
             return false
         }

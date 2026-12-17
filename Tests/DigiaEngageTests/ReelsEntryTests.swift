@@ -346,10 +346,11 @@ extension DigiaEngageTests {
         }
 
         // Fails if an inline entry does not take its slot through the inline machinery (the slot controller, which is what
-        // makes it the inline occupant with the slot key the surface rule routed) with its own content, or its tap does
-        // not open the entry's own list: both styles, each opening the player at the clamped reel of the snapshot. The
-        // campaign model itself stays out of the rule picker's slot grouping (`inlineSlotKey`).
-        @Test("an inline entry occupies its slot and its tap opens its reels", arguments: ["inSlot", "canvas"])
+        // makes it the inline occupant with the slot key the surface rule routed) with its own content, or its open does
+        // not follow the style: a `canvas` entry opens the player at the clamped reel of the snapshot, an `inSlot` entry is
+        // its own player and never opens a full-screen one (`openPlayer`'s refusal, D16). The campaign model itself stays
+        // out of the rule picker's slot grouping (`inlineSlotKey`).
+        @Test("an inline entry occupies its slot; a canvas tap opens its reels, an inSlot entry never opens a player", arguments: ["inSlot", "canvas"])
         func inlineEntryOccupiesItsSlot(style: String) async throws {
             let sdk = try await makeSdk()
             liveTest(sdk, inlineJson(style, count: 3))
@@ -358,8 +359,13 @@ extension DigiaEngageTests {
             #expect((sdk.inlineController.getReelsSlotConfig("home_slot") != nil) == (style == "inSlot"))
             #expect((sdk.inlineController.getCanvasConfig("home_slot") != nil) == (style == "canvas"))
             #expect(sdk.reelsSurface.inlineReels(payload)?.count == 3)
-            #expect(sdk.openReelsFromEntry(payload, index: 99))
-            #expect(sdk.reelsSurface.player?.startIndex == 2)
+            if style == "inSlot" {
+                #expect(!sdk.openReelsFromEntry(payload, index: 99), "refused: the slot is the player")
+                #expect(sdk.reelsSurface.player == nil)
+            } else {
+                #expect(sdk.openReelsFromEntry(payload, index: 99))
+                #expect(sdk.reelsSurface.player?.startIndex == 2)
+            }
             #expect(sdk.campaignStore.find(Self.key)?.inlineSlotKey == nil, "reels stay out of the picker's slot grouping")
         }
 
@@ -396,14 +402,15 @@ extension DigiaEngageTests {
 
         // Fails if clearing the slot leaves the entry's snapshot or its open player behind (the `onInlineEnded` call in
         // the controller's removal hook): a live-test payload would still open the draft after its slot was cleared.
-        @Test("clearing the slot ends the entry and its player")
-        func clearingTheSlotEndsTheEntry() async throws {
+        @Test("clearing the slot ends the entry and its player", arguments: ["inSlot", "canvas"])
+        func clearingTheSlotEndsTheEntry(style: String) async throws {
             let sdk = try await makeSdk()
-            liveTest(sdk, inlineJson("inSlot"))
+            liveTest(sdk, inlineJson(style))
             let payload = try #require(sdk.inlineController.getCampaign("home_slot"))
             // As the real flow, once the slot reported shown: the draft leaves `liveTestCampaigns`, so only the snapshot is left.
             sdk.liveTestCampaigns.removeValue(forKey: payload.cepCampaignId)
-            #expect(sdk.openReelsFromEntry(payload, index: 0))
+            // An `inSlot` entry has no player to open: only its snapshot ends with the slot.
+            #expect(sdk.openReelsFromEntry(payload, index: 0) == (style == "canvas"))
 
             sdk.inlineController.dismissCampaign("home_slot")
 
@@ -413,7 +420,7 @@ extension DigiaEngageTests {
 
         // MARK: - The handover (I8, P11)
 
-        /// A preview that holds the player of reel 0: the pool, the player, the preview's own hold and the engine's
+        /// A rail tile that holds the player of reel 0: the pool, the player, the preview's own hold and the engine's
         /// handover of it. Nothing loads (the item is a dummy file): only who holds the player is under test.
         private struct HeldPreview {
             let pool: VideoPlayerPool
@@ -438,7 +445,7 @@ extension DigiaEngageTests {
         }
 
         private func inlineSdk() async throws -> (SDKInstance, CEPTriggerPayload) {
-            let sdk = try await makeSdk(published: [inlineJson("inSlot")])
+            let sdk = try await makeSdk(published: [inlineJson("canvas")])
             _ = deliver(sdk)
             return (sdk, try #require(sdk.inlineController.getCampaign("home_slot")))
         }
@@ -496,7 +503,7 @@ extension DigiaEngageTests {
 
         @Test("an open under another entry's blocking player gives the handover back")
         func blockedOpenGivesTheHandoverBack() async throws {
-            let sdk = try await makeSdk(published: [reelsJson("direct", count: 2, key: "other_k"), inlineJson("inSlot")])
+            let sdk = try await makeSdk(published: [reelsJson("direct", count: 2, key: "other_k"), inlineJson("canvas")])
             _ = deliver(sdk, "other_k", "cep-direct")
             _ = deliver(sdk)
             let payload = try #require(sdk.inlineController.getCampaign("home_slot"))

@@ -27,7 +27,7 @@ struct ReelsPageInput {
     let releasesHeavy: Bool
     /// The device's safe area, where the overlay and the chrome may draw (the player reads it once, above the pager).
     var safeInsets = EdgeInsets()
-    /// The player on this page was handed over by an `inSlot` preview or a rail tile under the same pool key (P11): the
+    /// The player on this page was handed over by a rail tile under the same pool key (P11): the
     /// page joins it where it is (it opens with no start of its own, so the playhead is kept) and reports it joined
     /// (``ReelsPageCallbacks/onHandedOverJoined``). True only for the page the open started at.
     var resumeHandedOver = false

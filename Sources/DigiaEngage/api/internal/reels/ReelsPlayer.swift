@@ -11,15 +11,30 @@ internal import DigiaVideoEngine
 /// opened by a trigger): the posters reach the overlay's and the chrome's own videos only through the environment, so
 /// the entry hands in the campaign's (P0r3-08); nil keeps the presenting view's.
 ///
-/// **Handover (P11).** `handedOverIndex` is the reel whose player an `inSlot` preview or a rail tile holds under the same
+/// **Handover (P11).** `handedOverIndex` is the reel whose player a rail tile holds under the same
 /// pool key: that page mounts in the first frame, joins the held player (it opens with no start of its own, so the
 /// playhead is kept: no black frame, no restart) and tells the host once it has (``ReelsPlayerHost/onHandoverJoined``).
+///
+/// **Embedded (D16).** With `embedded` the same player is the `inSlot` player: at the slot's size, in the page, never full
+/// screen. No close, no escape action, no safe area, no marketer's chrome (only the SDK's mute, top right); a tap toggles the
+/// sound. It holds players only while the slot is ``ReelsEmbedded/active``; an idle slot gives every player back and shows
+/// posters, and the settled reel resumes where it was when it plays again.
 ///
 /// **Backgrounding, scene and size changes.** iOS has no activity recreate. The session lives as long as the view,
 /// so the app in the background keeps everything: the reel pauses where it is and plays on from there. A size change
 /// (rotation, a scene resize) re-lays the pager out pinned to the settled page.
+/// What turns ``ReelsPlayer`` into the `inSlot` player (D16; Android `ReelsEmbedded`). `active`: the slot plays now (at least
+/// half visible, nothing covers it, started, and it holds the slot turn); `started`: false on a metered network until the
+/// first tap (posters only, no player, no download); `tap`: the slot's own part of a tap (take the slot turn, mark started).
+struct ReelsEmbedded {
+    var active: Bool
+    var started: Bool
+    var tap: () -> Void
+}
+
 struct ReelsPlayer: View {
     @StateObject private var model: ReelsPlayerModel
+    private let embedded: ReelsEmbedded?
     private let content: ReelsPageContent?
     private let chrome: CampaignCanvas?
     private let videoPosters: VideoPosters?
@@ -40,11 +55,13 @@ struct ReelsPlayer: View {
     init(
         reels: [Reel], startIndex: Int, config: ReelsPlayerConfig, chrome: CampaignCanvas? = nil,
         videoPosters: VideoPosters? = nil, host: ReelsPlayerHost = ReelsPlayerHost(),
-        content: ReelsPageContent? = nil, handedOverIndex: Int? = nil
+        content: ReelsPageContent? = nil, handedOverIndex: Int? = nil, embedded: ReelsEmbedded? = nil
     ) {
         _model = StateObject(
             wrappedValue: ReelsPlayerModel(
-                reels: reels, startIndex: startIndex, config: config, host: host, handedOverIndex: handedOverIndex))
+                reels: reels, startIndex: startIndex, config: config, host: host, handedOverIndex: handedOverIndex,
+                embedded: embedded != nil))
+        self.embedded = embedded
         self.chrome = chrome
         self.videoPosters = videoPosters
         self.content = content
@@ -56,30 +73,46 @@ struct ReelsPlayer: View {
         let pageContent: ReelsPageContent = content ?? { [model] input, callbacks in
             AnyView(ReelsVideoPage(input: input, callbacks: callbacks, env: model.pageEnv))
         }
+        let isEmbedded = embedded != nil
         return ZStack {
-            ReelsPager(model: model, namespace: campaignKey, environment: layerEnvironment, content: pageContent)
-            ReelsChromeLayer(
-                chrome: chrome, session: model.session, state: model.state,
-                isDark: theme.isDark(colorScheme), onClose: { model.close(.userClose) },
-                onAction: { request in model.runPageAction(model.session.index, request, fromChrome: true) }
-            )
-            // The chrome sits beside the pager, not inside it: a player with no presenting view hands its posters to both.
-            .environment(\.digiaVideoPosters, videoPosters ?? environment.digiaVideoPosters)
+            ReelsPager(
+                model: model, namespace: campaignKey, environment: layerEnvironment, content: pageContent,
+                embedded: isEmbedded)
+            // A slot waiting for its first tap (metered) shows the poster alone.
+            if embedded?.started ?? true {
+                ReelsChromeLayer(
+                    chrome: chrome, embedded: isEmbedded, session: model.session, state: model.state,
+                    isDark: theme.isDark(colorScheme), onClose: { model.close(.userClose) },
+                    onAction: { request in model.runPageAction(model.session.index, request, fromChrome: true) }
+                )
+                // The chrome sits beside the pager, not inside it: a player with no presenting view hands its posters to both.
+                .environment(\.digiaVideoPosters, videoPosters ?? environment.digiaVideoPosters)
+            }
         }
-        // The pager fills the screen: a scroll view ignores the bottom safe area, or pages rest off their position. The
-        // safe area the overlay and the chrome keep to is read by the pager's own controller (``ReelsPlayerModel/setSafeInsets(_:)``).
-        .ignoresSafeArea()
-        .background(Color.black.ignoresSafeArea())
-            // iOS has no back button: VoiceOver's escape gesture is the back (the same idempotent close).
-            .accessibilityAction(.escape) { model.close(.backGesture) }
+        .modifier(ReelsPlayerFrame(embedded: isEmbedded, onEscape: { [model] in model.close(.backGesture) }))
             .onAppear {
                 model.setContext(variables: variables, campaignKey: campaignKey)
-                model.setPlaybackAllowed(layerPlaybackAllowed && applicationActive)
-                model.start(services: services, namespace: campaignKey, slow: slowOverride ?? PathSlowNetworkSource.shared)
+                model.setPlaybackAllowed(playbackAllowed)
+                if let embedded { model.setEmbedded(started: embedded.started, tap: embedded.tap) }
+                if embedded?.active ?? true {
+                    model.start(services: services, namespace: campaignKey, slow: slowOverride ?? PathSlowNetworkSource.shared)
+                }
             }
             .onDisappear { model.stop() }
-            .onChange(of: layerPlaybackAllowed) { model.setPlaybackAllowed($0 && applicationActive) }
-            .onChange(of: applicationActive) { model.setPlaybackAllowed(layerPlaybackAllowed && $0) }
+            .onChange(of: layerPlaybackAllowed) { _ in model.setPlaybackAllowed(playbackAllowed) }
+            .onChange(of: applicationActive) { _ in model.setPlaybackAllowed(playbackAllowed) }
+            .onChange(of: embedded?.active) { active in
+                guard let active else { return }
+                model.setPlaybackAllowed(active)
+                if active {
+                    model.start(services: services, namespace: campaignKey, slow: slowOverride ?? PathSlowNetworkSource.shared)
+                } else {
+                    model.releasePlayers()
+                }
+            }
+            .onChange(of: embedded?.started) { started in
+                if let started, let embedded { model.setEmbedded(started: started, tap: embedded.tap) }
+            }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
                 applicationActive = false
             }
@@ -87,5 +120,36 @@ struct ReelsPlayer: View {
                 applicationActive = true
             }
             .onReceive(networkPoll) { _ in model.replanIfNetworkChanged() }
+    }
+
+    /// Whether the pages may play: nothing covers the layer and the app is in front. A slot plays while it is active, which
+    /// already means nothing covers it and the app is in front (its exposure and cover probes).
+    private var playbackAllowed: Bool {
+        embedded?.active ?? (layerPlaybackAllowed && applicationActive)
+    }
+}
+
+/// The player's frame: full screen edge to edge on a black ground, or (the `inSlot` player) at the slot's own size, clipped
+/// to it, with no escape action: iOS has no back button, and a slot has nothing to leave.
+private struct ReelsPlayerFrame: ViewModifier {
+    let embedded: Bool
+    let onEscape: () -> Void
+
+    func body(content: Content) -> some View {
+        if embedded {
+            content
+                .background(Color.black)
+                .clipped()
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("ReelsInSlotPlayer")
+        } else {
+            content
+                // The pager fills the screen: a scroll view ignores the bottom safe area, or pages rest off their position. The
+                // safe area the overlay and the chrome keep to is read by the pager's own controller (``ReelsPlayerModel/setSafeInsets(_:)``).
+                .ignoresSafeArea()
+                .background(Color.black.ignoresSafeArea())
+                // iOS has no back button: VoiceOver's escape gesture is the back (the same idempotent close).
+                .accessibilityAction(.escape, onEscape)
+        }
     }
 }

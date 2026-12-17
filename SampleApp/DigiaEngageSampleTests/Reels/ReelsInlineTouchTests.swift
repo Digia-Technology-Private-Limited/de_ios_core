@@ -82,29 +82,5 @@ struct ReelsInlineTouchTests {
         #expect(showing.startIndex == 2)
         #expect(showing.handedOverIndex == nil)
     }
-
-    // Fails if the preview's real tap does not open reel 0 with its handover (the `handedOverIndex` line): the same
-    // assertions as the accessibility activation, through a finger.
-    @Test("a tap on the inSlot preview opens reel 0 on the same player, never paused")
-    func tapOnTheInSlotPreview() async throws {
-        let rig = try await ReelsInlineHostedRig(style: "inSlot")
-        defer { rig.tearDown() }
-        _ = try rig.deliver()
-        try await rig.wait("the preview plays") { (rig.player(0)?.positionMs ?? 0) > 1_500 }
-        let player = try #require(rig.player(0))
-        let before = player.positionMs
-        let watch = ReelsPauseWatch(player)
-
-        try await rig.harness.tap(id: "ReelsInSlotPreview")
-
-        let showing = try #require(rig.surface.player, "the tap opened the player")
-        #expect(showing.startIndex == 0)
-        #expect(showing.handedOverIndex == 0)
-        try await rig.wait("the page joined the handover") { !rig.surface.handoverPending }
-        try await rig.harness.settle(0.5)
-        #expect(rig.pool.heldPlayer(for: rig.key(0)) === player)
-        #expect(!watch.paused)
-        #expect(player.positionMs >= before)
-    }
 }
 }

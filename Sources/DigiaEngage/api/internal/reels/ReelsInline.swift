@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 internal import DigiaVideoEngine
 
@@ -7,7 +8,7 @@ internal import DigiaVideoEngine
 /// from its host. Where nothing provides it (every other campaign type) the rail widget draws nothing.
 ///
 /// `open` is the seam of `Action.openReels`: it opens the player at the reel `index` (clamped there, P7) and returns
-/// whether one opened. `handedOver` is the player the preview or tile holds and hands over (P11), nil when it holds none.
+/// whether one opened. `handedOver` is the player the rail tile holds and hands over (P11), nil when it holds none.
 struct ReelsInlineHost {
     let reels: [Reel]
     /// This entry's player is open.
@@ -30,8 +31,8 @@ extension EnvironmentValues {
     }
 }
 
-/// Provides ``EnvironmentValues/reelsInlineHost`` for `payload`'s entry: its reels are read from the entry's snapshot, so
-/// the slot and the player play one list. Redraws when the player opens, closes or finishes joining a handover.
+/// Provides ``EnvironmentValues/reelsInlineHost`` for `payload`'s entry (a `canvas` card): its reels are read from the entry's
+/// snapshot, so the card's rail and the player play one list. Redraws when the player opens, closes or finishes joining a handover.
 @MainActor
 struct ReelsInlineHostScope<Content: View>: View {
     let payload: CEPTriggerPayload
@@ -63,39 +64,28 @@ struct ReelsInlineHostScope<Content: View>: View {
     }
 }
 
-/// The slot of a reels `inSlot` entry: ``ReelsInSlotPreview`` over the entry's reels. Nothing is drawn for an entry with
-/// no reels.
+/// The slot of a reels `inSlot` entry (D16): ``ReelsInSlotPlayer``, the reels player at the slot's size. It never opens a
+/// full-screen player: the slot is the player. Nothing is drawn for an entry with no reels.
 @MainActor
 struct InlineReelsView: View {
     let config: InlineReelsSlotConfig
     let payload: CEPTriggerPayload
 
     var body: some View {
-        ReelsInlineHostScope(payload: payload) { ReelsInSlotPreviewHost() }
-            .environment(\.digiaCampaignKey, payload.campaignKey)
+        if let showing = SDKInstance.shared.reelsSurface.slotShowing(payload) {
+            ReelsInSlotPlayer(showing: showing)
+                .environment(\.digiaCampaignKey, payload.campaignKey)
+                .environment(\.digiaVariables, showing.variables)
+        }
     }
 }
 
-private struct ReelsInSlotPreviewHost: View {
-    @Environment(\.reelsInlineHost) private var host
-
-    var body: some View {
-        if let host { ReelsInSlotPreview(host: host) }
-    }
-}
-
-/// Whether the `inSlot` preview plays: at least half of it is visible (`exposed`), nothing covers it, the player is not
-/// open and the network is not metered (D6: the poster only on a metered network). While the player is open the preview
-/// holds no player of its own: the player's start page has taken the one it held (P11), and on a LOW-class phone a second
-/// decoder is not there to spare.
-func reelsPreviewPlays(exposed: Bool, covered: Bool, playerOpen: Bool, metered: Bool) -> Bool {
-    exposed && !covered && !playerOpen && !metered
-}
-
-/// Whether the `inSlot` preview has its video mounted: while it plays, and while a handover of its player is pending (P11),
-/// however it is covered meanwhile: the preview never falls back to its poster under the opening player.
-func reelsPreviewShowsVideo(plays: Bool, handoverPending: Bool, handedOver: Bool) -> Bool {
-    plays || (handoverPending && handedOver)
+/// What an `inSlot` entry's player needs from its entry (D16; Android `ReelsSlotShowing`): its reels, its player settings and
+/// the campaign's variables for its overlay's actions.
+struct ReelsSlotShowing {
+    let reels: [Reel]
+    let player: ReelsPlayerConfig
+    let variables: VariableContext
 }
 
 /// How long a rail tile plays before the next one takes its turn: the story rail's default thumbnail duration (5 s).
@@ -123,17 +113,81 @@ struct ReelsRailMetrics: Equatable {
     }
 }
 
-// MARK: - The inSlot preview
+// MARK: - The inSlot player
 
-/// The shape of the `inSlot` preview: full width at 9:16, and never taller than the height the slot offers (the slot's own
+/// Which `inSlot` player may hold players right now (Android `ReelsSlotTurn`). Two `inSlot` campaigns on one screen would
+/// hold up to six players, past the pool's size, so one slot plays at a time: the one that wanted to play first keeps its turn
+/// until it no longer does, then another that wants it takes it; a tap on a slot that wants to play takes the turn at once
+/// (a visible slot never ignores a tap). The others show their posters.
+@MainActor
+final class ReelsSlotTurn: ObservableObject {
+    static let shared = ReelsSlotTurn()
+
+    /// The slot that holds the turn, nil when none does.
+    @Published private(set) var holder: ObjectIdentifier?
+
+    func claim(_ slot: AnyObject) { if holder == nil { holder = ObjectIdentifier(slot) } }
+    func release(_ slot: AnyObject) { if holder == ObjectIdentifier(slot) { holder = nil } }
+    func take(_ slot: AnyObject) { holder = ObjectIdentifier(slot) }
+    func reset() { holder = nil }
+}
+
+/// The play rule of one `inSlot` player (D16), kept out of the view so it is tested without a screen: the slot plays when at
+/// least half of it is visible and the app is in front (`exposed`), nothing covers it, it has started (not metered, or tapped)
+/// and it holds the slot turn. While idle it holds no player; the player resumes the settled reel where it was.
+@MainActor
+final class ReelsSlotState: ObservableObject {
+    private let turn: ReelsSlotTurn
+    private var holderWatch: AnyCancellable?
+
+    @Published var exposed = false { didSet { settle() } }
+    @Published var covered = false { didSet { settle() } }
+    @Published var metered = false { didSet { settle() } }
+    /// A metered link waits for a tap: the first one starts the slot (with sound).
+    @Published private(set) var tapped = false
+    @Published private(set) var holdsTurn = false
+
+    init(turn: ReelsSlotTurn = .shared) {
+        self.turn = turn
+        holderWatch = turn.$holder.sink { [weak self] holder in
+            guard let self else { return }
+            holdsTurn = holder == ObjectIdentifier(self)
+            // The turn came free: a slot that wants it takes it (a turn later: the holder is changing right now).
+            if holder == nil { Task { @MainActor [weak self] in self?.settle() } }
+        }
+    }
+
+    deinit { MainActor.assumeIsolated { turn.release(self) } }
+
+    /// Poster only, no player and no download, until the first tap on a metered link.
+    var started: Bool { !metered || tapped }
+    /// Nothing keeps the slot from being seen: the slot's own tap may take the turn.
+    var eligible: Bool { exposed && !covered }
+    var wantsToPlay: Bool { eligible && started }
+    /// The slot holds players and plays.
+    var active: Bool { wantsToPlay && holdsTurn }
+
+    /// The slot's part of a tap (the sound is the player's): take the turn when visible, start a metered slot.
+    func tap() {
+        if eligible { turn.take(self) }
+        if !started { tapped = true }
+        settle()
+    }
+
+    private func settle() {
+        if wantsToPlay { turn.claim(self) } else { turn.release(self) }
+    }
+}
+
+/// The shape of the `inSlot` player: full width at 9:16, and never taller than the height the slot offers (the slot's own
 /// shape wins when it gives less, O24). A SwiftUI proposal cannot tell a height the host fixed from the room a stack has
-/// left, so the preview never takes more than 9:16.
-private struct ReelsPreviewFrame<Content: View>: View {
+/// left, so a slot never takes more than 9:16 (Android's fixed-height slot may be taller: a recorded difference).
+private struct ReelsSlotFrame<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
         if #available(iOS 16, *) {
-            ReelsPreviewLayout { content }
+            ReelsSlotLayout { content }
         } else {
             Color.clear.aspectRatio(0.5625, contentMode: .fit).frame(maxWidth: .infinity).overlay { content }
         }
@@ -141,10 +195,10 @@ private struct ReelsPreviewFrame<Content: View>: View {
 }
 
 @available(iOS 16, *)
-private struct ReelsPreviewLayout: Layout {
+private struct ReelsSlotLayout: Layout {
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? 360
-        let height = reelsPreviewHeight(width: width, offeredHeight: proposal.height)
+        let height = reelsSlotHeight(width: width, offeredHeight: proposal.height)
         return CGSize(width: width, height: height)
     }
 
@@ -154,110 +208,54 @@ private struct ReelsPreviewLayout: Layout {
     }
 }
 
-/// The height of a preview `width` wide: 9:16, unless the slot offers less.
-func reelsPreviewHeight(width: CGFloat, offeredHeight: CGFloat?) -> CGFloat {
+/// The height of a slot `width` wide: 9:16, unless the slot offers less.
+func reelsSlotHeight(width: CGFloat, offeredHeight: CGFloat?) -> CGFloat {
     let natural = width / 0.5625
     guard let offeredHeight, offeredHeight.isFinite else { return natural }
     return max(min(offeredHeight, natural), 0)
 }
 
-/// The preview of reel 0 in an `inSlot` slot (P6): the reel's poster, and its video muted and looping, cropped to the slot,
-/// once at least half of the slot is visible and the network is not metered. **Video only (O13): no overlay, no chrome, no
-/// mute control, no seek bar.** A tap opens the player at reel 0; when the preview plays, the open hands its player over
-/// (the player's page joins it under the same pool key and keeps its playhead).
+/// The `inSlot` player (D16): the full-screen player's session, plan, pager, page and seek bar at the slot's size
+/// (``ReelsPlayer`` in its embedded mode), never full screen and with no close. Swiping up or down inside the slot changes
+/// reels (at the first and last reel the drag passes to the host), a tap toggles the sound, and the reel's overlay and the
+/// seek bar show inside the slot. It always starts muted, whatever the campaign says: it plays by itself inside a scrolling page.
+///
+/// It plays once at least half of the slot is visible and nothing covers it (``ReelsSlotState``), and holds no player below
+/// that (D6). On a metered network it shows the poster only until the person taps; that tap plays with sound.
 @MainActor
-struct ReelsInSlotPreview: View {
-    let host: ReelsInlineHost
+struct ReelsInSlotPlayer: View {
+    let showing: ReelsSlotShowing
 
-    @Environment(\.digiaCampaignKey) private var campaignKey
-    @Environment(\.mediaServices) private var services
     @Environment(\.mediaCoverExempt) private var coverExempt
     @Environment(\.storySlowNetwork) private var slowOverride
     @ObservedObject private var coverState = MediaCoverState.shared
-    @State private var exposed = false
+    @StateObject private var slot = ReelsSlotState()
     @State private var underPresented = false
-    @State private var metered = false
-    @State private var frameShown = false
-    @State private var failed = false
-    /// The last tap handed the preview's player to the player it opened: the video stays until the player's page has joined it.
-    @State private var handedOver = false
-    /// Re-reads the network class while the preview is on screen.
+    /// Re-reads the network class while the slot is on screen.
     @State private var networkPoll = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     private var network: any SlowNetworkSource { slowOverride ?? PathSlowNetworkSource.shared }
 
     var body: some View {
-        if let reel = host.reels.first {
-            let covered = underPresented || coverState.covered(exempt: coverExempt)
-            let plays = reelsPreviewPlays(
-                exposed: exposed, covered: covered, playerOpen: host.playerOpen, metered: metered)
-            let showsVideo = reelsPreviewShowsVideo(plays: plays, handoverPending: host.handoverPending, handedOver: handedOver)
-            let poster = reelPoster(reel)
-            ReelsPreviewFrame {
-                ZStack {
-                    mediaVideoBackdrop
-                    if let url = poster.url, !showsVideo || reelPosterVisible(firstFrame: frameShown, failed: failed) {
-                        // A cover image reports the size of its crop: it is an overlay of a clear frame-sized view, so it
-                        // can never grow the preview (the reels page's rule, P3i-r1-02).
-                        Color.clear
-                            .overlay { MediaImage(url: url, fit: .cover, blurHash: poster.blurHash) }
-                            .clipped()
-                            .accessibilityIdentifier("ReelsPreviewPoster")
-                    }
-                    if showsVideo { video(reel) }
-                }
-                .clipped()
-            }
-            .contentShape(Rectangle())
-            .onTapGesture { open(reel, playing: plays) }
-            .background(SlotExposureReader { exposed = $0 })
-            .background(MediaHostCoverProbe { underPresented = $0 })
-            .onChange(of: host.handoverPending) { if !$0 { handedOver = false } }
-            .onAppear { metered = network.isMetered }
-            .onReceive(networkPoll) { _ in
-                let next = network.isMetered
-                if next != metered { metered = next }
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Watch reels")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction(.default) { open(reel, playing: plays) }
-            .accessibilityIdentifier("ReelsInSlotPreview")
+        let covered = underPresented || coverState.covered(exempt: coverExempt)
+        var config = showing.player
+        config.startMuted = true
+        return ReelsSlotFrame {
+            ReelsPlayer(
+                reels: showing.reels, startIndex: 0, config: config,
+                embedded: ReelsEmbedded(active: slot.active, started: slot.started, tap: { [slot] in slot.tap() }))
         }
-    }
-
-    /// The preview's video, borrowed under the player's own key for reel 0 so the player's page can join it.
-    private func video(_ reel: Reel) -> some View {
-        MediaVideo(
-            url: reel.videoUrl,
-            fit: .cover,
-            loop: true,
-            muted: true,
-            autoplay: true,
-            bare: true,
-            playerKey: reelsPoolKey(namespace: campaignKey, index: 0),
-            poolPriority: .onScreen,
-            onFirstFrame: { frameShown = true },
-            onLost: { frameShown = false },
-            onFailure: { failed = true },
-            // P2: the preview opts in to the session negative cache, as the player does.
-            usesNegativeCache: true,
-            showFailedBox: false
-        )
-        .onDisappear {
-            frameShown = false
-            failed = false
+        .background(SlotExposureReader { slot.exposed = $0 })
+        .background(MediaHostCoverProbe { underPresented = $0 })
+        .onChange(of: covered) { slot.covered = $0 }
+        .onAppear {
+            slot.covered = covered
+            slot.metered = network.isMetered
         }
-    }
-
-    /// A tap opens the player at reel 0. A preview that is playing holds its player: the open takes the engine's handover
-    /// of it (one more hold on the key), so the player is never freed between the preview and the player's page.
-    private func open(_ reel: Reel, playing: Bool) {
-        let handover = storyRailHandover(
-            url: mediaUsableURL(reel.videoUrl), playing: playing,
-            key: reelsPoolKey(namespace: campaignKey, index: 0), pool: services.videoPool)
-        let opened = host.open(0, handover.map { ReelsHandedOver(index: 0, handover: $0) })
-        handedOver = opened && handover != nil
+        .onReceive(networkPoll) { _ in
+            let next = network.isMetered
+            if next != slot.metered { slot.metered = next }
+        }
     }
 }
 

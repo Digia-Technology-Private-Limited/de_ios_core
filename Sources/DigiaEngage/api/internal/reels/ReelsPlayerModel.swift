@@ -33,13 +33,17 @@ final class ReelsPlayerModel: ObservableObject {
     let reels: [Reel]
     let session: ReelsSession
     let state: ReelsPlayerState
-    /// The campaign's `player.showSeekBar`, which the host may hide further (previews).
+    /// The campaign's `player.showSeekBar`.
     let showSeekBar: Bool
+    /// The `inSlot` player (D16): a slot, not a screen. Its tap toggles the sound and its plan runs only while it is active.
+    let embedded: Bool
+    private var embeddedStarted = true
+    private var embeddedTap: () -> Void = {}
     private let lowClass: Bool
     private var plan: ReelsPlan?
     private var lastDriven: DriveKey?
     private let host: ReelsPlayerHost
-    /// The reel whose player an `inSlot` preview or a rail tile handed over (P11): its page mounts in the first frame
+    /// The reel whose player a rail tile handed over (P11): its page mounts in the first frame
     /// instead of waiting for the plan, and reports when it has joined the player. Nil for every other open.
     private let handedOver: Int?
     private var handoverReported = false
@@ -55,8 +59,9 @@ final class ReelsPlayerModel: ObservableObject {
 
     init(
         reels: [Reel], startIndex: Int, config: ReelsPlayerConfig, lowClass: Bool = ReelsWindow.isLowClass,
-        host: ReelsPlayerHost = ReelsPlayerHost(), handedOverIndex: Int? = nil
+        host: ReelsPlayerHost = ReelsPlayerHost(), handedOverIndex: Int? = nil, embedded: Bool = false
     ) {
+        self.embedded = embedded
         self.reels = reels
         self.lowClass = lowClass
         self.host = host
@@ -82,6 +87,27 @@ final class ReelsPlayerModel: ObservableObject {
         drive()
     }
 
+    /// The slot's side of its player (D16): whether it has started (false on a metered link until the first tap) and what the
+    /// slot does besides the sound on a tap (it takes the slot turn and starts).
+    func setEmbedded(started: Bool, tap: @escaping () -> Void) {
+        embeddedStarted = started
+        embeddedTap = tap
+    }
+
+    /// A tap on the slot: the first one on a metered link starts the reel with sound; every later one toggles the sound.
+    func slotTap() {
+        let started = embeddedStarted
+        embeddedTap()
+        session.chooseMuted(started ? !session.muted : false)
+    }
+
+    /// The slot went idle (scrolled below half, covered, another slot has the turn): every player is given back and its
+    /// pages show their posters. The settled reel resumes where it was when the slot plays again (``ReelsPlayerState/started``).
+    func releasePlayers() {
+        stop()
+        if !state.mounted.isEmpty { state.mounted = [] }
+    }
+
     /// What an action needs that the view reads from its environment.
     func setContext(variables: VariableContext?, campaignKey: String?) {
         self.variables = variables
@@ -90,7 +116,8 @@ final class ReelsPlayerModel: ObservableObject {
 
     /// Ends the player, once: a back, a close, `Action.dismiss` and an overlay's dismiss may all arrive for one open.
     func close(_ reason: DismissReason) {
-        guard !closed else { return }
+        // A slot has no player to close: its overlay's `Action.dismiss` does nothing (D16).
+        guard !closed, !embedded else { return }
         closed = true
         host.onDismiss(reason)
     }
@@ -115,9 +142,10 @@ final class ReelsPlayerModel: ObservableObject {
 
     /// The seam the player's pages are built from.
     var pageEnv: ReelsPageEnv {
-        ReelsPageEnv(showSeekBar: showSeekBar, onAction: { [weak self] page, request in
-            self?.runPageAction(page, request, fromChrome: false)
-        })
+        ReelsPageEnv(
+            showSeekBar: showSeekBar,
+            onAction: { [weak self] page, request in self?.runPageAction(page, request, fromChrome: false) },
+            embedded: embedded, onTap: { [weak self] in self?.slotTap() })
     }
 
     /// Gives every hold back (the player closed).

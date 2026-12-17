@@ -6,12 +6,15 @@ let reelsProgressPollMs: UInt64 = 100
 
 /// What the real page needs from the player around it (port of Android `ReelsPageEnv`).
 ///
-/// `showSeekBar` is the campaign's `player.showSeekBar` already combined with the host (the `inSlot` and rail previews
-/// pass false). `onAction` is how an overlay element's actions run (the player supplies the executor, with
-/// `Action.dismiss`, `next` and `previous` wired to it); it is also the one place the analytics hook sees an overlay click.
+/// `showSeekBar` is the campaign's `player.showSeekBar` (the `inSlot` player shows the bar too, D16). `onAction` is how an
+/// overlay element's actions run (the player supplies the executor, with `Action.dismiss`, `next` and `previous` wired to
+/// it); it is also the one place the analytics hook sees an overlay click. `embedded` is the page of the `inSlot` player
+/// (D16): a tap is the player's `onTap` (it toggles the sound) instead of a pause, and there are no safe-area insets.
 struct ReelsPageEnv {
     var showSeekBar: Bool
     var onAction: (_ page: Int, _ request: CampaignCanvasActionRequest) -> Void
+    var embedded = false
+    var onTap: (() -> Void)?
 }
 
 /// The reels page (reels plan I6; port of Android `ReelsVideoPage`): the video over the poster, the spinner, the failure
@@ -150,8 +153,8 @@ struct ReelsVideoPage: View {
 
     // MARK: Gestures
 
-    /// Neither a tap nor a long press is a click: they only pause (PRD §6, §8). It sits under the overlay, so an overlay
-    /// button or tap region takes its own touch first.
+    /// Neither a tap nor a long press is a click: a tap pauses (in the slot it toggles the sound) and a long press holds
+    /// (PRD §6, §8). It sits under the overlay, so an overlay button or tap region takes its own touch first.
     private func gestureLayer(failed: Bool) -> some View {
         Color.clear
             .contentShape(Rectangle())
@@ -164,7 +167,8 @@ struct ReelsVideoPage: View {
                     // The player was taken (evicted, decoder busy): a tap borrows again and plays.
                     showAgain += 1
                 } else if !failed {
-                    gate.tap()
+                    // The slot's tap is the sound (and, on a metered link, the start); the full screen's is the pause.
+                    if env.embedded { env.onTap?() } else { gate.tap() }
                 }
             }
             .onLongPressGesture(

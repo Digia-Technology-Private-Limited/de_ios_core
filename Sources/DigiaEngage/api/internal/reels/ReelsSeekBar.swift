@@ -97,31 +97,35 @@ final class ReelsSeekTouchView: UIView {
         super.init(frame: frame)
         backgroundColor = .clear
         isMultipleTouchEnabled = false
+        // The bar's touch is a gesture of its own, recognized at touch-down: a scroll view that holds its content's touches
+        // back (``UIScrollView/delaysContentTouches``, 150 ms) would otherwise let a quick drag on the bar become the host's
+        // scroll before the bar saw the touch (the `inSlot` player sits in the host's own scroll view, D16).
+        addGestureRecognizer(ReelsSeekTouchRecognizer())
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { return nil }
 
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard tracked == nil, let touch = touches.first else { return }
+    fileprivate func began(_ touch: UITouch) {
+        guard tracked == nil else { return }
         tracked = touch
         holdPagerStill()
         deliver(tracker.down(x: touch.location(in: self).x))
     }
 
-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+    fileprivate func moved(_ touches: Set<UITouch>) {
         guard let touch = tracked, touches.contains(touch) else { return }
         deliver(tracker.move(x: touch.location(in: self).x, width: bounds.width, nowMs: Self.millis(touch.timestamp)))
     }
 
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+    fileprivate func ended(_ touches: Set<UITouch>) {
         guard let touch = tracked, touches.contains(touch) else { return }
         let events = tracker.up(x: touch.location(in: self).x, width: bounds.width)
         finish()
         deliver(events)
     }
 
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+    fileprivate func cancelled(_ touches: Set<UITouch>) {
         guard let touch = tracked, touches.contains(touch) else { return }
         let events = tracker.cancel()
         finish()
@@ -162,5 +166,42 @@ final class ReelsSeekTouchView: UIView {
 
     private static func millis(_ timestamp: TimeInterval) -> Int64 {
         timestamp.isFinite ? Int64(timestamp * 1000) : 0
+    }
+}
+
+/// Recognized at the first touch and kept to its end, reporting to its ``ReelsSeekTouchView``. It does not cancel the touch in
+/// its view and does not wait: it is the bar's claim on the touch, so no enclosing scroll view's pan can take it.
+private final class ReelsSeekTouchRecognizer: UIGestureRecognizer {
+    private var seekView: ReelsSeekTouchView? { view as? ReelsSeekTouchView }
+
+    init() {
+        super.init(target: nil, action: nil)
+        cancelsTouchesInView = false
+        delaysTouchesBegan = false
+        delaysTouchesEnded = false
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard state == .possible, let touch = touches.first else { return }
+        state = .began
+        seekView?.began(touch)
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard state == .began || state == .changed else { return }
+        state = .changed
+        seekView?.moved(touches)
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard state == .began || state == .changed else { return }
+        state = .ended
+        seekView?.ended(touches)
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard state == .began || state == .changed else { state = .failed; return }
+        state = .cancelled
+        seekView?.cancelled(touches)
     }
 }

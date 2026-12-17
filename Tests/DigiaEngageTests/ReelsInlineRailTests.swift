@@ -191,37 +191,15 @@ struct ReelsInlineRulesTests {
         #expect(ReelsRailMetrics(aspectRatio: 0.5625, spacing: 12, cornerRadius: 12).aspectRatio == 0.5625)
     }
 
-    // Fails if the preview takes the slot's offered height when it is larger, or ignores it when it is smaller: the
-    // preview is full width at 9:16 and the slot's own shape wins only when it gives less (O24).
-    @Test("the preview is 9:16 at full width, and never taller than the slot offers")
-    func previewHeight() {
-        #expect(reelsPreviewHeight(width: 360, offeredHeight: nil) == 640)
-        #expect(reelsPreviewHeight(width: 360, offeredHeight: .infinity) == 640)
-        #expect(reelsPreviewHeight(width: 360, offeredHeight: 300) == 300)
-        #expect(reelsPreviewHeight(width: 360, offeredHeight: 900) == 640)
-        #expect(reelsPreviewHeight(width: 360, offeredHeight: 0) == 0)
-    }
-
-    // Fails if any of the four conditions stops stopping the preview: not half visible, covered, the player open (its
-    // page holds the player: on a LOW phone there is no second decoder), a metered network (D6).
-    @Test("the preview plays only when exposed, uncovered, with the player closed and the network not metered")
-    func previewPlaysOnlyWhenAllClear() {
-        #expect(reelsPreviewPlays(exposed: true, covered: false, playerOpen: false, metered: false))
-        #expect(!reelsPreviewPlays(exposed: false, covered: false, playerOpen: false, metered: false))
-        #expect(!reelsPreviewPlays(exposed: true, covered: true, playerOpen: false, metered: false))
-        #expect(!reelsPreviewPlays(exposed: true, covered: false, playerOpen: true, metered: false))
-        #expect(!reelsPreviewPlays(exposed: true, covered: false, playerOpen: false, metered: true))
-    }
-
-    // Fails if the preview drops its video while a handover of its player is pending (the `handoverPending && handedOver`
-    // arm): it would fall back to its poster under the opening player, a flash of another picture through the fade. A
-    // preview that handed nothing over, or whose handover is joined, keeps only what plays.
-    @Test("the preview keeps its video while its handover is pending and not otherwise")
-    func previewKeepsItsVideoWhilePending() {
-        #expect(reelsPreviewShowsVideo(plays: false, handoverPending: true, handedOver: true))
-        #expect(!reelsPreviewShowsVideo(plays: false, handoverPending: true, handedOver: false))
-        #expect(!reelsPreviewShowsVideo(plays: false, handoverPending: false, handedOver: true))
-        #expect(reelsPreviewShowsVideo(plays: true, handoverPending: false, handedOver: false))
+    // Fails if the slot takes the height offered when it is larger, or ignores it when it is smaller: the `inSlot` player
+    // is full width at 9:16 and the slot's own shape wins only when it gives less (O24).
+    @Test("the inSlot player is 9:16 at full width, and never taller than the slot offers")
+    func slotHeight() {
+        #expect(reelsSlotHeight(width: 360, offeredHeight: nil) == 640)
+        #expect(reelsSlotHeight(width: 360, offeredHeight: .infinity) == 640)
+        #expect(reelsSlotHeight(width: 360, offeredHeight: 300) == 300)
+        #expect(reelsSlotHeight(width: 360, offeredHeight: 900) == 640)
+        #expect(reelsSlotHeight(width: 360, offeredHeight: 0) == 0)
     }
 
     // Fails if a tile loses its poster or its fixed turn: the tile shows the reel's poster (P10) and takes a 5 s turn.

@@ -11,7 +11,7 @@ extension HostedUITests {
 /// It shows the real `DigiaSlot` with the entry in the sample app's window on the visible simulator, taps it with a real
 /// touch, writes PNGs of the screen to `DIGIA_REELS_OUT` and prints `[REELS-INLINE]` lines: the mean luminance of the whole
 /// screen every 30 ms from the tap, to tell a black frame from the video. `DIGIA_REELS_HOLD=<seconds>` keeps the player up
-/// afterwards. Scenarios: `inslot` (the preview and the tap), `rail` (the card with the rail and a tap on the playing tile),
+/// afterwards. Scenarios: `inslot` (the in-slot player and a tap on it), `rail` (the card with the rail and a tap on the playing tile),
 /// `railtile1` (a tap on the idle second tile); a `poster` suffix gives the reels posters.
 @Suite("Reels inline visual probe", .serialized, .tags(.component, .media))
 @MainActor
@@ -69,7 +69,7 @@ struct ReelsInlineVisualProbe {
             tap = CGPoint(x: first.midX + (scenario.contains("tile1") ? pitch : 0), y: first.midY)
         } else {
             let element = try #require(
-                SdkHarness.find(in: rig.window) { SdkHarness.identifier(of: $0) == "ReelsInSlotPreview" })
+                SdkHarness.find(in: rig.window) { SdkHarness.identifier(of: $0) == "ReelsInSlotPlayer" })
             let frame = rig.window.convert(element.accessibilityFrame, from: rig.window.screen.coordinateSpace)
             tap = CGPoint(x: frame.midX, y: frame.midY)
         }

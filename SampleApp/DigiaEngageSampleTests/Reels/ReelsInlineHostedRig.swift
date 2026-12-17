@@ -13,6 +13,28 @@ import UIKit
 final class ReelsInlineHostedRig {
     static let campaignKey = "reels_inline_hosted"
     static let slotKey = "home_slot"
+    static let secondCampaignKey = "reels_inline_hosted_b"
+    static let secondSlotKey = "home_slot_b"
+
+    /// Where the slot sits (D16 nested scrolling): bare in the window, or inside a scroll view of the host app.
+    enum Host {
+        case plain
+        /// A SwiftUI `ScrollView`: 300 pt above the slot, 1500 pt below it.
+        case swiftUIScroll
+        /// A UIKit vertical `UIScrollView` with the same layout.
+        case uiKitScroll
+        /// A UIKit horizontal paging `UIScrollView`: the slot is on its first page, a second page follows.
+        case horizontalPager
+        /// Two slots, 300 pt high each, one above the other, in the window (the pool cap and the slot turn).
+        case twoSlots
+    }
+
+    /// A network class for the slot's metered rule (nil: the real one).
+    private final class FixedNetwork: SlowNetworkSource, @unchecked Sendable {
+        let isSlow = false
+        let isMetered: Bool
+        init(metered: Bool) { isMetered = metered }
+    }
 
     let harness: SdkHarness
     let folder: URL
@@ -22,7 +44,10 @@ final class ReelsInlineHostedRig {
     var pool: VideoPlayerPool { MediaServices.current.videoPool }
     var window: UIWindow { harness.window }
 
-    init(style: String, count: Int = 3, poster: Bool = false) async throws {
+    init(
+        style: String, count: Int = 3, poster: Bool = false, host: Host = .plain, metered: Bool? = nil,
+        startMuted: Bool = true, overlay: CampaignCanvas? = nil
+    ) async throws {
         self.style = style
         let workspace = try #require(FixtureLoader.workspaceURL())
         let assets = workspace.appendingPathComponent("testkit/mock-server/assets")
@@ -36,15 +61,55 @@ final class ReelsInlineHostedRig {
         }
         let posterUrl = poster ? assets.appendingPathComponent("strawberry.jpg").absoluteString : nil
         harness = try await SdkHarness.start(campaigns: [])
-        try harness.mount { DigiaSlot(Self.slotKey) }
-        sdk.setCampaignsForTesting([try Self.campaign(style: style, videos: videos, poster: posterUrl)])
+        let network = metered.map { FixedNetwork(metered: $0) }
+        func slot(_ key: String) -> AnyView {
+            let view = DigiaSlot(key)
+            return network.map { AnyView(view.environment(\.storySlowNetwork, $0)) } ?? AnyView(view)
+        }
+        switch host {
+        case .plain:
+            try harness.mount { slot(Self.slotKey) }
+        case .swiftUIScroll:
+            try harness.mount {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        Color.clear.frame(height: 300)
+                        slot(Self.slotKey)
+                        Color.clear.frame(height: 1500)
+                    }
+                }
+            }
+        case .uiKitScroll, .horizontalPager:
+            let horizontal = host == .horizontalPager
+            try harness.mount { SlotScrollHost(horizontal: horizontal, content: slot(Self.slotKey)).ignoresSafeArea() }
+        case .twoSlots:
+            try harness.mount {
+                VStack(spacing: 0) {
+                    slot(Self.slotKey).frame(height: 300)
+                    slot(Self.secondSlotKey).frame(height: 300)
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+        var campaigns = [try Self.campaign(style: style, videos: videos, poster: posterUrl, startMuted: startMuted, overlay: overlay)]
+        if host == .twoSlots {
+            campaigns.append(
+                try Self.campaign(
+                    style: style, videos: videos, poster: posterUrl, startMuted: startMuted, overlay: overlay,
+                    key: Self.secondCampaignKey, slotKey: Self.secondSlotKey))
+        }
+        sdk.setCampaignsForTesting(campaigns)
     }
 
     /// The campaign, parsed as the SDK parses it (with `https` links, which the parser requires), then pointed at the
     /// local files.
-    private static func campaign(style: String, videos: [String], poster: String?) throws -> CampaignModel {
+    private static func campaign(
+        style: String, videos: [String], poster: String?, startMuted: Bool = true, overlay: CampaignCanvas? = nil,
+        key: String = campaignKey, slotKey: String = slotKey
+    ) throws -> CampaignModel {
         var template: [String: Any] = [
             "templateType": "reels", "slotKey": slotKey, "entry": ["kind": "inline", "inlineStyle": style == "inSlot" ? "inSlot" : "canvas"],
+            "player": ["startMuted": startMuted],
             "reels": videos.indices.map { ["id": "r\($0)", "videoUrl": "https://cdn.test/\($0).mp4"] },
         ]
         if style == "canvas" || style == "canvasButton" {
@@ -83,13 +148,13 @@ final class ReelsInlineHostedRig {
             ] as [String: Any]
         }
         let json: [String: Any] = [
-            "id": "id-\(campaignKey)", "campaignKey": campaignKey, "campaignType": "reels", "status": "active",
+            "id": "id-\(key)", "campaignKey": key, "campaignType": "reels", "status": "active",
             "templateConfig": template,
         ]
         let parsed = try #require(try CampaignModel.fromJson(json))
         guard case var .reels(config) = parsed.config else { throw CancellationError() }
         config.reels = config.reels.enumerated().map { index, reel in
-            Reel(id: reel.id, videoUrl: videos[index], posterUrl: poster, overlay: nil)
+            Reel(id: reel.id, videoUrl: videos[index], posterUrl: poster, overlay: overlay)
         }
         return CampaignModel(
             id: parsed.id, campaignKey: parsed.campaignKey, campaignType: parsed.campaignType, config: .reels(config),
@@ -98,9 +163,12 @@ final class ReelsInlineHostedRig {
     }
 
     func deliver() throws -> CampaignPresentation { try harness.deliver(Self.campaignKey) }
+    func deliverSecond() throws -> CampaignPresentation { try harness.deliver(Self.secondCampaignKey) }
 
-    func key(_ index: Int) -> String { reelsPoolKey(namespace: Self.campaignKey, index: index) }
-    func player(_ index: Int) -> DigiaVideoPlayer? { pool.heldPlayer(for: key(index)) }
+    func key(_ index: Int, second: Bool = false) -> String {
+        reelsPoolKey(namespace: second ? Self.secondCampaignKey : Self.campaignKey, index: index)
+    }
+    func player(_ index: Int, second: Bool = false) -> DigiaVideoPlayer? { pool.heldPlayer(for: key(index, second: second)) }
 
     func wait(_ what: String, timeout: TimeInterval = 10, _ condition: () -> Bool) async throws {
         try await harness.waitUntil(what, timeout: timeout, condition)
@@ -141,6 +209,59 @@ final class ReelsPauseWatch {
     init(_ player: DigiaVideoPlayer) {
         observation = player.avPlayer.observe(\.timeControlStatus, options: [.new]) { [weak self] _, change in
             if change.newValue == .paused { self?.paused = true }
+        }
+    }
+}
+
+/// A host app's UIKit scroll view around a slot (reels plan R41, D16 nested scrolling): vertical, with 300 pt above the slot
+/// and 1500 pt below it, or horizontal and paging, with the slot on the first of two pages.
+struct SlotScrollHost: UIViewControllerRepresentable {
+    let horizontal: Bool
+    let content: AnyView
+
+    func makeUIViewController(context: Context) -> SlotScrollHostController {
+        SlotScrollHostController(horizontal: horizontal, content: content)
+    }
+
+    func updateUIViewController(_ controller: SlotScrollHostController, context: Context) {}
+}
+
+final class SlotScrollHostController: UIViewController {
+    let scroll = UIScrollView()
+    private let horizontal: Bool
+    private let hosting: UIHostingController<AnyView>
+
+    init(horizontal: Bool, content: AnyView) {
+        self.horizontal = horizontal
+        hosting = UIHostingController(rootView: content)
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { return nil }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        scroll.isPagingEnabled = horizontal
+        scroll.contentInsetAdjustmentBehavior = .never
+        view.addSubview(scroll)
+        addChild(hosting)
+        hosting.view.backgroundColor = .clear
+        scroll.addSubview(hosting.view)
+        hosting.didMove(toParent: self)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        scroll.frame = view.bounds
+        let width = view.bounds.width
+        let slotHeight = width / 0.5625
+        if horizontal {
+            hosting.view.frame = CGRect(x: 0, y: 100, width: width, height: slotHeight)
+            scroll.contentSize = CGSize(width: width * 2, height: view.bounds.height)
+        } else {
+            hosting.view.frame = CGRect(x: 0, y: 300, width: width, height: slotHeight)
+            scroll.contentSize = CGSize(width: width, height: 300 + slotHeight + 1500)
         }
     }
 }

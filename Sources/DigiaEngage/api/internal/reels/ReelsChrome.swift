@@ -11,8 +11,11 @@ private let reelsChromeButton = StoryOverlayButtonConfig(
 /// the SDK draws its close at the top right (physical, also in right-to-left), so the person can always leave. The
 /// mute goes beside it (top left when the chrome brought its own close, so the two never overlap, O20).
 ///
+/// **In the `inSlot` player (D16)** the marketer's chrome canvas is not drawn and there is no close: only the SDK's mute, at
+/// the top right, inside the slot.
 struct ReelsChromeLayer: View {
     let chrome: CampaignCanvas?
+    var embedded = false
     @ObservedObject var session: ReelsSession
     /// Where the safe area is: the chrome lives inside it.
     @ObservedObject var state: ReelsPlayerState
@@ -21,9 +24,10 @@ struct ReelsChromeLayer: View {
     let onAction: (CampaignCanvasActionRequest) -> Void
 
     var body: some View {
-        let defaultClose = !chromeProvidesClose(chrome)
-        let defaultMute = !chromeProvidesMute(chrome)
-        let insets = state.safeInsets
+        let chrome = embedded ? nil : chrome
+        let defaultClose = !embedded && !chromeProvidesClose(chrome)
+        let defaultMute = embedded || !chromeProvidesMute(chrome)
+        let insets = embedded ? EdgeInsets() : state.safeInsets
         let toggleMute: @MainActor () -> Void = { session.chooseMuted(!session.muted) }
         GeometryReader { proxy in
             let width = max(proxy.size.width - insets.leading - insets.trailing, 0)
@@ -46,8 +50,9 @@ struct ReelsChromeLayer: View {
                     .frame(width: width)
                 } else if defaultMute {
                     HStack(spacing: 8) {
+                        if embedded { Spacer(minLength: 0) }
                         muteButton(toggleMute)
-                        Spacer(minLength: 0)
+                        if !embedded { Spacer(minLength: 0) }
                     }
                     .padding(8)
                     .frame(width: width)
