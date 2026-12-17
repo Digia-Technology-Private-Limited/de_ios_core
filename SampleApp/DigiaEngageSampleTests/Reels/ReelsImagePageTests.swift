@@ -120,6 +120,25 @@ struct ReelsImagePageTests {
         #expect(Date().timeIntervalSince(back) < 2)
     }
 
+    // Fails if a page that was covered by a `.fullScreen` screen and is back stays unreported (`onAppear` must say a page that is
+    // still drawn is shown again): the neighbours' holds and warms, and a Step Viewed, wait on that report (I11-r1-02).
+    @Test("a full-screen cover over the image page, dismissed, leaves the page reported as drawn")
+    func coverThenBackReportsDrawn() async throws {
+        let rig = try ReelsHostedRig(count: 0, recordsPage: true, reels: [image("a", sec: 20), image("b", sec: 20)])
+        defer { rig.tearDown() }
+        try #require(await waitDrawn(rig))
+        try #require(await rig.wait { rig.pageEvents.contains { $0.page == 0 && $0.shown } })
+        var presenter = try #require(rig.window.rootViewController)
+        while let next = presenter.presentedViewController { presenter = next }
+        let cover = UIViewController()
+        cover.modalPresentationStyle = .fullScreen
+        presenter.present(cover, animated: false)
+        await rig.pause(0.6)
+        #expect(rig.pageEvents.last { $0.page == 0 }?.shown == false, "while covered the page is not shown")
+        cover.dismiss(animated: false)
+        #expect(await rig.wait { rig.pageEvents.last { $0.page == 0 }?.shown == true }, "back: reported as drawn again")
+    }
+
     // Fails if a long press stops holding the timer.
     @Test("a long press holds the timer while the finger is down")
     func longPressHolds() async throws {

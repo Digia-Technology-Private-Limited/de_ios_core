@@ -65,6 +65,8 @@ struct ReelsImagePage: View {
             load.onFailedForGood = { callbacks.onFailed($0) }
             if let url = reel.imageUrl, ReelsImageNegativeCache.contains(url) { load.failFromCache() }
             load.begin()
+            // A page that comes back (a cover over it was dismissed) is still drawn: `shown` does not change, so say it again.
+            if shown { callbacks.onFirstFrame(true) }
             resume()
         }
         .onDisappear {
