@@ -96,7 +96,8 @@ struct ReelsHooksHostedTests {
     // Fails if an image reel's first draw stops being its Step Viewed (D19), its numbers stop following the video's rules (the
     // timer's elapsed time against its duration is its percent: 100 once it has run out, and no loop), its watch ignores the
     // move at the end (the gate drops it part-way through, R46/R50), or the showing does not complete when its second reel is
-    // viewed: two images, the first of 1 s advancing to the second.
+    // viewed: two images, the first of 1.5 s advancing to the second, held under a finger for 1.6 s from 0.4 s in (the long press takes hold after about half a second) (the gate
+    // drops: that stretch is no watch time).
     @Test("an image visit: Step Viewed on its draw, Step Dismissed at 100 % with no loop, Completed with the last reel")
     func imageVisitOnTheWire() async throws {
         let tee = Tee(itemTotal: 2)
@@ -107,19 +108,26 @@ struct ReelsHooksHostedTests {
             return Reel(
                 id: id, videoUrl: nil, posterUrl: nil, overlay: nil,
                 imageUrl: workspace.appendingPathComponent("testkit/mock-server/assets/strawberry.jpg").absoluteString,
-                imageDurationMs: 1_000)
+                imageDurationMs: 1_500)
         }
         let rig = try ReelsHostedRig(count: 0, config: config, reels: [image("a"), image("b")], observer: tee)
         defer { rig.tearDown() }
+        try #require(await rig.wait { tee.events.contains { $0 is ReelsEvent.StepViewed } }, "the first image drew")
+        let drew = Date()
+        await rig.pause(0.4)
+        try TouchSynthesizer.press(at: CGPoint(x: rig.size.width / 2, y: rig.size.height / 2), in: rig.window, for: 1.6)
         try #require(await rig.wait(8) { tee.events.contains { $0 is ReelsEvent.Completed } }, "the second image was viewed")
+        let elapsedMs = Int64(Date().timeIntervalSince(drew) * 1000)
 
         let names = tee.events.map(\.eventName)
         #expect(names == ["Digia Step Viewed", "Digia Step Dismissed", "Digia Step Viewed", "Digia Experience Completed"], "\(names)")
         let ended = try #require(tee.events.compactMap { $0 as? ReelsEvent.StepDismissed }.first)
         #expect(ended.maxPercent == 100 && ended.loops == 0)
-        // Its second, and then the first part of the move to the next reel, until the gate drops it (R46/R50): never more than the
-        // second plus the move (0.3 s), and not less than the second the timer ran.
-        #expect(ended.watchMs >= 900 && ended.watchMs < 1_400, "\(ended.watchMs)")
+        // The 1.5 s the timer ran, and then the first part of the move to the next reel until the gate drops it (R46/R50); the
+        // 0.8 s under the finger is out (the page's `onPlayingChanged` reaches the accumulator), which a watch running on until the
+        // end of the visit would count.
+        #expect(ended.watchMs >= 1_400, "\(ended.watchMs)")
+        #expect(ended.watchMs < elapsedMs - 600, "the hold is no watch time: \(ended.watchMs) of \(elapsedMs)")
         #expect(ended.itemIndex == 1 && ended.reelId == "r0")
     }
 }
