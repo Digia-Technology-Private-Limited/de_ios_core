@@ -255,6 +255,27 @@ struct ReelsInSlotPlayerTests {
         #expect(rig.player(0)?.isPlaying == true && current == 0, "Action.dismiss closed nothing")
     }
 
+    // Fails if VoiceOver cannot change the reel in the slot (`ReelsPlayerFrame`'s custom actions): the pager's own scroll is a
+    // three-finger gesture, so the slot offers "Next reel" and "Previous reel" as actions.
+    @Test("VoiceOver's actions change the reel in the slot")
+    func voiceOverActionsChangeTheReel() async throws {
+        let rig = try await start(.plain)
+        defer { rig.tearDown() }
+        try await playing(rig)
+        let slot = try #require(rig.harness.element(id: "ReelsInSlotPlayer"))
+        let names = (slot.accessibilityCustomActions ?? []).map(\.name)
+        try #require(names.contains("Next reel") && names.contains("Previous reel"), "the slot's actions: \(names)")
+
+        func run(_ name: String) {
+            slot.accessibilityCustomActions?.first { $0.name == name }.map { _ = $0.actionHandler?($0) }
+        }
+        run("Next reel")
+        try await wait(rig, "reel 2 is the page") { page(try! pager(rig)) == 1 }
+        try await rig.harness.settle(1.0) // the session follows the pager when it rests
+        run("Previous reel")
+        try await wait(rig, "back on reel 1") { page(try! pager(rig)) == 0 }
+    }
+
     // MARK: Idle and the pool
 
     // Fails if an idle slot keeps its players (`ReelsPlayerModel.releasePlayers`) or restarts the reel when it plays again

@@ -89,7 +89,9 @@ struct ReelsPlayer: View {
                 .environment(\.digiaVideoPosters, videoPosters ?? environment.digiaVideoPosters)
             }
         }
-        .modifier(ReelsPlayerFrame(embedded: isEmbedded, onEscape: { [model] in model.close(.backGesture) }))
+        .modifier(ReelsPlayerFrame(
+            embedded: isEmbedded, onEscape: { [model] in model.close(.backGesture) },
+            onMove: { [model] step in model.session.requestMove(model.session.index + step) }))
             .onAppear {
                 model.setContext(variables: variables, campaignKey: campaignKey)
                 model.setPlaybackAllowed(playbackAllowed)
@@ -134,13 +136,19 @@ struct ReelsPlayer: View {
 private struct ReelsPlayerFrame: ViewModifier {
     let embedded: Bool
     let onEscape: () -> Void
+    /// A move of `step` reels (VoiceOver's actions in the slot).
+    let onMove: (Int) -> Void
 
     func body(content: Content) -> some View {
         if embedded {
             content
                 .background(Color.black)
                 .clipped()
+                // VoiceOver: the mute button toggles the sound; the slot's own actions change the reel (a swipe past the
+                // first or last reel does nothing there, and the page's own scrolling is the host's).
                 .accessibilityElement(children: .contain)
+                .accessibilityAction(named: "Next reel") { onMove(1) }
+                .accessibilityAction(named: "Previous reel") { onMove(-1) }
                 .accessibilityIdentifier("ReelsInSlotPlayer")
         } else {
             content
