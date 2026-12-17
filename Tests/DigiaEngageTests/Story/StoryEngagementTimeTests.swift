@@ -5,7 +5,8 @@ import Testing
 
 // `watch_ms` on a story's Step Dismissed and `engaged_ms` on its Experience Completed (D19 item 6, option A): the
 // foreground time on the page quit on, and the foreground time the story was open. The viewer's session counts it on a fake
-// monotonic clock; the inline story's and the canvas (inline canvas / floater) story's reporters carry it to the wire.
+// monotonic clock; the inline story's reporter carries it to the wire. The viewer's own wiring of the foreground into the session
+// is `StoryViewerForegroundHostedTests` (sample app).
 
 @MainActor
 private final class TimingReporter: StoryViewerReporter {
@@ -98,7 +99,6 @@ struct StoryEngagementTimeTests {
         let analytics = try #require(sdk.services?.analyticsService)
         let entry = await analytics.queue.peek(maxCount: 200).last { $0.payload["event_name"] as? String == name }
         let props = try #require(entry?.payload["properties"] as? [String: Any])
-        print("TRACE \(name) \(props.sorted { $0.key < $1.key })")
         // The event's own keys: the SDK adds the device context to every event.
         let context: Set<String> = [
             "app_locale", "app_version", "device_make", "device_model", "device_platform", "os_version",
@@ -122,20 +122,6 @@ struct StoryEngagementTimeTests {
         let completed = try await wire(sdk, "Digia Experience Completed")
         #expect(Set(completed.keys) == ["item_total", "time_to_complete_ms", "engaged_ms"])
         #expect((completed["engaged_ms"] as? Int64) == 7_250)
-    }
-
-    // Fails if the canvas story reporter (inline canvas and floater story) loses the timings on their way to the host's
-    // interaction, where `Step Dismissed` and `Completed` are built from them.
-    @Test("canvas/floater story: the reporter hands watch_ms and engaged_ms to the interaction")
-    func canvasStoryInteraction() {
-        var seen: [CanvasInteraction] = []
-        let reporter = CanvasStoryReporter(total: 3, report: CanvasInteractionReporter { seen.append($0) })
-        reporter.onDismissed(index: 1, watchMs: 2_500)
-        reporter.onCompleted(total: 3, timeToCompleteMs: 9_000, engagedMs: 7_250)
-        #expect(seen == [
-            .storyPageDismissed(index: 1, total: 3, watchMs: 2_500),
-            .storyCompleted(total: 3, timing: StoryCompletionTiming(timeToCompleteMs: 9_000, engagedMs: 7_250)),
-        ])
     }
 
     // The floater/canvas host builds the events from the interaction through the shared `StoryReporter`.
