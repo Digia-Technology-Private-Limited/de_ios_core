@@ -47,8 +47,9 @@ final class ReelsPlayerModel: ObservableObject {
     /// instead of waiting for the plan, and reports when it has joined the player. Nil for every other open.
     private let handedOver: Int?
     private var handoverReported = false
-    /// The settled page's last reported position, for the `inSlot` player's remount (``ReelsPageInput/resumeAtMs``).
-    private var playhead: (page: Int, ms: Int64)?
+    /// The settled page's last reported position, for the `inSlot` player's remount (``ReelsPageInput/resumeAtMs``). Dropped
+    /// when the settled page changes, so it is always the settled reel's own.
+    private var playhead: Int64?
     private var closed = false
     private var variables: VariableContext?
     private var campaignKey: String?
@@ -229,7 +230,7 @@ final class ReelsPlayerModel: ObservableObject {
             onMutedByOther: { [weak self] in self?.session.mutedByOther(page) },
             onProgress: { [weak self] position, duration in
                 guard let self else { return }
-                if embedded, page == session.index { playhead = (page, position) }
+                if embedded, page == session.index { playhead = position }
                 host.onProgress(page, position, duration)
             },
             onHandedOverJoined: { [weak self] in self?.handoverJoined() })
@@ -258,7 +259,7 @@ final class ReelsPlayerModel: ObservableObject {
             releasesHeavy: !mounts && ReelsWindow.releasesHeavyContent(page, anchor: state.anchor),
             safeInsets: state.safeInsets, resumeHandedOver: page == handedOver && !handoverReported && host.handoverHeld(),
             resumesRemount: page == settled && state.started.contains(page),
-            resumeAtMs: page == settled && state.started.contains(page) && playhead?.page == page ? playhead?.ms : nil)
+            resumeAtMs: page == settled && state.started.contains(page) ? playhead : nil)
     }
 }
 

@@ -219,8 +219,8 @@ struct ReelsPlayerModelTests {
         }
     }
 
-    // Fails if the playhead of one reel is used for another (`ReelsPlayerModel.playhead` carries its page, and is dropped when
-    // the page is left; D16a-r3-01): reel 0 at 4 s, a swipe to reel 1 that had not opened (it fails, then recovers its first
+    // Fails if the playhead of one reel is used for another (`ReelsPlayerModel.playhead` is dropped in `pagerSettled` when the
+    // page is left; D16a-r3-01): reel 0 at 4 s, a swipe to reel 1 that had not opened (it fails, then recovers its first
     // frame with no progress reported) must start at 0, not at 4 s.
     @Test("a reel reached by a swipe that has reported no progress starts at 0, never at the previous reel's playhead")
     func playheadIsNotUsedForAnotherReel() {
