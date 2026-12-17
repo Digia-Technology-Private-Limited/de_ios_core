@@ -174,6 +174,8 @@ final class ReelsPlayerModel: ObservableObject {
         if changed {
             // The reel that is left goes back to its start the next time it is moved to.
             state.started.removeAll()
+            // A page swiped to that already drew its first frame while parked will not fire it again: it resumes on a remount.
+            if state.firstFrames.contains(session.index) { state.started.insert(session.index) }
             drive()
         }
     }

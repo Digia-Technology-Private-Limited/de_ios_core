@@ -311,6 +311,44 @@ struct ReelsInSlotPlayerTests {
         #expect(first >= before - 400, "it resumed where it was: before \(before), first seen after \(first)")
     }
 
+    // Fails if the reel swiped to restarts when the slot plays again (`ReelsPlayerModel.pagerSettled` puts the settled page that
+    // already drew while parked back into `started`, D16i-r1-01): scrolled below half, then back; a cover, then dismissed.
+    @Test("an idle slot resumes a reel that was swiped to where it was", arguments: ["scroll", "cover"])
+    func idleSlotResumesSwipedTo(how: String) async throws {
+        let rig = try await start(.swiftUIScroll)
+        defer { rig.tearDown() }
+        try await playing(rig, past: 1_000)
+        try await rig.harness.settle(0.5)
+        let slotPager = try pager(rig)
+        try drag(rig, from: slotCentre(rig), dy: -300)
+        try await wait(rig, "on reel 2") { page(slotPager) == 1 && !slotPager.isDecelerating }
+        try await playing(rig, 1, past: 2_500)
+        let scroll = try hostScroll(rig)
+        let before = rig.player(1)?.positionMs ?? 0
+        var cover: UIViewController?
+
+        if how == "scroll" {
+            scroll.setContentOffset(CGPoint(x: 0, y: 900), animated: false)
+        } else {
+            var top = try #require(rig.window.rootViewController)
+            while let next = top.presentedViewController { top = next }
+            let screen = UIViewController()
+            screen.modalPresentationStyle = .overFullScreen
+            top.present(screen, animated: false)
+            cover = screen
+        }
+        try await wait(rig, "the idle slot holds no player") { rig.player(1) == nil }
+
+        if how == "scroll" { scroll.setContentOffset(.zero, animated: false) } else { cover?.dismiss(animated: false) }
+        try await wait(rig, "the reel plays again") { rig.player(1) != nil }
+        var first: Int64 = -1
+        try await wait(rig, "a position is read") {
+            first = rig.player(1)?.positionMs ?? -1
+            return first >= 0
+        }
+        #expect(first >= before - 400, "it resumed where it was: before \(before), first seen after \(first)")
+    }
+
     // Fails if two slots on one screen both hold players (`ReelsSlotTurn`): up to six players past the pool, or if a tap on the
     // slot without the turn is ignored (D16a-r1-04: it takes the turn).
     @Test("two slots on one screen: one plays at a time, and a tap on the other takes the turn")

@@ -173,5 +173,18 @@ struct ReelsPlayerModelTests {
         model.pagerSettled(1)
         #expect(resumes(1) == false, "a page that was left starts at 0 when moved back to")
     }
+
+    // Fails if `pagerSettled` does not put the page it settles on into `started` when that page already drew its first
+    // frame while parked (D16i-r1-01): the reel swiped to would restart at 0 on any remount.
+    @Test("a neighbour that drew while parked resumes on a remount once it is settled; one that did not starts at 0")
+    func swipedToPageResumesOnRemount() {
+        let model = handoverModel(start: 1, handedOver: nil)
+        func resumes(_ page: Int) -> Bool? { model.input(for: page, namespace: Self.namespace)?.resumesRemount }
+        model.callbacks(for: 2).onFirstFrame(true)
+        model.pagerSettled(2)
+        #expect(resumes(2) == true, "the page swiped to, which drew while parked, keeps its playhead on a remount")
+        model.pagerSettled(0)
+        #expect(resumes(0) == false, "a page that never drew starts at 0")
+    }
 }
 }
