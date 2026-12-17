@@ -890,16 +890,18 @@ struct CanvasStoryViewer: View {
 
 /// The canvas campaign's analytics for the shared viewer: canvas interactions, as on `main`.
 @MainActor
-private struct CanvasStoryReporter: StoryViewerReporter {
+struct CanvasStoryReporter: StoryViewerReporter {
     let total: Int
     let report: CanvasInteractionReporter
 
-    func onCompleted(total: Int, timeToCompleteMs: Int64) {
-        report(.storyCompleted(total: total, timeToCompleteMs: Int(timeToCompleteMs)))
+    func onCompleted(total: Int, timeToCompleteMs: Int64, engagedMs: Int64) {
+        report(.storyCompleted(
+            total: total,
+            timing: StoryCompletionTiming(timeToCompleteMs: Int(timeToCompleteMs), engagedMs: Int(engagedMs))))
     }
 
-    func onDismissed(index: Int) {
-        report(.storyPageDismissed(index: index, total: total))
+    func onDismissed(index: Int, watchMs: Int64) {
+        report(.storyPageDismissed(index: index, total: total, watchMs: Int(watchMs)))
     }
 }
 

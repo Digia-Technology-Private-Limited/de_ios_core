@@ -46,16 +46,16 @@ final class StoryReporter {
     }
 
     /// Story closed before the last frame. `itemIndex` is the 1-based frame on close.
-    func reportStoryStepDismissed(_ payload: CEPTriggerPayload, itemIndex: Int) {
-        ctx.events.toDigia(StoriesEvent.StepDismissed(itemIndex: itemIndex), payload: payload)
+    func reportStoryStepDismissed(_ payload: CEPTriggerPayload, itemIndex: Int, watchMs: Int64? = nil) {
+        ctx.events.toDigia(StoriesEvent.StepDismissed(itemIndex: itemIndex, watchMs: watchMs), payload: payload)
     }
 
     /// Last story frame viewed. `itemTotal` = frames; `timeToCompleteMs` from open.
     func reportStoryCompleted(
-        _ payload: CEPTriggerPayload, itemTotal: Int, timeToCompleteMs: Int64?
+        _ payload: CEPTriggerPayload, itemTotal: Int, timeToCompleteMs: Int64?, engagedMs: Int64? = nil
     ) {
         ctx.events.toDigia(
-            StoriesEvent.Completed(itemTotal: itemTotal, timeToCompleteMs: timeToCompleteMs),
+            StoriesEvent.Completed(itemTotal: itemTotal, timeToCompleteMs: timeToCompleteMs, engagedMs: engagedMs),
             payload: payload
         )
     }

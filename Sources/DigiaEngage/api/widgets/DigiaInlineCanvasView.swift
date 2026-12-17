@@ -126,13 +126,15 @@ struct DigiaInlineCanvasView: View {
                 SDKInstance.shared.storyReporter.reportStoryStepViewed(
                     payload, itemIndex: index + 1, itemTotal: total
                 )
-            case let .storyPageDismissed(index, _):
-                SDKInstance.shared.storyReporter.reportStoryStepDismissed(payload, itemIndex: index + 1)
-            case let .storyCompleted(total, timeToCompleteMs):
+            case let .storyPageDismissed(index, _, watchMs):
+                SDKInstance.shared.storyReporter.reportStoryStepDismissed(
+                    payload, itemIndex: index + 1, watchMs: watchMs.map(Int64.init))
+            case let .storyCompleted(total, timing):
                 SDKInstance.shared.storyReporter.reportStoryCompleted(
                     payload,
                     itemTotal: total,
-                    timeToCompleteMs: timeToCompleteMs.map(Int64.init)
+                    timeToCompleteMs: timing.timeToCompleteMs.map(Int64.init),
+                    engagedMs: timing.engagedMs.map(Int64.init)
                 )
             }
         })

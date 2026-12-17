@@ -599,20 +599,25 @@ enum StoriesEvent {
 
     struct StepDismissed: EngageAnalyticsEvent {
         let itemIndex: Int
+        /// Foreground ms spent on the page the user quit on.
+        var watchMs: Int64?
 
         var eventName: String { "Digia Step Dismissed" }
-        var properties: [String: Any] { nonNull([("item_index", itemIndex)]) }
+        var properties: [String: Any] { nonNull([("item_index", itemIndex), ("watch_ms", watchMs)]) }
     }
 
     struct Completed: EngageAnalyticsEvent {
         var itemTotal: Int?
         var timeToCompleteMs: Int64?
+        /// Foreground ms the story was open, from its first display to the completion.
+        var engagedMs: Int64?
 
         var eventName: String { "Digia Experience Completed" }
         var properties: [String: Any] {
             nonNull([
                 ("item_total", itemTotal),
                 ("time_to_complete_ms", timeToCompleteMs),
+                ("engaged_ms", engagedMs),
             ])
         }
     }

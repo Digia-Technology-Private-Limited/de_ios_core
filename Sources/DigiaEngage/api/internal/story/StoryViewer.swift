@@ -15,6 +15,19 @@ internal import DigiaVideoEngine
 protocol StoryViewerReporter {
     func onCompleted(total: Int, timeToCompleteMs: Int64)
     func onDismissed(index: Int)
+    /// `engagedMs`: the foreground time the story was open, from its first display to the completion.
+    func onCompleted(total: Int, timeToCompleteMs: Int64, engagedMs: Int64)
+    /// `watchMs`: the foreground time spent on the page the viewer left on.
+    func onDismissed(index: Int, watchMs: Int64)
+}
+
+extension StoryViewerReporter {
+    func onCompleted(total: Int, timeToCompleteMs: Int64) {}
+    func onDismissed(index: Int) {}
+    func onCompleted(total: Int, timeToCompleteMs: Int64, engagedMs: Int64) {
+        onCompleted(total: total, timeToCompleteMs: timeToCompleteMs)
+    }
+    func onDismissed(index: Int, watchMs: Int64) { onDismissed(index: index) }
 }
 
 // MARK: - Session
@@ -42,6 +55,11 @@ final class StoryViewerSession: ObservableObject {
 
     private(set) var isCompleted = false
     private let openedAt: TimeInterval
+    /// Foreground time (app active, nothing covering the viewer; a hold still counts), on the
+    /// monotonic clock: since when it runs, the whole showing's total, and the current page's.
+    private var foregroundSince: TimeInterval?
+    private var engagedSeconds: TimeInterval = 0
+    private var pageSeconds: TimeInterval = 0
     /// Pages left in this session: only those resume their playhead when shown again.
     private var leftIndices: Set<Int> = []
     /// Pages whose video ran to its end: shown again, they start from 0.
@@ -61,7 +79,7 @@ final class StoryViewerSession: ObservableObject {
         reportsCompletionOnLoop: Bool,
         startMuted: Bool,
         reporter: StoryViewerReporter,
-        now: TimeInterval = MonotonicClock.nowSeconds(),
+        now: TimeInterval = StoryPageTimer.clock,
         onDismiss: @escaping @MainActor () -> Void
     ) {
         self.stories = stories
@@ -73,8 +91,23 @@ final class StoryViewerSession: ObservableObject {
         self.reporter = reporter
         self.onDismiss = onDismiss
         self.openedAt = now
+        self.foregroundSince = now
         self.currentIndex = clamped
         self.muted = startMuted
+    }
+
+    /// The viewer is in the foreground or not (the app went inactive, or something covers it).
+    func setForeground(_ on: Bool, now: TimeInterval = StoryPageTimer.clock) {
+        settleForeground(now: now)
+        foregroundSince = on ? now : nil
+    }
+
+    private func settleForeground(now: TimeInterval) {
+        guard let since = foregroundSince else { return }
+        let gap = max(0, now - since)
+        engagedSeconds += gap
+        pageSeconds += gap
+        foregroundSince = now
     }
 
     var currentItem: StoryItemConfig? {
@@ -120,6 +153,8 @@ final class StoryViewerSession: ObservableObject {
             replayTick &+= 1
             return
         }
+        settleForeground(now: StoryPageTimer.clock)
+        pageSeconds = 0
         leftIndices.insert(currentIndex)
         if replayedIndex != next { replayedIndex = nil }
         arrivedIndex = next
@@ -127,7 +162,7 @@ final class StoryViewerSession: ObservableObject {
     }
 
     /// The page's time is up, its video ended, or the person tapped on.
-    func advance(now: TimeInterval = MonotonicClock.nowSeconds()) {
+    func advance(now: TimeInterval = StoryPageTimer.clock) {
         guard !stories.isEmpty else {
             onDismiss()
             return
@@ -143,7 +178,10 @@ final class StoryViewerSession: ObservableObject {
         // Reaching the end is the completion: at most once per showing.
         if !isCompleted {
             isCompleted = true
-            reporter.onCompleted(total: stories.count, timeToCompleteMs: Int64((now - openedAt) * 1_000))
+            settleForeground(now: now)
+            reporter.onCompleted(
+                total: stories.count, timeToCompleteMs: Int64((now - openedAt) * 1_000),
+                engagedMs: Int64(engagedSeconds * 1_000))
         }
         if restartOnCompleted { loopToFirstPage() } else { onDismiss() }
     }
@@ -157,7 +195,7 @@ final class StoryViewerSession: ObservableObject {
 
     /// The video on the current page ran to its end: like `advance`, and showing the page again
     /// starts it from 0, never from its end.
-    func videoEnded(now: TimeInterval = MonotonicClock.nowSeconds()) {
+    func videoEnded(now: TimeInterval = StoryPageTimer.clock) {
         endedIndices.insert(currentIndex)
         advance(now: now)
     }
@@ -177,10 +215,11 @@ final class StoryViewerSession: ObservableObject {
     private var dismissalReported = false
 
     /// Closing before the end is a dismissal; closing after the completion is not. Reported once.
-    func reportDismissalIfOpen() {
+    func reportDismissalIfOpen(now: TimeInterval = StoryPageTimer.clock) {
         guard !isCompleted, !dismissalReported else { return }
         dismissalReported = true
-        reporter.onDismissed(index: currentIndex)
+        settleForeground(now: now)
+        reporter.onDismissed(index: currentIndex, watchMs: Int64(pageSeconds * 1_000))
     }
 
     func dismiss() {
@@ -445,6 +484,9 @@ struct StoryViewer<Chrome: View>: View {
 
     private var running: Bool { applicationActive && !held && playbackAllowed }
 
+    /// What the analytics' foreground time counts: a hold still does.
+    private var foreground: Bool { applicationActive && playbackAllowed }
+
     /// Whether nothing covers the viewer: the entry point's own signal and the layer's.
     private var playbackAllowed: Bool { entry.playbackAllowed && layerPlaybackAllowed }
 
@@ -522,7 +564,9 @@ struct StoryViewer<Chrome: View>: View {
             applicationActive = true
         }
         .onChange(of: holding) { held = $0 }
+        .onChange(of: foreground) { session.setForeground($0) }
         .onAppear {
+            session.setForeground(foreground)
             pageShown(session.currentIndex)
             drivePlan()
         }

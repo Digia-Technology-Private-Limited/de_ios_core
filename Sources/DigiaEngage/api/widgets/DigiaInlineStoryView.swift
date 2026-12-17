@@ -84,15 +84,17 @@ private struct SingleImageStoryPreview: View {
 
 /// The inline campaign's analytics for the shared viewer: the classic story events, as on `main`.
 @MainActor
-private struct InlineStoryReporter: StoryViewerReporter {
+struct InlineStoryReporter: StoryViewerReporter {
     let payload: CEPTriggerPayload
+    var stories: StoryReporter = SDKInstance.shared.storyReporter
 
-    func onCompleted(total: Int, timeToCompleteMs: Int64) {
-        SDKInstance.shared.storyReporter.reportStoryCompleted(payload, itemTotal: total, timeToCompleteMs: timeToCompleteMs)
+    func onCompleted(total: Int, timeToCompleteMs: Int64, engagedMs: Int64) {
+        stories.reportStoryCompleted(
+            payload, itemTotal: total, timeToCompleteMs: timeToCompleteMs, engagedMs: engagedMs)
     }
 
-    func onDismissed(index: Int) {
-        SDKInstance.shared.storyReporter.reportStoryStepDismissed(payload, itemIndex: index + 1)
+    func onDismissed(index: Int, watchMs: Int64) {
+        stories.reportStoryStepDismissed(payload, itemIndex: index + 1, watchMs: watchMs)
     }
 }
 
