@@ -96,6 +96,30 @@ struct ReelsInSlotPlayerTests {
         #expect(rig.surface.player == nil, "the slot never opens a full-screen player")
     }
 
+    // Fails if the slot's reel keeps playing while the drag has taken it off the slot (its play gate follows the settled page
+    // only): the sound of a reel that is no longer shown (R47).
+    @Test("in the slot, past half a page the reel the drag started on goes quiet at once and the next plays once the pager rests")
+    func startingReelGoesQuietMidDrag() async throws {
+        let rig = try await start(.uiKitScroll)
+        defer { rig.tearDown() }
+        try await playing(rig)
+        try await wait(rig, "reel 1 is held as the neighbour") { rig.player(1) != nil }
+        let slot = try pager(rig)
+        let centre = try slotCentre(rig)
+
+        let finger = try TouchSynthesizer.Finger(window: rig.window, start: centre)
+        for _ in 1 ... 10 {
+            try finger.move(to: CGPoint(x: finger.location.x, y: finger.location.y - slot.bounds.height * 0.07))
+        }
+        try #require(slot.contentOffset.y > slot.bounds.height * 0.6, "past half, finger still down")
+        try await wait(rig, "reel 0 is quiet while the pager moves") { rig.player(0)?.isPlaying == false }
+        #expect(rig.player(1)?.isPlaying != true, "reel 1 waits for the settle")
+
+        try finger.release()
+        try await wait(rig, "reel 1 is the page") { page(try! pager(rig)) == 1 }
+        try await wait(rig, "reel 1 plays") { rig.player(1)?.isPlaying == true }
+    }
+
     // Fails if a drag at the slot's first or last reel does not reach the host: the page would not scroll past the slot, which
     // is nearly the whole screen (O30). It pins the outcome: on iOS 26.5 UIKit hands off by itself, so it passes even without
     // `pagerTakesDrag`; the override only counts on a runtime where UIKit does not (iOS 15-17 evidence: I10, D16i-r1-03).

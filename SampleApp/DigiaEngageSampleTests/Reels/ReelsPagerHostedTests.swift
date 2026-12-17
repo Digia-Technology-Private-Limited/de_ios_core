@@ -60,6 +60,52 @@ struct ReelsPagerHostedTests {
         }
     }
 
+    // Fails if the reel a drag started on keeps playing until the pager rests (its play gate follows the settled page only):
+    // a person would hear a reel that is no longer on screen (R47, found on Android on a real phone).
+    @Test("past half a page the reel the drag started on goes quiet at once, and the new reel plays only once the pager rests")
+    func startingReelPausesWhenItLeavesTheScreen() async throws {
+        let rig = try ReelsHostedRig(count: 3, recordsPage: true)
+        defer { rig.tearDown() }
+        try #require(await rig.waitPlaying())
+        try #require(await rig.wait { rig.player(1) != nil }, "reel 1's player is held as the neighbour")
+        let h = rig.size.height
+
+        let finger = try TouchSynthesizer.Finger(window: rig.window, start: CGPoint(x: rig.size.width / 2, y: h * 0.8))
+        for step in 1 ... 10 { try finger.move(to: CGPoint(x: rig.size.width / 2, y: h * (0.8 - 0.07 * CGFloat(step)))) }
+        // The finger is down at 0.7 of a page: the pager is moving and reel 1 is the page nearest the centre.
+        try #require(rig.pagerIsMoving && (rig.pagerOffset ?? 0) > h * 0.6, "the pager is past half, finger still down")
+        #expect(await rig.wait(2) { rig.player(0)?.isPlaying == false }, "reel 0 is no longer on screen: it must not play")
+        #expect(rig.player(1)?.isPlaying != true, "reel 1 plays only once the pager settles on it")
+
+        try finger.release()
+        try #require(await rig.wait { rig.pagerOffset.map { abs($0 - h) < 1 } ?? false }, "rests on reel 1")
+        #expect(await rig.wait { rig.player(1)?.isPlaying == true }, "reel 1 plays after the settle")
+        #expect(rig.player(0)?.isPlaying != true, "reel 0 stays quiet")
+    }
+
+    // Fails if a drag that springs back stops the reel: the page nearest the centre only changes past half.
+    @Test("a drag of less than half a page that springs back never stops the reel")
+    func smallDragKeepsPlaying() async throws {
+        let rig = try ReelsHostedRig(count: 3, recordsPage: true)
+        defer { rig.tearDown() }
+        try #require(await rig.waitPlaying())
+        let h = rig.size.height
+
+        let finger = try TouchSynthesizer.Finger(window: rig.window, start: CGPoint(x: rig.size.width / 2, y: h * 0.8))
+        // Slow moves: the release has no velocity, or a flick would page on a small drag.
+        for step in 1 ... 6 {
+            try finger.move(to: CGPoint(x: rig.size.width / 2, y: h * (0.8 - 0.05 * CGFloat(step))))
+            await rig.pause(0.12)
+        }
+        try #require(rig.pagerIsMoving && (rig.pagerOffset ?? 0) > h * 0.2 && (rig.pagerOffset ?? 0) < h * 0.4, "a third of a page")
+        await rig.pause(0.3)
+        #expect(rig.player(0)?.isPlaying == true, "reel 0 still plays under a small drag")
+        try finger.release()
+        try #require(await rig.wait { rig.pagerOffset.map { abs($0) < 1 } ?? false }, "springs back to reel 0 (offset \(rig.pagerOffset ?? -1), h \(h))")
+        await rig.pause(0.3)
+        #expect(rig.player(0)?.isPlaying == true, "reel 0 plays on after the spring back")
+    }
+
     // Fails if a parked neighbour's overlay is reachable by VoiceOver: it sits under the collection view at the frame of the
     // page on screen, so a double-tap there would run the next reel's actions (P3i-r2-01).
     @Test("at rest only the reel on screen has accessible overlay elements, and activating it acts for that reel")

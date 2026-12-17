@@ -250,7 +250,10 @@ final class ReelsPlayerModel: ObservableObject {
         return ReelsPageInput(
             reel: reels[page], index: page, count: reels.count, mountsPlayer: mounts,
             rank: ReelsWindow.rank(for: page, settled: settled), isSettled: page == settled,
-            playing: page == settled && state.playbackAllowed, muted: session.muted, loop: session.loops(page),
+            // Plays only while it is both the settled page and the one on screen: a drag past half a page silences the reel it
+            // started on at once (the anchor leaves it), the new page plays once the pager rests, and a drag that springs
+            // back never stops it. Watch time (I9) must follow this same input.
+            playing: page == settled && page == state.anchor && state.playbackAllowed, muted: session.muted, loop: session.loops(page),
             playerKey: reelsPoolKey(namespace: namespace, index: page),
             releasesHeavy: !mounts && ReelsWindow.releasesHeavyContent(page, anchor: state.anchor),
             safeInsets: state.safeInsets, resumeHandedOver: page == handedOver && !handoverReported && host.handoverHeld(),
