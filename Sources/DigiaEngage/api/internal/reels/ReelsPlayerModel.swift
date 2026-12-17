@@ -35,6 +35,10 @@ final class ReelsPlayerModel: ObservableObject {
     private var plan: ReelsPlan?
     private var lastDriven: DriveKey?
     private let host: ReelsPlayerHost
+    /// The reel whose player an `inSlot` preview or a rail tile handed over (P11): its page mounts in the first frame
+    /// instead of waiting for the plan, and reports when it has joined the player. Nil for every other open.
+    private let handedOver: Int?
+    private var handoverReported = false
     private var closed = false
     private var variables: VariableContext?
     private var campaignKey: String?
@@ -47,7 +51,7 @@ final class ReelsPlayerModel: ObservableObject {
 
     init(
         reels: [Reel], startIndex: Int, config: ReelsPlayerConfig, lowClass: Bool = ReelsWindow.isLowClass,
-        host: ReelsPlayerHost = ReelsPlayerHost()
+        host: ReelsPlayerHost = ReelsPlayerHost(), handedOverIndex: Int? = nil
     ) {
         self.reels = reels
         self.lowClass = lowClass
@@ -55,6 +59,12 @@ final class ReelsPlayerModel: ObservableObject {
         showSeekBar = config.showSeekBar
         session = ReelsSession(count: reels.count, startIndex: startIndex, config: config)
         state = ReelsPlayerState(anchor: session.index)
+        // Only the page the open starts at can be a handover; it is mounted from the start, so it takes the held player
+        // before the preview lets go (and the plan then names it like any settled page).
+        let settled = session.index
+        let handedOver = handedOverIndex.flatMap { $0 == settled && reels.indices.contains($0) ? $0 : nil }
+        self.handedOver = handedOver
+        if let handedOver { state.mounted = [handedOver] }
     }
 
     /// Starts the plan for the settled reel. Called when the player appears.
@@ -170,7 +180,15 @@ final class ReelsPlayerModel: ObservableObject {
                 if page == session.index { drive() }
             },
             onMutedByOther: { [weak self] in self?.session.mutedByOther(page) },
-            onProgress: { [weak self] position, duration in self?.host.onProgress(page, position, duration) })
+            onProgress: { [weak self] position, duration in self?.host.onProgress(page, position, duration) },
+            onHandedOverJoined: { [weak self] in self?.handoverJoined() })
+    }
+
+    /// The handed-over page joined its player: told once to the host (the surface lets the preview's hold go).
+    private func handoverJoined() {
+        guard handedOver != nil, !handoverReported else { return }
+        handoverReported = true
+        host.onHandoverJoined()
     }
 
     /// The input of the page at `page` from the current state.
@@ -184,7 +202,7 @@ final class ReelsPlayerModel: ObservableObject {
             playing: page == settled && state.playbackAllowed, muted: session.muted, loop: session.loops(page),
             playerKey: reelsPoolKey(namespace: namespace, index: page),
             releasesHeavy: !mounts && ReelsWindow.releasesHeavyContent(page, anchor: state.anchor),
-            safeInsets: state.safeInsets)
+            safeInsets: state.safeInsets, resumeHandedOver: page == handedOver)
     }
 }
 
@@ -193,6 +211,8 @@ final class ReelsPlayerModel: ObservableObject {
 struct ReelsPlayerHost {
     /// Why the person closed the player: a back, the SDK's close or a close the chrome places, or an overlay element's dismiss.
     var onDismiss: (DismissReason) -> Void = { _ in }
+    /// The page of a handed-over player joined it: the entry's preview or tile may let go of its hold (P11).
+    var onHandoverJoined: () -> Void = {}
     /// Playhead and length of a page's video (the I9 accumulators).
     var onProgress: (_ page: Int, _ positionMs: Int64, _ durationMs: Int64?) -> Void = { _, _, _ in }
     /// Sees every overlay and chrome click before its actions run (the I9 click hook); `page` is the settled one for the chrome.

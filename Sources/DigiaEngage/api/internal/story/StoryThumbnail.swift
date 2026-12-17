@@ -21,6 +21,8 @@ extension StoryMediaFit {
 struct StoryThumbnail: View {
     let item: StoryItemConfig
     let poolKey: String
+    /// Opts the card's video in to the session negative cache (reels plan P2).
+    var usesNegativeCache = false
     let playing: Bool
     let repeatWindow: Bool
     let restartGeneration: Int
@@ -38,6 +40,7 @@ struct StoryThumbnail: View {
                 StoryThumbnailVideo(
                     item: item,
                     poolKey: poolKey,
+                    usesNegativeCache: usesNegativeCache,
                     repeatWindow: repeatWindow,
                     fallbackDurationMs: fallbackDurationMs,
                     onWindowCompleted: onWindowCompleted,
@@ -143,6 +146,7 @@ struct StoryVideoSurface: View {
     var loop = false
     var groundAfterFirstFrame: Color = .black
     var bare = false
+    var usesNegativeCache = false
     let startMs: Int64?
     var onReady: (DigiaVideoPlayer) -> Void = { _ in }
     var onEnded: () -> Void = {}
@@ -196,6 +200,7 @@ struct StoryVideoSurface: View {
                     onFailure()
                 },
                 onFailureUnrecoverable: onFailureUnrecoverable,
+                usesNegativeCache: usesNegativeCache,
                 onMutedByOther: onMutedByOther
             )
             if failed {
@@ -219,6 +224,7 @@ private let storyRailSeekRevealTolerance: Int64 = 250
 private struct StoryThumbnailVideo: View {
     let item: StoryItemConfig
     let poolKey: String
+    let usesNegativeCache: Bool
     let repeatWindow: Bool
     let fallbackDurationMs: Int
     let onWindowCompleted: @MainActor () -> Void
@@ -255,6 +261,7 @@ private struct StoryThumbnailVideo: View {
             // A lone full window from 0 loops natively; any other window ends through the driver.
             loop: repeatWindow && item.thumbnailPlayback.durationMode == .full && authoredStartMs == 0,
             bare: true,
+            usesNegativeCache: usesNegativeCache,
             startMs: authoredStartMs,
             onReady: { ready in
                 failureWait?.cancel()

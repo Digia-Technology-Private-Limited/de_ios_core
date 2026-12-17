@@ -1,4 +1,5 @@
 import Foundation
+internal import DigiaVideoEngine
 
 /// The SDK's one logging style — see ``DigiaLogger``.
 private let log = DigiaLogger()
@@ -38,10 +39,15 @@ final class ReelsPlayerShowing {
     let direct: Bool
     let variables: VariableContext
     fileprivate(set) var shownReported = false
+    /// The reel whose player an `inSlot` preview or a rail tile handed over with this open (P11), kept only when it is
+    /// the reel the open starts at; nil for every other open. The player's page for it joins the player where it is.
+    let handedOverIndex: Int?
+    /// The hold that keeps the handed-over player alive until the page has joined it (the engine's `StoryHandover`).
+    private var handover: StoryHandover?
 
     init(
         token: Int64, payload: CEPTriggerPayload, campaign: CampaignModel, config: ReelsConfig, startIndex: Int,
-        direct: Bool
+        direct: Bool, handedOver: ReelsHandedOver? = nil
     ) {
         self.token = token
         self.payload = payload
@@ -50,7 +56,23 @@ final class ReelsPlayerShowing {
         self.startIndex = startIndex
         self.direct = direct
         variables = buildVariableContext(schemas: campaign.variableSchemas, cepVars: payload.variables)
+        handedOverIndex = handedOver?.index
+        handover = handedOver?.handover
     }
+
+    fileprivate var holdsHandover: Bool { handover != nil }
+
+    /// Gives the handed-over player's hold back (idempotent): the page has joined it, the open ended, or it never came.
+    fileprivate func releaseHandover() {
+        handover?.release()
+        handover = nil
+    }
+}
+
+/// The player a preview or a tile hands to the player it opens, and the reel it shows (P11).
+struct ReelsHandedOver {
+    let index: Int
+    let handover: StoryHandover
 }
 
 /// The reels surface (reels plan I7; Android `ReelsSurface`). The surface rule decides before ``start(_:)`` runs:
@@ -64,7 +86,11 @@ final class ReelsPlayerShowing {
 ///   it: ``openPlayer(_:requestedIndex:)``. While the player is open it is a `.reels` occupant too (blocking), and
 ///   the floater is untouched; closing the player returns to the floater as it was. Closing the floater itself
 ///   follows today's floater rules and ends its player with it (``onFloaterEnded(_:)``).
-/// - inline: not built until I8; a routed inline entry drops as `invalid_config`, cause ``inlineNotBuilt``.
+/// - inline: the entry shows in its slot through the inline machinery the other inline campaigns use (the inline
+///   controller's slot, so the slot's occupancy, supersede, cancel and removal are the inline surface's own): the SDK's
+///   preview of reel 0 for `inSlot`, the card with its reels rail for `canvas`. A tap opens the player through
+///   ``openPlayer(_:requestedIndex:handedOver:)``; when the slot clears, its snapshot and open player end with it
+///   (``onInlineEnded(_:)``). The campaign model's `inlineSlotKey` stays nil for reels, so the O17 gates are unchanged.
 ///
 /// **The entry snapshot.** ``start(_:)`` stores the campaign it started with under ``entryKey(_:)``;
 /// ``openPlayer(_:requestedIndex:)`` reads it first, so the clamp and the player use the list the entry started
@@ -82,8 +108,9 @@ final class ReelsPlayerShowing {
 /// pager to the settled page (see ``ReelsPlayer``).
 @MainActor
 final class ReelsSurface: ObservableObject, CampaignSurface {
-    /// The drop cause of an inline reels entry until I8 draws it.
-    static let inlineNotBuilt = "reels_inline_not_built"
+    /// How long a handed-over player's hold waits for the player's page to join it before it lets go anyway (a page
+    /// that never mounts must not hold the preview's player for ever). Tests shorten it.
+    nonisolated(unsafe) static var handoverJoinTimeoutNanoseconds: UInt64 = 2_000_000_000
 
     init(_ sdk: SDKInstance) { self.sdk = sdk }
 
@@ -97,8 +124,18 @@ final class ReelsSurface: ObservableObject, CampaignSurface {
     private var entries: [String: Entry] = [:]
     private var tokens: Int64 = 0
 
-    /// The open player, if any.
-    @Published private(set) var player: ReelsPlayerShowing?
+    /// The open player, if any. Whenever it changes the old open's handover hold is given back.
+    @Published private(set) var player: ReelsPlayerShowing? {
+        didSet {
+            guard oldValue !== player else { return }
+            oldValue?.releaseHandover()
+            handoverPending = player?.holdsHandover == true
+        }
+    }
+
+    /// The open player carries a handover its start page has not yet joined: a rail that handed a tile over keeps the
+    /// tile's turn and player until it has (P11, P4r2-01).
+    @Published private(set) var handoverPending = false
 
     /// The key an entry's snapshot is stored under: the live-test cep id for a live-test send, else the campaign
     /// key. A test send and the published campaign share a campaign key, so keying both by it would let one
@@ -114,10 +151,26 @@ final class ReelsSurface: ObservableObject, CampaignSurface {
         switch config.entry {
         case .direct: return startDirect(request, config)
         case .floating(let floater): return startFloating(request, floater)
-        // I8 draws the inline entries.
-        case .inSlot, .inlineCanvas:
-            return request.invalidConfig("the reels inline entries are not built yet", cause: Self.inlineNotBuilt)
+        case .inSlot(let slotKey):
+            return startInline(request) { sdk.inlineSurface.startReelsSlot(request, InlineReelsSlotConfig(slotKey: slotKey)) }
+        case .inlineCanvas(let card):
+            return startInline(request) { sdk.inlineSurface.startCanvas(request, card) }
         }
+    }
+
+    /// An inline entry takes its slot through the inline surface; the snapshot is stored first so the slot's very first
+    /// render reads it.
+    private func startInline(_ request: CampaignRequest, _ route: () -> RoutingVerdict) -> RoutingVerdict {
+        rememberEntry(request.payload, request.campaign)
+        let verdict = route()
+        if case .dropped = verdict { forgetEntry(request.payload) }
+        return verdict
+    }
+
+    /// The reels an inline entry of `payload` shows (its snapshot), or nil when the entry has none.
+    func inlineReels(_ payload: CEPTriggerPayload) -> [Reel]? {
+        guard let reels = reelsConfig(payload)?.reels, !reels.isEmpty else { return nil }
+        return reels
     }
 
     private func startDirect(_ request: CampaignRequest, _ config: ReelsConfig) -> RoutingVerdict {
@@ -200,10 +253,15 @@ final class ReelsSurface: ObservableObject, CampaignSurface {
     /// authored index as is; it is clamped here (P7). The caller has already refused the open under a blocking
     /// occupant. Returns whether a player opened: false for an unreadable campaign and while a player is already
     /// open.
+    ///
+    /// `handedOver` is the player an `inSlot` preview or a rail tile holds for its reel (P11): kept only when that reel
+    /// is the one the open starts at, and given back at once when the open is refused or starts elsewhere; otherwise
+    /// the open owns it until its page has joined it (``handoverJoined(token:)``) or the open ends.
     @discardableResult
-    func openPlayer(_ payload: CEPTriggerPayload, requestedIndex: Int) -> Bool {
+    func openPlayer(_ payload: CEPTriggerPayload, requestedIndex: Int, handedOver: ReelsHandedOver? = nil) -> Bool {
         guard let campaign = entryCampaign(payload), let config = reelsConfig(payload) else {
             log.w("Reels not opened — the campaign has no reels config", campaign: payload.campaignKey)
+            handedOver?.handover.release()
             return false
         }
         let index = ReelsOpenIndex.resolve(requestedIndex, reelCount: config.reels.count)
@@ -212,23 +270,46 @@ final class ReelsSurface: ObservableObject, CampaignSurface {
                 "Reels index \(requestedIndex) is out of range (0..\(config.reels.count - 1)) — opening \(index)",
                 campaign: payload.campaignKey)
         }
-        guard open(payload, campaign, config, startIndex: index, direct: false) else {
+        // Only the reel the open starts at can be a handover (a preview hands over its own reel).
+        let kept = handedOver.flatMap { $0.index == index ? $0 : nil }
+        guard open(payload, campaign, config, startIndex: index, direct: false, handedOver: kept) else {
             log.d("Reels not opened — a player is already open", campaign: payload.campaignKey)
+            handedOver?.handover.release()
             return false
         }
+        if handedOver != nil, kept == nil { handedOver?.handover.release() }
         return true
     }
 
     private func open(
         _ payload: CEPTriggerPayload, _ campaign: CampaignModel, _ config: ReelsConfig, startIndex: Int,
-        direct: Bool
+        direct: Bool, handedOver: ReelsHandedOver? = nil
     ) -> Bool {
         guard player == nil else { return false }
         tokens += 1
-        player = ReelsPlayerShowing(
+        let showing = ReelsPlayerShowing(
             token: tokens, payload: payload, campaign: campaign, config: config, startIndex: startIndex,
-            direct: direct)
+            direct: direct, handedOver: handedOver)
+        player = showing
+        if showing.holdsHandover { giveUpHandoverIfNotJoined(token: showing.token) }
         return true
+    }
+
+    /// The handed-over player's page has taken its hold on the player (it mounted its video): the preview's hold is
+    /// let go now, and not before, so the player is never freed between the two (P11). Idempotent per open.
+    func handoverJoined(token: Int64) {
+        guard let showing = player, showing.token == token else { return }
+        showing.releaseHandover()
+        handoverPending = false
+    }
+
+    /// A handover whose page never joins (it never mounted, or the entry has no host) must not hold the player for ever.
+    private func giveUpHandoverIfNotJoined(token: Int64) {
+        let timeout = Self.handoverJoinTimeoutNanoseconds
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: timeout)
+            self?.handoverJoined(token: token)
+        }
     }
 
     /// The player drew (the renderer's first appearance of it). Idempotent per open. For `direct` this is the
@@ -275,6 +356,12 @@ final class ReelsSurface: ObservableObject, CampaignSurface {
         guard let entry = entries[entryKey(payload)], sameDelivery(entry.payload, payload) else { return }
         forgetEntry(payload)
         if let showing = player, sameDelivery(showing.payload, payload) { player = nil }
+    }
+
+    /// The inline slot of `payload` was cleared: its snapshot goes, and its player with it. Every cleared slot comes
+    /// through here (the controller's removal hook): only a reels entry's own is this surface's to end.
+    func onInlineEnded(_ payload: CEPTriggerPayload) {
+        onFloaterEnded(payload)
     }
 
     /// A user change: no snapshot outlives the user whose session started it.

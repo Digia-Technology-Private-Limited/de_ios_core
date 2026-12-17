@@ -27,6 +27,10 @@ struct ReelsPageInput {
     let releasesHeavy: Bool
     /// The device's safe area, where the overlay and the chrome may draw (the player reads it once, above the pager).
     var safeInsets = EdgeInsets()
+    /// The player on this page was handed over by an `inSlot` preview or a rail tile under the same pool key (P11): the
+    /// page joins it where it is (it opens with no start of its own, so the playhead is kept) and reports it joined
+    /// (``ReelsPageCallbacks/onHandedOverJoined``). True only for the page the open started at.
+    var resumeHandedOver = false
 }
 
 /// What a page reports to the player (port of Android `ReelsPageCallbacks`).
@@ -45,6 +49,9 @@ struct ReelsPageCallbacks {
     /// reported once at every seek (a scrub move, its release, VoiceOver's adjust), also while paused; nil duration
     /// when unknown, and for a live stream.
     var onProgress: (_ positionMs: Int64, _ durationMs: Int64?) -> Void = { _, _ in }
+    /// The page marked ``ReelsPageInput/resumeHandedOver`` has taken its hold on the player the preview handed over
+    /// (it drew a frame, or failed): the preview's hold may go now, and not before (P11).
+    var onHandedOverJoined: () -> Void = {}
 }
 
 /// Draws one reel page. The player's default is ``ReelsVideoPage``; ``DefaultReelsPage`` is the minimal page the pager tests use.
@@ -82,7 +89,10 @@ struct DefaultReelsPage: View {
                     autoplay: input.playing,
                     playerKey: input.playerKey,
                     poolPriority: input.rank,
-                    onFirstFrame: { callbacks.onFirstFrame(true) },
+                    onFirstFrame: {
+                        callbacks.onFirstFrame(true)
+                        if input.resumeHandedOver { callbacks.onHandedOverJoined() }
+                    },
                     onLost: { callbacks.onFirstFrame(false) },
                     onEnded: callbacks.onEnded,
                     onFailure: { [failure] in callbacks.onFailed(failure.kind) },

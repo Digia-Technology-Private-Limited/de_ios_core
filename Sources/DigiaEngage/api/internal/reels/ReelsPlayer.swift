@@ -11,6 +11,10 @@ internal import DigiaVideoEngine
 /// opened by a trigger): the posters reach the overlay's and the chrome's own videos only through the environment, so
 /// the entry hands in the campaign's (P0r3-08); nil keeps the presenting view's.
 ///
+/// **Handover (P11).** `handedOverIndex` is the reel whose player an `inSlot` preview or a rail tile holds under the same
+/// pool key: that page mounts in the first frame, joins the held player (it opens with no start of its own, so the
+/// playhead is kept: no black frame, no restart) and tells the host once it has (``ReelsPlayerHost/onHandoverJoined``).
+///
 /// **Backgrounding, scene and size changes.** iOS has no activity recreate. The session lives as long as the view,
 /// so the app in the background keeps everything: the reel pauses where it is and plays on from there. A size change
 /// (rotation, a scene resize) re-lays the pager out pinned to the settled page.
@@ -36,9 +40,11 @@ struct ReelsPlayer: View {
     init(
         reels: [Reel], startIndex: Int, config: ReelsPlayerConfig, chrome: CampaignCanvas? = nil,
         videoPosters: VideoPosters? = nil, host: ReelsPlayerHost = ReelsPlayerHost(),
-        content: ReelsPageContent? = nil
+        content: ReelsPageContent? = nil, handedOverIndex: Int? = nil
     ) {
-        _model = StateObject(wrappedValue: ReelsPlayerModel(reels: reels, startIndex: startIndex, config: config, host: host))
+        _model = StateObject(
+            wrappedValue: ReelsPlayerModel(
+                reels: reels, startIndex: startIndex, config: config, host: host, handedOverIndex: handedOverIndex))
         self.chrome = chrome
         self.videoPosters = videoPosters
         self.content = content

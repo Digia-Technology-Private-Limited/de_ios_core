@@ -104,6 +104,7 @@ struct ReelsVideoPage: View {
                 firstFrame = true
                 failed = false
                 callbacks.onFirstFrame(true)
+                if input.resumeHandedOver { callbacks.onHandedOverJoined() }
             },
             onLost: {
                 firstFrame = false
@@ -113,6 +114,7 @@ struct ReelsVideoPage: View {
             onFailure: { [failure] in
                 failed = true
                 callbacks.onFailed(failure.kind)
+                if input.resumeHandedOver { callbacks.onHandedOverJoined() }
             },
             onFailureKind: { [failure] in failure.kind = $0 },
             usesNegativeCache: true,

@@ -87,9 +87,12 @@ private struct ReelsPlayerLayerContent: View {
             to: ReelsPlayer(
                 reels: showing.config.reels, startIndex: showing.startIndex, config: showing.config.player,
                 chrome: showing.config.chrome, videoPosters: showing.config.videoPosters,
-                host: ReelsPlayerHost(onDismiss: { [surface, token = showing.token] reason in
-                    surface.closePlayer(token: token, reason: reason)
-                })
+                host: ReelsPlayerHost(
+                    onDismiss: { [surface, token = showing.token] reason in
+                        surface.closePlayer(token: token, reason: reason)
+                    },
+                    onHandoverJoined: { [surface, token = showing.token] in surface.handoverJoined(token: token) }),
+                handedOverIndex: showing.handedOverIndex
             )
             .id(showing.token)
             .environment(\.digiaVariables, showing.variables)

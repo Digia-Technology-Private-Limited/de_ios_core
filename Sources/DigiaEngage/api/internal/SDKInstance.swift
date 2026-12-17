@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import UIKit
+internal import DigiaVideoEngine
 
 /// The SDK's one logging style — see ``DigiaLogger``.
 private let log = DigiaLogger()
@@ -471,6 +472,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             }
             self?.events.inlineRemoved(payload, reason: reason)
             GamePrewarmer.discard(reason: "entry_hidden", campaignKey: payload.campaignKey)
+            // A reels inline entry's snapshot and open player end with its slot.
+            self?.reelsSurface.onInlineEnded(payload)
         }
         floaterOrchestrator = FloaterOrchestrator(
             onDismissed: { [weak self] state, reason, metrics, wasVisible in
@@ -2447,13 +2450,17 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     /// `index`, clamped to the campaign's reels (P7). Refused, not queued, under any blocking occupant but the
     /// entry's own (``ReelsSurface/blockingOccupant(_:for:)``; wider than a story floater's open, which checks
     /// nudge, survey and guide only). Returns whether a player opened.
+    ///
+    /// `handedOver` is the player an `inSlot` preview or a rail tile hands to the player (P11); a refused open gives it
+    /// back at once.
     @discardableResult
-    func openReelsFromEntry(_ payload: CEPTriggerPayload, index: Int) -> Bool {
+    func openReelsFromEntry(_ payload: CEPTriggerPayload, index: Int, handedOver: ReelsHandedOver? = nil) -> Bool {
         if ReelsSurface.blockingOccupant(surfaceOccupants(), for: payload) != nil {
             log.d("Reels not opened — a blocking surface is on screen", campaign: payload.campaignKey)
+            handedOver?.handover.release()
             return false
         }
-        return reelsSurface.openPlayer(payload, requestedIndex: index)
+        return reelsSurface.openPlayer(payload, requestedIndex: index, handedOver: handedOver)
     }
 
     /// A tap on an entry canvas, decided synchronously by the host (before it sends its generic click or runs the

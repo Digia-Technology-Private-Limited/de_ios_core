@@ -238,9 +238,21 @@ struct StoryRail: View {
     let overlayOpen: Bool
     /// A card's wait when its video fails in a way that may heal (inline: the story default).
     let fallbackDurationMs: (Int) -> Int
+    /// The pool key card `index` borrows (and hands over) under, when it is not the story rail's own: a reels rail uses
+    /// the player's keys, so the player's page joins the card's player.
+    let poolKeyOf: ((Int) -> String)?
+    /// Opts every card's video in to the session negative cache (reels plan P2).
+    let usesNegativeCache: Bool
+    /// A tile whose player a viewer is about to join keeps its turn and its player until the viewer's page has joined:
+    /// the rail neither yields to the viewer nor passes the turn on (a window that ends, a skip or a failure in that
+    /// stretch must not let the tile go of the player the page is about to take, P4r2-01).
+    let holdForHandover: Bool
     let onOpen: @MainActor (Int, StoryHandover?) -> Void
 
     @State private var playback: StoryRailState
+    /// What the cards' completion closures read: a playing card's driver keeps the closures it was started with, so the
+    /// current `holdForHandover` has to travel through a reference, not through the view value.
+    @State private var handoverGate = StoryRailHandoverGate()
     @State private var latestGeometry = StoryRailGeometry()
     @State private var viewportBounds = CGRect.null
     @State private var scrollSettleTask: Task<Void, Never>?
@@ -269,6 +281,9 @@ struct StoryRail: View {
         cardSpacing: CGFloat,
         overlayOpen: Bool,
         fallbackDurationMs: @escaping (Int) -> Int = { _ in 5000 },
+        poolKeyOf: ((Int) -> String)? = nil,
+        usesNegativeCache: Bool = false,
+        holdForHandover: Bool = false,
         onOpen: @escaping @MainActor (Int, StoryHandover?) -> Void
     ) {
         self.items = items
@@ -278,11 +293,15 @@ struct StoryRail: View {
         self.cardSpacing = cardSpacing
         self.overlayOpen = overlayOpen
         self.fallbackDurationMs = fallbackDurationMs
+        self.poolKeyOf = poolKeyOf
+        self.usesNegativeCache = usesNegativeCache
+        self.holdForHandover = holdForHandover
         self.onOpen = onOpen
         _playback = State(initialValue: StoryRailState())
     }
 
     var body: some View {
+        let _ = handoverGate.update(holding: holdForHandover, covered: covered)
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(spacing: cardSpacing) {
                 ForEach(Array(items.enumerated()), id: \.offset) { index, item in
@@ -345,7 +364,13 @@ struct StoryRail: View {
             lastSettledVisibility = nil
             scheduleSettle(latestGeometry)
         }
-        .onChange(of: covered) { playback = playback.overlayChanged(visible: $0) }
+        // An `onChange` action may still see the previous view value, so both read the current state through the gate.
+        .onChange(of: covered) { [handoverGate] in
+            if !handoverGate.holding { playback = playback.overlayChanged(visible: $0) }
+        }
+        .onChange(of: holdForHandover) { [handoverGate] in
+            if !$0 { playback = playback.overlayChanged(visible: handoverGate.covered) }
+        }
         .onReceive(NotificationCenter.default.publisher(for: storyRailTestPlaybackChanged)) { _ in
             testPlaybackGeneration &+= 1
         }
@@ -361,17 +386,18 @@ struct StoryRail: View {
     private func card(index: Int, item: StoryItemConfig) -> some View {
         _ = testPlaybackGeneration
         let decision = playback.decision(index: index)
-        let key = storyPoolKey(namespace: campaignKey, index: index)
+        let key = poolKeyOf?(index) ?? storyPoolKey(namespace: campaignKey, index: index)
         return StoryThumbnail(
             item: item,
             poolKey: key,
+            usesNegativeCache: usesNegativeCache,
             playing: decision.play,
             repeatWindow: decision.repeatWindow,
             restartGeneration: playback.restartGeneration,
             fallbackDurationMs: fallbackDurationMs(index),
-            onWindowCompleted: { playback = playback.complete(index: index) },
-            onFailed: { playback = playback.fail(index: index) },
-            onSkipped: { playback = playback.skip(index: index) }
+            onWindowCompleted: { [handoverGate] in if !handoverGate.holding { playback = playback.complete(index: index) } },
+            onFailed: { [handoverGate] in if !handoverGate.holding { playback = playback.fail(index: index) } },
+            onSkipped: { [handoverGate] in if !handoverGate.holding { playback = playback.skip(index: index) } }
         )
         .frame(width: cardWidth, height: cardHeight)
         .clipped()
@@ -401,6 +427,19 @@ struct StoryRail: View {
             guard !Task.isCancelled else { return }
             settle(geometry)
         }
+    }
+}
+
+/// Whether a handover is pending, as the cards' completion closures read it (see ``StoryRail/holdForHandover``).
+@MainActor
+final class StoryRailHandoverGate {
+    private(set) var holding = false
+    /// The rail's cover, as the last body saw it.
+    private(set) var covered = false
+
+    func update(holding: Bool, covered: Bool) {
+        self.holding = holding
+        self.covered = covered
     }
 }
 

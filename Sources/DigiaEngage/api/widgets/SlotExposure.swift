@@ -70,7 +70,7 @@ struct CarouselStepScope<Content: View>: View {
 
 /// Reports whether the slot is exposed: the app is active, the slot is in a window with no hidden
 /// ancestor, and at least half of it lies inside every clipping ancestor and the window.
-private struct SlotExposureReader: UIViewRepresentable {
+struct SlotExposureReader: UIViewRepresentable {
     let onChange: (Bool) -> Void
 
     func makeUIView(context _: Context) -> SlotExposureView {
@@ -86,7 +86,7 @@ private struct SlotExposureReader: UIViewRepresentable {
     }
 }
 
-private final class SlotExposureView: UIView {
+final class SlotExposureView: UIView {
     var onChange: ((Bool) -> Void)?
     private var exposed = false
     private var scrollObservations: [NSKeyValueObservation] = []

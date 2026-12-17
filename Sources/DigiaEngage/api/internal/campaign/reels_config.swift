@@ -28,6 +28,14 @@ enum ReelsEntry: Equatable {
     case inlineCanvas(InlineCanvasConfig)
 }
 
+/// The slot content of a reels `inSlot` entry (reels plan I8): the SDK draws a muted, looping preview of reel 0 in the
+/// slot. It carries nothing else: the reels come from the entry's snapshot (``ReelsSurface``), so the slot and the
+/// player read one list. A `canvas` entry is an ordinary ``InlineCanvasConfig`` instead. It is not a campaign model
+/// case, so `CampaignModel.inlineSlotKey` (and with it the rule picker's slot grouping) stays as it was.
+struct InlineReelsSlotConfig: Equatable {
+    let slotKey: String
+}
+
 struct ReelsPlayerConfig: Equatable {
     var startMuted = true
     var endBehavior = ReelsEndBehavior.loop

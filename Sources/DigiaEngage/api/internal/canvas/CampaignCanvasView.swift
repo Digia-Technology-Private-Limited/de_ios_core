@@ -760,10 +760,18 @@ enum CampaignCanvasRendererRegistry {
             return AnyView(
                 CanvasStoryRailRenderer(widget: widget, isDark: dark, onAction: onAction))
         },
-        // Draws nothing until I8 (the rail needs the reels player and the host's reel list); registered
-        // now so a reels card that carries the widget renders, and the registry never meets a widget it
-        // has no renderer for.
-        "reelsRail": { _, _, _ in AnyView(EmptyView()) },
+        // The reels rail: the story rail's view over the reels the card's host provides
+        // (`EnvironmentValues.reelsInlineHost`). It draws nothing, and cannot be hit, without that host or with
+        // `showRail` off. See `ReelsRail`.
+        "reelsRail": { widget, _, _ in
+            guard case .reelsRail(_, let showRail, let ratio, let spacing, let radius) = widget else {
+                return AnyView(EmptyView())
+            }
+            return AnyView(
+                ReelsRail(
+                    showRail: showRail,
+                    metrics: ReelsRailMetrics(aspectRatio: ratio, spacing: spacing, cornerRadius: radius)))
+        },
         "storyProgress": { widget, dark, _ in
             guard
                 case .storyProgress(_, let active, let track, let barHeight, let radius, let gap) =

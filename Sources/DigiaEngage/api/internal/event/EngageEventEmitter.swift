@@ -163,6 +163,14 @@ final class EngageEventEmitter {
         digiaImpressed.contains(cepCampaignId)
     }
 
+    /// The CEP side of an inline impression alone (the first one of the campaign): a reels inline entry's stand-in until
+    /// I9 sends its own `Experience Viewed`. Without it the slot is never shown to the CEP, and a live test's acceptance
+    /// watchdog takes the slot off after 5 s.
+    func inlineCepImpressionOnce(payload: CEPTriggerPayload) {
+        guard digiaImpressed.insert(payload.cepCampaignId).inserted else { return }
+        toCep(.impressed, payload: payload)
+    }
+
     func inlineRemoved(_ payload: CEPTriggerPayload, reason: DismissReason = .userClose) {
         resetImpression(payload.cepCampaignId)
         toCep(.dismissed(reason: reason), payload: payload)
