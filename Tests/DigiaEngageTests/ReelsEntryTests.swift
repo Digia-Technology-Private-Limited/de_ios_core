@@ -260,10 +260,12 @@ extension DigiaEngageTests {
             let showing = try #require(sdk.reelsSurface.player)
             sdk.reelsSurface.markPlayerShown(token: showing.token)
             #expect(delivery.displayed)
+            #expect(sdk.dwellTracker.elapsedMs(showing.payload.cepCampaignId) != nil)
 
             delivery.presentation.cancel()
 
             #expect(sdk.reelsSurface.player == nil)
+            #expect(sdk.dwellTracker.elapsedMs(showing.payload.cepCampaignId) == nil, "the close consumed the dwell")
             #expect(delivery.outcome == .dismissed(reason: .cancelled, completed: false))
         }
 
