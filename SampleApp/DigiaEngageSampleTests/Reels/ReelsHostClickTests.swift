@@ -50,6 +50,17 @@ struct ReelsHostClickTests {
         ]
     }
 
+    /// Activates the control authored with [id] through accessibility, in whichever window holds it (a touch cannot reach a
+    /// button under the open player).
+    private func activate(id: String) throws {
+        let windows = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.windows }.flatMap { $0 }
+        let node = try #require(
+            windows.lazy.compactMap { SdkHarness.find(in: $0) { SdkHarness.identifier(of: $0) == id } }.first,
+            "the control \(id) is in the accessibility tree")
+        let button = SdkHarness.find(in: node) { $0.accessibilityTraits.contains(.button) } ?? node
+        try #require(button.accessibilityActivate(), "the control \(id) activated")
+    }
+
     private let full = ["x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0]
 
     // MARK: Inline card (`DigiaInlineCanvasView`)
@@ -74,6 +85,23 @@ struct ReelsHostClickTests {
         try await rig.harness.settle(1.0)
         try await rig.harness.tap(id: "watch_reel_3")
         _ = try #require(rig.surface.player, "the tap opened the player")
+        #expect(try await clicks(rig.harness, ReelsInlineHostedRig.campaignKey) == [], "no generic click")
+        #expect(presentation.elementIds.isEmpty, "no primary click")
+    }
+
+    // Fails if the card sends a click for an `openReels` tap that opened nothing (`reelsTap != .opened` in
+    // `DigiaInlineCanvasView.perform`): the button is activated again while its player is open (P4i-r2-02).
+    @Test("a card: a refused openReels tap sends no click")
+    func refusedCardSendsNoClick() async throws {
+        let rig = try await ReelsInlineHostedRig(style: "canvasButton")
+        defer { rig.tearDown() }
+        let presentation = ClickSignals(try rig.deliver())
+        try await rig.harness.settle(1.0)
+        try await rig.harness.tap(id: "watch_reel_3")
+        let open = try #require(rig.surface.player, "the tap opened the player")
+        try activate(id: "watch_reel_3")
+        try await rig.harness.settle(0.5)
+        #expect(rig.surface.player === open, "no second open")
         #expect(try await clicks(rig.harness, ReelsInlineHostedRig.campaignKey) == [], "no generic click")
         #expect(presentation.elementIds.isEmpty, "no primary click")
     }
@@ -140,6 +168,19 @@ struct ReelsHostClickTests {
         let (harness, key) = try await tapFloater(reelsFloater(key: "reels_floater_click"))
         defer { harness.tearDown() }
         _ = try #require(harness.sdk.reelsSurface.player, "the tap opened the player")
+        #expect(try await clicks(harness, key) == [])
+    }
+
+    // Fails if the floater sends its generic click for an `openReels` tap that opened nothing (`reelsTap != .opened` in
+    // `runCanvasAction`): the button is activated again while its player is open (P4i-r2-02).
+    @Test("a floater: a refused openReels tap sends no click")
+    func refusedFloaterSendsNoClick() async throws {
+        let (harness, key) = try await tapFloater(reelsFloater(key: "reels_floater_refused"))
+        defer { harness.tearDown() }
+        let open = try #require(harness.sdk.reelsSurface.player, "the tap opened the player")
+        try activate(id: "tap_target")
+        try await harness.settle(0.5)
+        #expect(harness.sdk.reelsSurface.player === open, "no second open")
         #expect(try await clicks(harness, key) == [])
     }
 
