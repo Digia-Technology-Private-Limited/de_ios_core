@@ -154,7 +154,8 @@ struct DigiaInlineCanvasView: View {
             SDKInstance.shared.nudgeOrchestrator.reportPrimaryCTAClick(payload: payload, elementId: request.elementId, isPrimary: request.isPrimary)
         }
         guard !request.actions.isEmpty else { return }
-        let action = request.actions.first?.resolved(with: variables)
+        // The click's action is the first that is not `Action.openReels` (P4r2-02), as in the floater window.
+        let action = request.actions.first(where: { !$0.isOpenReels })?.resolved(with: variables)
         // A tap inside a slide or a page is a *step* click, matching what the legacy carousel and
         // story report; a tap on the card itself stays a canvas click.
         if reelsTap == .notReels {

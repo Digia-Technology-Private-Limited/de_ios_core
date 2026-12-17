@@ -29,9 +29,33 @@ struct ReelsHostClickTests {
         deinit { MainActor.assumeIsolated { unsubscribe?() } }
     }
 
-    /// A tap's generic clicks as the analytics sink saw them.
+    /// A tap's generic clicks as the analytics sink saw them: every click but the reels entry's own `reels_open` (I9), which
+    /// `reelsOpens` counts.
     private func clicks(_ harness: SdkHarness, _ campaignKey: String) async throws -> [String] {
-        try await harness.eventNames(of: campaignKey).filter { $0.localizedCaseInsensitiveContains("click") }
+        try await harness.events()
+            .filter { $0["campaign_key"] as? String == campaignKey }
+            .filter { ($0["event_name"] as? String ?? "").localizedCaseInsensitiveContains("click") }
+            .filter { ($0["properties"] as? [String: Any])?["element_id"] as? String != "reels_open" }
+            .compactMap { $0["event_name"] as? String }
+    }
+
+    /// The `reels_open` clicks of [campaignKey]: one per open the layer presented.
+    private func reelsOpens(_ harness: SdkHarness, _ campaignKey: String) async throws -> Int {
+        try await harness.events()
+            .filter { $0["campaign_key"] as? String == campaignKey }
+            .filter { ($0["properties"] as? [String: Any])?["element_id"] as? String == "reels_open" }
+            .count
+    }
+
+    /// What the generic click of [campaignKey] carried: its `action_type` and `action_url`, one pair per click.
+    private func clickedActions(_ harness: SdkHarness, _ campaignKey: String) async throws -> [String] {
+        try await harness.events()
+            .filter {
+                $0["campaign_key"] as? String == campaignKey
+                    && ($0["event_name"] as? String ?? "").localizedCaseInsensitiveContains("click")
+            }
+            .compactMap { $0["properties"] as? [String: Any] }
+            .map { "\($0["action_type"] as? String ?? "-") \($0["action_url"] as? String ?? "-")" }
     }
 
     private func button(steps: [[String: Any]], rect: [String: Double]) -> [String: Any] {
@@ -85,8 +109,10 @@ struct ReelsHostClickTests {
         try await rig.harness.settle(1.0)
         try await rig.harness.tap(id: "watch_reel_3")
         _ = try #require(rig.surface.player, "the tap opened the player")
+        try await rig.harness.settle(0.5)
         #expect(try await clicks(rig.harness, ReelsInlineHostedRig.campaignKey) == [], "no generic click")
         #expect(presentation.elementIds.isEmpty, "no primary click")
+        #expect(try await reelsOpens(rig.harness, ReelsInlineHostedRig.campaignKey) == 1, "the open's own click, once the layer presented it")
     }
 
     // Fails if the card sends a click for an `openReels` tap that opened nothing (`reelsTap != .opened` in
@@ -104,10 +130,13 @@ struct ReelsHostClickTests {
         #expect(rig.surface.player === open, "no second open")
         #expect(try await clicks(rig.harness, ReelsInlineHostedRig.campaignKey) == [], "no generic click")
         #expect(presentation.elementIds.isEmpty, "no primary click")
+        #expect(try await reelsOpens(rig.harness, ReelsInlineHostedRig.campaignKey) == 1, "a refused tap sends no second reels_open")
     }
 
-    // Fails if the card stops sending its click for another campaign with the same actions (the guards inverted).
-    @Test("a card: the same actions on a plain card send a click")
+    // Fails if the card stops sending its click for another campaign with the same actions (the guards inverted), or the click
+    // reports the open (`open_reels` with no URL) instead of the URL behind it: the click's action is the first that is not
+    // `Action.openReels` (P4r2-02).
+    @Test("a card: the same actions on a plain card send a click with the URL")
     func plainCardKeepsItsClick() async throws {
         let plain = try plainCard(steps: [["type": "Action.openReels", "data": ["index": 0]], Self.url])
         let key = try #require(plain["campaignKey"] as? String)
@@ -120,6 +149,7 @@ struct ReelsHostClickTests {
         try await harness.tap(id: "tap_target")
         #expect(try await clicks(harness, key).count >= 1, "the generic click")
         #expect(presentation.elementIds == ["cta_primary"], "the primary click")
+        #expect(try await clickedActions(harness, key) == ["url https://www.digia.tech"], "the URL, not open_reels")
     }
 
     // MARK: Floater (`FloaterStoryOverlayView`)
@@ -168,7 +198,9 @@ struct ReelsHostClickTests {
         let (harness, key) = try await tapFloater(reelsFloater(key: "reels_floater_click"))
         defer { harness.tearDown() }
         _ = try #require(harness.sdk.reelsSurface.player, "the tap opened the player")
+        try await harness.settle(0.5)
         #expect(try await clicks(harness, key) == [])
+        #expect(try await reelsOpens(harness, key) == 1, "the open's own click, once the layer presented it")
     }
 
     // Fails if the floater sends its generic click for an `openReels` tap that opened nothing (`reelsTap != .opened` in
@@ -182,14 +214,17 @@ struct ReelsHostClickTests {
         try await harness.settle(0.5)
         #expect(harness.sdk.reelsSurface.player === open, "no second open")
         #expect(try await clicks(harness, key) == [])
+        #expect(try await reelsOpens(harness, key) == 1, "a refused tap sends no second reels_open")
     }
 
-    // Fails if the floater stops sending its click for another campaign with the same actions.
-    @Test("a floater: the same actions on a plain floater send a click")
+    // Fails if the floater stops sending its click for another campaign with the same actions, or reports the open (`open_reels`
+    // with no URL) instead of the URL behind it (P4r2-02).
+    @Test("a floater: the same actions on a plain floater send a click with the URL")
     func plainFloaterKeepsItsClick() async throws {
         let (harness, key) = try await tapFloater(plainFloater(key: "plain_floater_click"))
         defer { harness.tearDown() }
         #expect(try await clicks(harness, key).count >= 1)
+        #expect(try await clickedActions(harness, key) == ["url https://www.digia.tech"], "the URL, not open_reels")
     }
 }
 }

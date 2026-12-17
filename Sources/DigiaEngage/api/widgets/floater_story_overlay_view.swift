@@ -424,7 +424,9 @@ private struct FloaterStorySessionView: View {
     /// window is the entry of. A tap on the window itself does nothing — there
     /// is no whole-card tap, only element actions.
     private func runCanvasAction(_ request: CampaignCanvasActionRequest) {
-        let action = request.actions.first?.resolved(with: state.variableContext)
+        // The click's action is the first that is not `Action.openReels`: a tap that opens reels in a campaign that is not reels
+        // is an ordinary tap (P4r2-02), and its URL must not be lost behind the open.
+        let action = request.actions.first(where: { !$0.isOpenReels })?.resolved(with: state.variableContext)
         // Which level of the funnel this tap belongs to, decided by where it came from.
         //
         // A story page is a *step*, so a CTA on one reports the way it does in an inline story,

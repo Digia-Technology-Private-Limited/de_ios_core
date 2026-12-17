@@ -32,6 +32,11 @@ enum EngageAction: Equatable {
     /// player's chrome and in a game.
     case openReels(Int)
 
+    var isOpenReels: Bool {
+        if case .openReels = self { return true }
+        return false
+    }
+
     var analyticsType: String {
         switch self {
         case .openUrl: "url"
