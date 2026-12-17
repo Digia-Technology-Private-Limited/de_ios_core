@@ -112,6 +112,11 @@ final class ReelsSurface: ObservableObject, CampaignSurface {
     /// that never mounts must not hold the preview's player for ever). Tests shorten it.
     nonisolated(unsafe) static var handoverJoinTimeoutNanoseconds: UInt64 = 2_000_000_000
 
+    /// How long the entry keeps looking as it did after the player's page has joined: the player fades in over it
+    /// (``storyFadeInDuration``, and the presentation before it), and a preview that fell back to its poster at the join
+    /// would show it through the fade. The engine's hold itself is let go at the join.
+    nonisolated(unsafe) static var handoverFadeNanoseconds: UInt64 = 500_000_000
+
     init(_ sdk: SDKInstance) { self.sdk = sdk }
 
     private unowned let sdk: SDKInstance
@@ -133,8 +138,9 @@ final class ReelsSurface: ObservableObject, CampaignSurface {
         }
     }
 
-    /// The open player carries a handover its start page has not yet joined: a rail that handed a tile over keeps the
-    /// tile's turn and player until it has (P11, P4r2-01).
+    /// The open player carries a handover its start page has not yet joined, or has joined but is still fading in over
+    /// the entry: a rail that handed a tile over keeps the tile's turn and player, and a preview keeps its video, until
+    /// the player is up (P11, P4r2-01), so the entry never shows its still under the opening player.
     @Published private(set) var handoverPending = false
 
     /// The key an entry's snapshot is stored under: the live-test cep id for a live-test send, else the campaign
@@ -298,9 +304,13 @@ final class ReelsSurface: ObservableObject, CampaignSurface {
     /// The handed-over player's page has taken its hold on the player (it mounted its video): the preview's hold is
     /// let go now, and not before, so the player is never freed between the two (P11). Idempotent per open.
     func handoverJoined(token: Int64) {
-        guard let showing = player, showing.token == token else { return }
+        guard let showing = player, showing.token == token, showing.holdsHandover else { return }
         showing.releaseHandover()
-        handoverPending = false
+        let fade = Self.handoverFadeNanoseconds
+        Task { @MainActor [weak self, weak showing] in
+            try? await Task.sleep(nanoseconds: fade)
+            if let self, let showing, self.player === showing { self.handoverPending = false }
+        }
     }
 
     /// A handover whose page never joins (it never mounted, or the entry has no host) must not hold the player for ever.

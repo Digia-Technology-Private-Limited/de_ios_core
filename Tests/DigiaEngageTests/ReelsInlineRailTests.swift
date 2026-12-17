@@ -213,6 +213,17 @@ struct ReelsInlineRulesTests {
         #expect(!reelsPreviewPlays(exposed: true, covered: false, playerOpen: false, metered: true))
     }
 
+    // Fails if the preview drops its video while a handover of its player is pending (the `handoverPending && handedOver`
+    // arm): it would fall back to its poster under the opening player, a flash of another picture through the fade. A
+    // preview that handed nothing over, or whose handover is joined, keeps only what plays.
+    @Test("the preview keeps its video while its handover is pending and not otherwise")
+    func previewKeepsItsVideoWhilePending() {
+        #expect(reelsPreviewShowsVideo(plays: false, handoverPending: true, handedOver: true))
+        #expect(!reelsPreviewShowsVideo(plays: false, handoverPending: true, handedOver: false))
+        #expect(!reelsPreviewShowsVideo(plays: false, handoverPending: false, handedOver: true))
+        #expect(reelsPreviewShowsVideo(plays: true, handoverPending: false, handedOver: false))
+    }
+
     // Fails if a tile loses its poster or its fixed turn: the tile shows the reel's poster (P10) and takes a 5 s turn.
     @Test("a reel is a rail tile with its poster and a fixed 5 s turn")
     func reelRailItemShape() {

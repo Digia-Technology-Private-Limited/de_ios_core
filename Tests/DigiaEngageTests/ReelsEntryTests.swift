@@ -443,8 +443,10 @@ extension DigiaEngageTests {
             #expect(preview.held, "the handover keeps the player alive with no preview")
             sdk.reelsSurface.handoverJoined(token: showing.token)
 
-            #expect(!sdk.reelsSurface.handoverPending)
             #expect(!preview.held, "joined: the hold is let go")
+            #expect(sdk.reelsSurface.handoverPending, "the entry keeps its look while the player fades in over it")
+            try await Task.sleep(nanoseconds: 800_000_000)
+            #expect(!sdk.reelsSurface.handoverPending)
         }
 
         // Fails if a handover of another reel than the one the open starts at is kept (the `index == index` rule in
@@ -520,7 +522,7 @@ extension DigiaEngageTests {
             preview.unmount()
             #expect(preview.held)
 
-            try await Task.sleep(nanoseconds: 400_000_000)
+            try await Task.sleep(nanoseconds: 1_000_000_000)
 
             #expect(!sdk.reelsSurface.handoverPending)
             #expect(!preview.held)

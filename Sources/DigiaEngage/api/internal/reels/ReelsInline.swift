@@ -92,6 +92,12 @@ func reelsPreviewPlays(exposed: Bool, covered: Bool, playerOpen: Bool, metered: 
     exposed && !covered && !playerOpen && !metered
 }
 
+/// Whether the `inSlot` preview has its video mounted: while it plays, and while a handover of its player is pending (P11),
+/// however it is covered meanwhile: the preview never falls back to its poster under the opening player.
+func reelsPreviewShowsVideo(plays: Bool, handoverPending: Bool, handedOver: Bool) -> Bool {
+    plays || (handoverPending && handedOver)
+}
+
 /// How long a rail tile plays before the next one takes its turn: the story rail's default thumbnail duration (5 s).
 let reelsRailTileMs = 5_000
 
@@ -173,6 +179,8 @@ struct ReelsInSlotPreview: View {
     @State private var metered = false
     @State private var frameShown = false
     @State private var failed = false
+    /// The last tap handed the preview's player to the player it opened: the video stays until the player's page has joined it.
+    @State private var handedOver = false
     /// Re-reads the network class while the preview is on screen.
     @State private var networkPoll = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
@@ -183,11 +191,12 @@ struct ReelsInSlotPreview: View {
             let covered = underPresented || coverState.covered(exempt: coverExempt)
             let plays = reelsPreviewPlays(
                 exposed: exposed, covered: covered, playerOpen: host.playerOpen, metered: metered)
+            let showsVideo = reelsPreviewShowsVideo(plays: plays, handoverPending: host.handoverPending, handedOver: handedOver)
             let poster = reelPoster(reel)
             ReelsPreviewFrame {
                 ZStack {
                     mediaVideoBackdrop
-                    if let url = poster.url, !plays || reelPosterVisible(firstFrame: frameShown, failed: failed) {
+                    if let url = poster.url, !showsVideo || reelPosterVisible(firstFrame: frameShown, failed: failed) {
                         // A cover image reports the size of its crop: it is an overlay of a clear frame-sized view, so it
                         // can never grow the preview (the reels page's rule, P3i-r1-02).
                         Color.clear
@@ -195,7 +204,7 @@ struct ReelsInSlotPreview: View {
                             .clipped()
                             .accessibilityIdentifier("ReelsPreviewPoster")
                     }
-                    if plays { video(reel) }
+                    if showsVideo { video(reel) }
                 }
                 .clipped()
             }
@@ -203,6 +212,7 @@ struct ReelsInSlotPreview: View {
             .onTapGesture { open(reel, playing: plays) }
             .background(SlotExposureReader { exposed = $0 })
             .background(MediaHostCoverProbe { underPresented = $0 })
+            .onChange(of: host.handoverPending) { if !$0 { handedOver = false } }
             .onAppear { metered = network.isMetered }
             .onReceive(networkPoll) { _ in
                 let next = network.isMetered
@@ -246,7 +256,8 @@ struct ReelsInSlotPreview: View {
         let handover = storyRailHandover(
             url: mediaUsableURL(reel.videoUrl), playing: playing,
             key: reelsPoolKey(namespace: campaignKey, index: 0), pool: services.videoPool)
-        _ = host.open(0, handover.map { ReelsHandedOver(index: 0, handover: $0) })
+        let opened = host.open(0, handover.map { ReelsHandedOver(index: 0, handover: $0) })
+        handedOver = opened && handover != nil
     }
 }
 
