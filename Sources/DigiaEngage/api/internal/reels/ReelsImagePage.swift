@@ -85,6 +85,7 @@ struct ReelsImagePage: View {
         .onDisappear {
             load.stop()
             callbacks.onFirstFrame(false)
+            callbacks.onPlayingChanged(false)
         }
         .onChange(of: input.isSettled) { settled in
             if settled {
@@ -95,6 +96,9 @@ struct ReelsImagePage: View {
                 gate.reset()
             }
         }
+        // The accumulators (I9) follow this same play state: an image is watched while it is on screen and not held.
+        .onAppear { callbacks.onPlayingChanged(playingNow) }
+        .onChange(of: playingNow) { callbacks.onPlayingChanged($0) }
         .onChange(of: input.releasesHeavy) { releases in
             // A page far from the one on screen lets go of its picture: it has no frame until it is back within reach.
             if releases { load.undraw() }

@@ -36,6 +36,8 @@ struct ReelsVideoPage: View {
     @State private var firstFrame = false
     @State private var failed = false
     @State private var failure = FailureKindBox()
+    /// Tells the accumulators when the video runs out of data (I9); held, never observed.
+    @State private var stall = ReelsStallWatch()
     /// Held, never observed by the page: only the bar redraws on a tick.
     @State private var progress = ReelsProgress()
     @State private var durationMs: Int64?
@@ -74,6 +76,10 @@ struct ReelsVideoPage: View {
                 seekBar
             }
         }
+        // The accumulators (I9) follow this same play state: the gate, the settled page and the anchor term.
+        .onAppear { callbacks.onPlayingChanged(playingNow) }
+        .onChange(of: playingNow) { callbacks.onPlayingChanged($0) }
+        .onDisappear { callbacks.onPlayingChanged(false) }
         .onChange(of: input.isSettled) { settled in
             // A reel starts from 0 each time it is moved to: when a page stops being the settled one its held
             // player (the neighbour hold keeps the playhead) goes back to 0 while it is paused, so a swipe back
@@ -111,11 +117,13 @@ struct ReelsVideoPage: View {
             onFirstFrame: {
                 firstFrame = true
                 failed = false
+                stall.attach(services.videoPool.heldPlayer(for: input.playerKey), report: callbacks.onStall)
                 callbacks.onFirstFrame(true)
                 if input.resumeHandedOver { callbacks.onHandedOverJoined() }
             },
             onLost: {
                 firstFrame = false
+                stall.detach()
                 callbacks.onFirstFrame(false)
             },
             onEnded: callbacks.onEnded,
@@ -134,6 +142,7 @@ struct ReelsVideoPage: View {
         )
         .onDisappear {
             firstFrame = false
+            stall.detach()
             callbacks.onFirstFrame(false)
         }
     }
@@ -209,6 +218,8 @@ struct ReelsVideoPage: View {
                 if first { gate.scrub(true) }
                 progress.scrubFraction = last ? nil : fraction
                 let target = seekTargetMs(fraction: fraction, durationMs: durationMs ?? 0)
+                // Before the player's own seek, so it is no loop, no rebuffer and no watch jump (I9).
+                callbacks.onSeek()
                 services.videoPool.heldPlayer(for: input.playerKey)?.seek(toMillis: target)
                 progress.positionMs = target
                 callbacks.onProgress(target, durationMs)
@@ -246,6 +257,40 @@ struct ReelsVideoPage: View {
             guard playingNow else { return }
             try? await Task.sleep(nanoseconds: reelsProgressPollMs * 1_000_000)
         }
+    }
+}
+
+/// Tells the accumulators when the page's player waits for data (I9): the engine's `isBuffering`, from the player the page holds
+/// once it has drawn. The engine keeps its observers weakly, so the page holds this one.
+@MainActor
+final class ReelsStallWatch: DigiaVideoPlayerObserver {
+    private weak var player: DigiaVideoPlayer?
+    private var report: (Bool) -> Void = { _ in }
+    private var stalled = false
+
+    func attach(_ player: DigiaVideoPlayer?, report: @escaping (Bool) -> Void) {
+        detach()
+        guard let player else { return }
+        self.player = player
+        self.report = report
+        player.add(observer: self)
+    }
+
+    /// The page lost its player or left: a stall that was going on has ended with it.
+    func detach() {
+        player?.remove(observer: self)
+        player = nil
+        if stalled {
+            stalled = false
+            report(false)
+        }
+        report = { _ in }
+    }
+
+    func videoPlayer(_ player: DigiaVideoPlayer, isBuffering: Bool) {
+        guard isBuffering != stalled else { return }
+        stalled = isBuffering
+        report(isBuffering)
     }
 }
 

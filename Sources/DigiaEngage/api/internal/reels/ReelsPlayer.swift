@@ -98,17 +98,23 @@ struct ReelsPlayer: View {
                 model.setContext(variables: variables, campaignKey: campaignKey)
                 model.setPlaybackAllowed(playbackAllowed)
                 if let embedded { model.setEmbedded(started: embedded.started, tap: embedded.tap) }
+                model.playerAppeared()
                 if embedded?.active ?? true {
+                    model.markActive()
                     model.start(services: services, namespace: campaignKey, slow: slowOverride ?? PathSlowNetworkSource.shared)
                 }
             }
-            .onDisappear { model.stop() }
+            .onDisappear {
+                model.stop()
+                model.playerDisappeared()
+            }
             .onChange(of: layerPlaybackAllowed) { _ in model.setPlaybackAllowed(playbackAllowed) }
             .onChange(of: applicationActive) { _ in model.setPlaybackAllowed(playbackAllowed) }
             .onChange(of: embedded?.active) { active in
                 guard let active else { return }
                 model.setPlaybackAllowed(active)
                 if active {
+                    model.markActive()
                     model.start(services: services, namespace: campaignKey, slow: slowOverride ?? PathSlowNetworkSource.shared)
                 } else {
                     model.releasePlayers()

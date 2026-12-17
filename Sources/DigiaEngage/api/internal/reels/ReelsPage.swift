@@ -62,6 +62,15 @@ struct ReelsPageCallbacks {
     /// The page marked ``ReelsPageInput/resumeHandedOver`` has taken its hold on the player the rail tile handed over
     /// (it drew a frame, or failed): the tile's hold may go now, and not before (P11).
     var onHandedOverJoined: () -> Void = {}
+    /// Whether the page plays now (I9): its own play gate, which a person's pause, hold or scrub, the app in the background, a
+    /// cover and a drag past the point where the next reel takes over all say no. Reported at every change, `false` when the page
+    /// leaves; it may toggle often.
+    var onPlayingChanged: (_ playing: Bool) -> Void = { _ in }
+    /// The page's video ran out of data (`stalled`) or got it again (I9).
+    var onStall: (_ stalled: Bool) -> Void = { _ in }
+    /// The person moved the playhead (a scrub move, its release, VoiceOver's adjust): sent before the player's own seek, so
+    /// the accumulators can tell it from a loop, a stall and watch time (I9).
+    var onSeek: () -> Void = {}
 }
 
 /// Draws one reel page. The player's default is ``ReelsVideoPage``; ``DefaultReelsPage`` is the minimal page the pager tests use.
