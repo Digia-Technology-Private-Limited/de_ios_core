@@ -56,7 +56,11 @@ struct ReelsVideoPage: View {
                 // an overlay of a clear page-sized view, so it can never grow the page (and move the overlay, the spinner
                 // and the label with it, P3i-r1-02). A `.frame(maxWidth:maxHeight:)` does not hold it.
                 Color.clear
-                    .overlay { MediaImage(url: url, fit: .cover, blurHash: poster.blurHash).accessibilityIdentifier("ReelPoster") }
+                    .overlay {
+                        // The poster takes the reel's fit, as the video will: nothing jumps at the first frame (D17).
+                        MediaImage(url: url, fit: input.reel.fit.toMediaFit, blurHash: poster.blurHash)
+                            .accessibilityIdentifier("ReelPoster")
+                    }
                     .clipped()
             }
             if mounts, let url = input.reel.videoUrl { video(url: url, playingNow: playingNow) }
@@ -89,6 +93,7 @@ struct ReelsVideoPage: View {
     private func video(url: String, playingNow: Bool) -> some View {
         MediaVideo(
             url: url,
+            fit: input.reel.fit.toMediaFit,
             loop: input.loop,
             muted: input.muted,
             autoplay: input.isSettled,

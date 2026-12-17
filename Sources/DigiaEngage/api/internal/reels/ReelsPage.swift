@@ -92,6 +92,7 @@ struct DefaultReelsPage: View {
             if input.mountsPlayer, let videoUrl = input.reel.videoUrl {
                 MediaVideo(
                     url: videoUrl,
+                    fit: input.reel.fit.toMediaFit,
                     thumbnailUrl: poster,
                     blurHash: input.reel.poster?.blurHash,
                     loop: input.loop,
@@ -112,7 +113,7 @@ struct DefaultReelsPage: View {
                 )
                 .onDisappear { callbacks.onFirstFrame(false) }
             } else if !input.releasesHeavy, let poster {
-                Color.clear.overlay { MediaImage(url: poster, fit: .cover) }.clipped()
+                Color.clear.overlay { MediaImage(url: poster, fit: input.reel.fit.toMediaFit) }.clipped()
             }
             if !input.releasesHeavy, let overlay { overlay(input.reel) }
         }
