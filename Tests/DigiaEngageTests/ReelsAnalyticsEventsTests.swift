@@ -33,7 +33,7 @@ extension DigiaEngageTests {
             return sdk
         }
 
-        private func reelsJson(_ entry: String, count: Int = 3, style: String? = nil) -> [String: Any] {
+        private func reelsJson(_ entry: String, count: Int = 3, style: String? = nil, frequency: [String: Any]? = nil) -> [String: Any] {
             var template: [String: Any] = [
                 "templateType": "reels",
                 "entry": ["kind": entry],
@@ -62,10 +62,12 @@ extension DigiaEngageTests {
                     ] as [String: Any],
                 ] as [String: Any]
             }
-            return [
+            var json: [String: Any] = [
                 "id": "id-\(Self.key)", "campaignKey": Self.key, "campaignType": "reels", "status": "active",
                 "templateConfig": template,
             ]
+            if let frequency { json["frequency"] = frequency }
+            return json
         }
 
         private func deliver(_ sdk: SDKInstance, _ cepId: String = "cep-1") -> PresentationRecorder {
@@ -393,6 +395,35 @@ extension DigiaEngageTests {
             #expect(events.filter { $0.name == "Digia Experience Completed" }.count == 2)
             #expect(Set(impressions).count == 2)
             #expect(Set(events.map(\.impressionId)) == Set(impressions))
+        }
+
+        // Fails if a reels showing's Completed stops feeding the frequency's "stop after completed" (`onCompleted` in
+        // `ReelsSurface.rememberEntry`, through `SurfaceContext.recordCompleted`), or a showing that never displayed stops the
+        // campaign: three deliveries, the first never shown and the second viewing two of three reels are delivered again, the
+        // third viewed all three and the fourth shows nothing.
+        @Test("a completed showing stops a campaign that stops after completed; two of three, or one never shown, does not")
+        func completedShowingStopsTheCampaign() async throws {
+            let sdk = try await makeSdk([reelsJson("direct", count: 3, frequency: ["stopOn": "experienceCompleted"])])
+            func open(_ cep: String) throws -> ReelsPlayerShowing? {
+                _ = deliver(sdk, cep)
+                return sdk.reelsSurface.player
+            }
+
+            let neverShown = try #require(try open("cep-1"), "the first delivery shows")
+            sdk.reelsSurface.closePlayer(token: neverShown.token, reason: .cancelled)
+
+            let partial = try #require(try open("cep-2"), "a showing that never displayed does not stop it")
+            sdk.reelsSurface.markPlayerShown(token: partial.token)
+            play(try #require(partial.stats), 0)
+            play(try #require(partial.stats), 1)
+            sdk.reelsSurface.closePlayer(token: partial.token, reason: .userClose)
+
+            let full = try #require(try open("cep-3"), "two of three reels: not stopped, it shows again")
+            sdk.reelsSurface.markPlayerShown(token: full.token)
+            for page in 0 ..< 3 { play(try #require(full.stats), page) }
+            sdk.reelsSurface.closePlayer(token: full.token, reason: .userClose)
+
+            #expect(try open("cep-4") == nil, "all three viewed: the campaign is stopped")
         }
     }
 }
