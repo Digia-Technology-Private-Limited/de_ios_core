@@ -193,6 +193,32 @@ struct ReelsPlayerModelTests {
         #expect(model.session.muted == false, "the first tap on a metered slot plays with sound")
     }
 
+    // Fails if the slot's remount does not carry the playhead the page last reported (`ReelsPlayerModel.playhead`, D16a-r2-01),
+    // or the full-screen player starts to (it keeps `resumesRemount`'s nil start), or the playhead outlives the page's turn.
+    @Test("the slot's settled page carries its reported playhead for a remount; the full screen does not; a left page forgets it")
+    func slotCarriesItsPlayhead() {
+        func model(embedded: Bool) -> ReelsPlayerModel {
+            let reels = (0 ..< 3).map { Reel(id: "r\($0)", videoUrl: "https://cdn.test/\($0).mp4", posterUrl: nil, overlay: nil) }
+            return ReelsPlayerModel(
+                reels: reels, startIndex: 0, config: ReelsPlayerConfig(), lowClass: false, host: ReelsPlayerHost(), embedded: embedded)
+        }
+        for embedded in [true, false] {
+            let m = model(embedded: embedded)
+            func at(_ page: Int) -> Int64? { m.input(for: page, namespace: Self.namespace)?.resumeAtMs }
+            m.callbacks(for: 0).onProgress(4_000, 10_000)
+            #expect(at(0) == nil, "not started yet: a fresh open starts at 0")
+            m.callbacks(for: 0).onFirstFrame(true)
+            #expect(at(0) == (embedded ? 4_000 : nil), "embedded: the reported playhead; full screen: none")
+            m.callbacks(for: 1).onFirstFrame(true)
+            m.pagerSettled(1)
+            #expect(at(1) == nil, "a page just moved to has reported nothing")
+            m.callbacks(for: 1).onProgress(900, 10_000)
+            #expect(at(1) == (embedded ? 900 : nil))
+            m.pagerSettled(0)
+            #expect(at(0) == nil && at(1) == nil, "the page that was left starts at 0")
+        }
+    }
+
     // Fails if `pagerSettled` does not put the page it settles on into `started` when that page already drew its first
     // frame while parked (D16i-r1-01): the reel swiped to would restart at 0 on any remount.
     @Test("a neighbour that drew while parked resumes on a remount once it is settled; one that did not starts at 0")

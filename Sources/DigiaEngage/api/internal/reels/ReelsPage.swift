@@ -34,6 +34,10 @@ struct ReelsPageInput {
     /// The settled page drew its first frame in this open and has not been left since, so a remount of it (the story
     /// layer's view left the window under a `.fullScreen` cover and came back) keeps the playhead: no start of its own.
     var resumesRemount = false
+    /// The `inSlot` player's own playhead for ``resumesRemount``: the position the page last reported. The remount starts
+    /// there, so it seeks the parked player or another one the pool re-pointed to the key (a lost slot turn) alike; "keep the
+    /// parked player's playhead" (a nil start) holds only while that same player is still parked.
+    var resumeAtMs: Int64?
 }
 
 /// What a page reports to the player (port of Android `ReelsPageCallbacks`).

@@ -47,6 +47,8 @@ final class ReelsPlayerModel: ObservableObject {
     /// instead of waiting for the plan, and reports when it has joined the player. Nil for every other open.
     private let handedOver: Int?
     private var handoverReported = false
+    /// The settled page's last reported position, for the `inSlot` player's remount (``ReelsPageInput/resumeAtMs``).
+    private var playhead: (page: Int, ms: Int64)?
     private var closed = false
     private var variables: VariableContext?
     private var campaignKey: String?
@@ -179,6 +181,7 @@ final class ReelsPlayerModel: ObservableObject {
         if changed {
             // The reel that is left goes back to its start the next time it is moved to.
             state.started.removeAll()
+            playhead = nil
             // A page swiped to that already drew its first frame while parked will not fire it again: it resumes on a remount.
             if state.firstFrames.contains(session.index) { state.started.insert(session.index) }
             drive()
@@ -224,7 +227,11 @@ final class ReelsPlayerModel: ObservableObject {
                 if page == session.index { drive() }
             },
             onMutedByOther: { [weak self] in self?.session.mutedByOther(page) },
-            onProgress: { [weak self] position, duration in self?.host.onProgress(page, position, duration) },
+            onProgress: { [weak self] position, duration in
+                guard let self else { return }
+                if embedded, page == session.index { playhead = (page, position) }
+                host.onProgress(page, position, duration)
+            },
             onHandedOverJoined: { [weak self] in self?.handoverJoined() })
     }
 
@@ -247,7 +254,8 @@ final class ReelsPlayerModel: ObservableObject {
             playerKey: reelsPoolKey(namespace: namespace, index: page),
             releasesHeavy: !mounts && ReelsWindow.releasesHeavyContent(page, anchor: state.anchor),
             safeInsets: state.safeInsets, resumeHandedOver: page == handedOver && !handoverReported && host.handoverHeld(),
-            resumesRemount: page == settled && state.started.contains(page))
+            resumesRemount: page == settled && state.started.contains(page),
+            resumeAtMs: page == settled && state.started.contains(page) && playhead?.page == page ? playhead?.ms : nil)
     }
 }
 

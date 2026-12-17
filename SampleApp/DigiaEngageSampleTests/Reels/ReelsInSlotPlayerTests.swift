@@ -351,6 +351,36 @@ struct ReelsInSlotPlayerTests {
         #expect(first >= before - 400, "it resumed where it was: before \(before), first seen after \(first)")
     }
 
+    // Fails if a slot that lost the turn restarts when it gets it back (`ReelsPageInput.resumeAtMs`, D16a-r2-01): the other
+    // slot borrowed the pool's players meanwhile, so the page's own start must seek the playhead it last reported, not just
+    // keep a parked player's (a nil start). A at 3 s, a tap on B, a tap on A.
+    @Test("a slot that lost the turn to another slot resumes where it was when it gets the turn back")
+    func lostTurnResumes() async throws {
+        let rig = try await ReelsInlineHostedRig(style: "inSlot", host: .twoSlots)
+        defer { rig.tearDown() }
+        _ = try rig.deliver()
+        _ = try rig.deliverSecond()
+        try await wait(rig, "a slot plays") { (rig.player(0)?.positionMs ?? 0) > 500 || (rig.player(0, second: true)?.positionMs ?? 0) > 500 }
+        let aIsSecond = rig.player(0) == nil
+        let a = aIsSecond ? 1 : 0
+        try await wait(rig, "slot A passes 3 s") { (rig.player(0, second: aIsSecond)?.positionMs ?? 0) > 3_000 }
+        let before = rig.player(0, second: aIsSecond)?.positionMs ?? 0
+
+        try TouchSynthesizer.tap(at: slotCentre(rig, 1 - a), in: rig.window)
+        try await wait(rig, "B plays and A holds nothing") {
+            rig.player(0, second: !aIsSecond) != nil && (0 ..< 3).allSatisfy { rig.player($0, second: aIsSecond) == nil }
+        }
+        try await wait(rig, "B has played") { (rig.player(0, second: !aIsSecond)?.positionMs ?? 0) > 500 }
+
+        try TouchSynthesizer.tap(at: slotCentre(rig, a), in: rig.window)
+        var first: Int64 = -1
+        try await wait(rig, "A plays again") {
+            first = rig.player(0, second: aIsSecond)?.positionMs ?? -1
+            return first >= 0
+        }
+        #expect(first >= before - 400, "A resumed where it was: before \(before), first seen after \(first)")
+    }
+
     // Fails if two slots on one screen both hold players (`ReelsSlotTurn`): up to six players past the pool, or if a tap on the
     // slot without the turn is ignored (D16a-r1-04: it takes the turn), or unmutes it (D16i-r1-02).
     @Test("two slots on one screen: one plays at a time, and a tap on the other takes the turn")
