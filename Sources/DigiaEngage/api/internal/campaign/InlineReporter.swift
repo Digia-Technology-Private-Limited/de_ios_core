@@ -16,16 +16,13 @@ final class InlineReporter {
     private let controller: InlineCampaignController
 
     func reportSlotFirstRender(_ payload: CEPTriggerPayload) {
-        // A reels inline entry (`inSlot` preview or `canvas` card): I9 replaces this CEP-only stand-in with `Experience
-        // Viewed`. Read from the entry's snapshot, which outlives a live test's draft in `liveTestCampaigns`.
-        if case .reels(let reels)? = ctx.sdk.reelsSurface.entryCampaign(payload)?.config {
-            let slotKey: String
-            switch reels.entry {
-            case .inSlot(let key, _): slotKey = key
-            case .inlineCanvas(let card): slotKey = card.slotKey
-            case .direct, .floating: return
+        // A reels inline entry (the `inSlot` player or the `canvas` card) is shown from its own snapshot, which outlives a live
+        // test's draft in `liveTestCampaigns`, and reports its own `Experience Viewed`.
+        let reels = ctx.sdk.reelsSurface
+        if reels.isReelsEntry(payload) {
+            if let slotKey = reels.inlineSlotKeyOf(payload), controller.getCampaign(slotKey) == payload {
+                reels.reportInlineShown(payload)
             }
-            if controller.getCampaign(slotKey) == payload { ctx.events.inlineCepImpressionOnce(payload: payload) }
             return
         }
         guard let campaign = ctx.sdk.findCampaign(payload) else { return }

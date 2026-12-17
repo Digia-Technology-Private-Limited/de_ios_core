@@ -65,12 +65,12 @@ struct ReelsRenderer: View {
         ) {
             ReelsPlayerLayerContent(showing: showing, surface: surface, environment: layerEnvironment)
         }
-        if !presented {
-            log.w(
-                "Reels player not shown — \(layer.refusal ?? "no screen to present from")",
-                campaign: showing.payload.campaignKey, stage: .render)
+        if presented {
+            // The open returned before the layer presented: the entry's click (`reels_open`) goes out now.
+            surface.playerPresented(token: token)
+        } else {
             presentedToken = nil
-            surface.closePlayer(token: token, reason: .cancelled)
+            surface.playerRefused(token: token, cause: layer.refusal ?? "no screen to present from")
         }
     }
 }
@@ -92,7 +92,11 @@ private struct ReelsPlayerLayerContent: View {
                         surface.closePlayer(token: token, reason: reason)
                     },
                     onHandoverJoined: { [surface, token = showing.token] in surface.handoverJoined(token: token) },
-                    handoverHeld: { [weak showing] in showing?.holdsHandover ?? false }),
+                    handoverHeld: { [weak showing] in showing?.holdsHandover ?? false },
+                    observer: showing.stats, openedAtMs: showing.openedAtMs,
+                    onAction: { [surface, weak showing] page, request in
+                        if let showing { surface.onPlayerAction(showing, page: page, request: request) }
+                    }),
                 handedOverIndex: showing.handedOverIndex
             )
             .id(showing.token)

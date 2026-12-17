@@ -473,7 +473,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             self?.events.inlineRemoved(payload, reason: reason)
             GamePrewarmer.discard(reason: "entry_hidden", campaignKey: payload.campaignKey)
             // A reels inline entry's snapshot and open player end with its slot.
-            self?.reelsSurface.onInlineEnded(payload)
+            self?.reelsSurface.onInlineEnded(payload, reason: reason)
         }
         floaterOrchestrator = FloaterOrchestrator(
             onDismissed: { [weak self] state, reason, metrics, wasVisible in

@@ -171,4 +171,27 @@ struct ReelsPlayerHooksTests {
 
         #expect(recorder.log == ["muted:true", "playing:2:true", "stall:2:true", "seek:2", "progress:2"])
     }
+
+    // Fails if `close`'s embedded guard goes: a slot has no player to close, so an overlay's `Action.dismiss` must never reach
+    // the host's `onDismiss` there (D16; nit N3 of the iOS D16 review), while the same tap closes the full-screen player once
+    // with the reason of where it came from (an overlay's dismiss is a call to action taken, the chrome's is a close).
+    @Test("Action.dismiss closes the full-screen player and does nothing in a slot")
+    func dismissInASlot() {
+        func run(embedded: Bool, fromChrome: Bool) -> [DismissReason] {
+            var seen: [DismissReason] = []
+            var host = ReelsPlayerHost()
+            host.onDismiss = { seen.append($0) }
+            host.runActions = { actions, executor, _, _ in actions.forEach { _ = executor.execute($0) } }
+            let reels = [Reel(id: "r0", videoUrl: "https://media.test/r0.mp4", posterUrl: nil, overlay: nil)]
+            let model = ReelsPlayerModel(
+                reels: reels, startIndex: 0, config: ReelsPlayerConfig(), lowClass: false, host: host, embedded: embedded)
+            let request = CampaignCanvasActionRequest(actions: [.dismiss, .dismiss], elementId: "close")
+            model.runPageAction(0, request, fromChrome: fromChrome)
+            return seen
+        }
+
+        #expect(run(embedded: true, fromChrome: false).isEmpty)
+        #expect(run(embedded: false, fromChrome: false) == [.ctaAction], "closed once, as a call to action")
+        #expect(run(embedded: false, fromChrome: true) == [.userClose])
+    }
 }

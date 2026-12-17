@@ -88,6 +88,10 @@ struct ReelsSlotShowing {
     let variables: VariableContext
     /// The slot height over its width the campaign sets (D17), nil when it sets none (full width at 9:16).
     var heightPerWidth: CGFloat?
+    /// The numbers of the entry's showing (I9), nil when the entry has no snapshot.
+    var stats: ReelsShowingStats?
+    /// A tap on an overlay or chrome element of reel `page` (the slot's one click path, ``ReelsSurface/reportClick``).
+    var onAction: (_ page: Int, _ request: CampaignCanvasActionRequest) -> Void = { _, _ in }
 }
 
 /// How long a rail tile plays before the next one takes its turn: the story rail's default thumbnail duration (5 s).
@@ -262,13 +266,24 @@ struct ReelsInSlotPlayer: View {
 
     private var network: any SlowNetworkSource { slowOverride ?? PathSlowNetworkSource.shared }
 
+    /// The entry's numbers run while the slot is composed (even below the fold), as a visit that is no player open; a slot has
+    /// no player to close, so it hands no dismiss.
+    private var slotHost: ReelsPlayerHost {
+        var host = ReelsPlayerHost()
+        host.observer = showing.stats
+        host.onAction = showing.onAction
+        host.onPlayerAppeared = { [stats = showing.stats] in stats?.slotShown() }
+        host.onPlayerDisappeared = { [stats = showing.stats] in stats?.playerClosed() }
+        return host
+    }
+
     var body: some View {
         let covered = underPresented || coverState.covered(exempt: coverExempt)
         var config = showing.player
         config.startMuted = true
         return ReelsSlotFrame(heightPerWidth: showing.heightPerWidth) {
             ReelsPlayer(
-                reels: showing.reels, startIndex: 0, config: config,
+                reels: showing.reels, startIndex: 0, config: config, host: slotHost,
                 embedded: ReelsEmbedded(active: slot.active, started: slot.started, tap: { [slot] in slot.tap() }))
         }
         .background(SlotExposureReader { slot.exposed = $0 })

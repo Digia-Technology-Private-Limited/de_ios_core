@@ -173,8 +173,16 @@ final class ReelsShowingStats: ReelsPlayerObserver {
     /// An `inSlot` player is on screen (D16): the showing's numbers run as for an open, but it is no player open, so `opens` does
     /// not count it. A slot starts muted whatever the campaign's `startMuted` says.
     func slotShown() {
+        guard !open else { return }
         open = true
         muted = true
+    }
+
+    /// The open that ``opened()`` counted was refused by the layer: no player ever showed, so it is no open of the showing.
+    func openRefused() {
+        guard open else { return }
+        open = false
+        opens = max(opens - 1, 0)
     }
 
     /// The player closed: the visit in progress ends. The showing goes on (the entry may open it again).

@@ -39,6 +39,14 @@ final class ReelsPlayerShowing {
     let direct: Bool
     let variables: VariableContext
     fileprivate(set) var shownReported = false
+    /// The numbers of the entry's showing (I9), shared by every open of it; nil when the entry has no snapshot.
+    let stats: ReelsShowingStats?
+    /// When the player opened (`reelsUptimeMs`): `first_frame_ms` is measured from here, also after a size change.
+    let openedAtMs: Int64 = reelsUptimeMs()
+    /// The entry's click (`reels_open`) this open owes, sent once the layer has presented it; nil for `direct` (no entry) and for
+    /// an entry with no snapshot.
+    fileprivate let opened: ReelsEvent.Opened?
+    fileprivate(set) var presentedReported = false
     /// The reel whose player a rail tile handed over with this open (P11), kept only when it is
     /// the reel the open starts at; nil for every other open. The player's page for it joins the player where it is.
     let handedOverIndex: Int?
@@ -47,8 +55,10 @@ final class ReelsPlayerShowing {
 
     init(
         token: Int64, payload: CEPTriggerPayload, campaign: CampaignModel, config: ReelsConfig, startIndex: Int,
-        direct: Bool, handedOver: ReelsHandedOver? = nil
+        direct: Bool, handedOver: ReelsHandedOver? = nil, stats: ReelsShowingStats? = nil, opened: ReelsEvent.Opened? = nil
     ) {
+        self.stats = stats
+        self.opened = opened
         self.token = token
         self.payload = payload
         self.campaign = campaign
@@ -103,6 +113,15 @@ struct ReelsHandedOver {
 /// **Identity.** A payload is a value on iOS: two are the same delivery when they have the same CEP campaign id and
 /// the same core-minted presentation id (a live test's has none and is one delivery per id).
 ///
+/// **Analytics and CEP (I9).** Each entry's snapshot holds the numbers of its showing (``ReelsShowingStats``) across every open
+/// and close of its player; its events leave through the entry's payload, so they all carry its one `impression_id`.
+/// `Experience Viewed`: `direct` when the player first draws (``markPlayerShown(token:)``, the renderer's first composition),
+/// `floating` with its floater (``reportFloatingShown(_:)``), inline with its slot (``reportInlineShown(_:)``); the CEP is shown
+/// with it. `Experience Clicked` (`reels_open`) goes with every open the layer presented (``playerPresented(token:)``), never for
+/// a refused present (``playerRefused(token:cause:)``) or an `inSlot` entry. `Experience Dismissed` goes with the end of the
+/// showing: a `direct` close (``closePlayer(token:reason:)``) only if the player was shown, the floater's end, the slot's removal
+/// (``onInlineEnded(_:reason:)``). A player close of a floating or inline entry ends only the visit in progress.
+///
 /// The player is drawn by ``ReelsRenderer`` (mounted in `DigiaHost`). **Resize and background:** iOS has no
 /// activity recreate: the open lives here, the session lives with the player's view, and a size change re-pins the
 /// pager to the settled page (see ``ReelsPlayer``).
@@ -124,6 +143,9 @@ final class ReelsSurface: ObservableObject, CampaignSurface {
     private struct Entry {
         let payload: CEPTriggerPayload
         let campaign: CampaignModel
+        /// The numbers of the entry's showing (I9) and its `display_style`; nil when the campaign has no reels config.
+        let stats: ReelsShowingStats?
+        let displayStyle: String?
     }
 
     private var entries: [String: Entry] = [:]
@@ -181,10 +203,13 @@ final class ReelsSurface: ObservableObject, CampaignSurface {
         }
         var heightPerWidth: CGFloat?
         if case .inSlot(_, let ratio) = config.entry { heightPerWidth = ratio }
+        let variables = buildVariableContext(schemas: campaign.variableSchemas, cepVars: payload.variables)
+        let stats = entryOf(payload)?.stats
         return ReelsSlotShowing(
-            reels: config.reels, player: config.player,
-            variables: buildVariableContext(schemas: campaign.variableSchemas, cepVars: payload.variables),
-            heightPerWidth: heightPerWidth)
+            reels: config.reels, player: config.player, variables: variables, heightPerWidth: heightPerWidth, stats: stats,
+            onAction: { [weak self] page, request in
+                self?.reportClick(stats, variables: variables, payload: payload, page: page, request: request)
+            })
     }
 
     /// The reels an inline entry of `payload` shows (its snapshot), or nil when the entry has none.
@@ -236,7 +261,33 @@ final class ReelsSurface: ObservableObject, CampaignSurface {
                 entries.removeValue(forKey: other)
             }
         }
-        entries[key] = Entry(payload: payload, campaign: campaign)
+        let config: ReelsConfig? = if case .reels(let config) = campaign.config { config } else { nil }
+        let style = config.map { Self.displayStyle(of: $0.entry) }
+        let stats = config.flatMap { config in
+            style.map { style in
+                ReelsShowingStats(
+                    displayStyle: style, itemTotal: config.reels.count,
+                    reelIdOf: { config.reels.indices.contains($0) ? config.reels[$0].id : nil },
+                    startMuted: config.player.startMuted, clock: reelsUptimeMs,
+                    send: { [weak sdk] event in sdk?.events.toDigia(event, payload: payload) })
+            }
+        }
+        entries[key] = Entry(payload: payload, campaign: campaign, stats: stats, displayStyle: style)
+    }
+
+    /// The `display_style` every event of an entry carries (reels plan §2.4).
+    static func displayStyle(of entry: ReelsEntry) -> String {
+        switch entry {
+        case .direct: "reels_direct"
+        case .floating: "reels_floating"
+        case .inSlot: "reels_in_slot"
+        case .inlineCanvas: "reels_canvas"
+        }
+    }
+
+    /// The entry of exactly this delivery (a payload is a value: the same CEP campaign and presentation id).
+    private func entryOf(_ payload: CEPTriggerPayload) -> Entry? {
+        entries[entryKey(payload)].flatMap { sameDelivery($0.payload, payload) ? $0 : nil }
     }
 
     /// Drops the snapshot of `payload`'s entry, unless a newer showing of the same key has replaced it.
@@ -298,7 +349,11 @@ final class ReelsSurface: ObservableObject, CampaignSurface {
         }
         // Only the reel the open starts at can be a handover (a tile hands over its own reel).
         let kept = handedOver.flatMap { $0.index == index ? $0 : nil }
-        guard open(payload, campaign, config, startIndex: index, direct: false, handedOver: kept) else {
+        // The entry's click is owed to the open, and goes out once the layer has presented the player (``playerPresented(token:)``).
+        let click = entryOf(payload)?.displayStyle.map {
+            ReelsEvent.Opened(displayStyle: $0, reelId: config.reels.indices.contains(index) ? config.reels[index].id : nil, itemIndex: index + 1)
+        }
+        guard open(payload, campaign, config, startIndex: index, direct: false, handedOver: kept, opened: click) else {
             log.d("Reels not opened — a player is already open", campaign: payload.campaignKey)
             handedOver?.handover.release()
             return false
@@ -309,14 +364,16 @@ final class ReelsSurface: ObservableObject, CampaignSurface {
 
     private func open(
         _ payload: CEPTriggerPayload, _ campaign: CampaignModel, _ config: ReelsConfig, startIndex: Int,
-        direct: Bool, handedOver: ReelsHandedOver? = nil
+        direct: Bool, handedOver: ReelsHandedOver? = nil, opened: ReelsEvent.Opened? = nil
     ) -> Bool {
         guard player == nil else { return false }
         tokens += 1
+        let stats = entryOf(payload)?.stats
         let showing = ReelsPlayerShowing(
             token: tokens, payload: payload, campaign: campaign, config: config, startIndex: startIndex,
-            direct: direct, handedOver: handedOver)
+            direct: direct, handedOver: handedOver, stats: stats, opened: opened)
         player = showing
+        stats?.opened()
         if showing.holdsHandover { giveUpHandoverIfNotJoined(token: showing.token) }
         return true
     }
@@ -342,20 +399,113 @@ final class ReelsSurface: ObservableObject, CampaignSurface {
         }
     }
 
-    /// The player drew (the renderer's first appearance of it). Idempotent per open. For `direct` this is the
-    /// campaign's impression: its dwell clock starts, the show counts, and the CEP hears shown (which also answers
-    /// a live test and disarms the acceptance watchdog). A floating entry was impressed by its floater.
-    ///
-    /// I9 replaces the CEP-only stand-in below with `Experience Viewed` (`reels_direct`) under its own
-    /// first-impression rule and adds the player's opens for `floating`.
+    /// The layer has presented the player of open `token`: the entry's click (`reels_open`) goes out, once, for an open that
+    /// happened. The open returns before the layer presents (a refused present is `playerRefused`), so the click waits for this.
+    func playerPresented(token: Int64) {
+        guard let showing = player, showing.token == token, !showing.presentedReported else { return }
+        showing.presentedReported = true
+        if let click = showing.opened { sdk.events.toDigia(click, payload: showing.payload) }
+    }
+
+    /// The layer refused to present the player of open `token` (no screen to present from, a presenter mid-transition): the
+    /// refusal is logged with its cause, as a story's is, and the open ends as a cancel. It sent no click, and a `direct`
+    /// campaign is a render drop at once, not the acceptance watchdog's `timeout` 15 s later.
+    func playerRefused(token: Int64, cause: String) {
+        guard let showing = player, showing.token == token else { return }
+        log.w(
+            "Reels player not shown — \(cause)", campaign: showing.payload.campaignKey, stage: .render,
+            reason: TimelineReason.storyPresentFailed, extras: ["cause": cause])
+        if !showing.direct { showing.stats?.openRefused() }
+        close(showing, reason: .cancelled)
+        if showing.direct {
+            sdk.coordinator.drop(showing.payload, reason: .error, detail: "the reels player could not be presented (\(cause))")
+        }
+    }
+
+    /// The player drew (the renderer's first appearance of it). Idempotent per open. For `direct` this is the campaign's
+    /// impression (`Experience Viewed`, `reels_direct`): its dwell clock starts, the show counts, and the CEP hears shown (which
+    /// also answers a live test and disarms the acceptance watchdog). A floating entry was impressed by its floater
+    /// (``reportFloatingShown(_:)``), an inline one by its slot (``reportInlineShown(_:)``).
     func markPlayerShown(token: Int64) {
         guard let showing = player, showing.token == token, !showing.shownReported else { return }
         showing.shownReported = true
         guard showing.direct else { return }
-        let payload = showing.payload
-        sdk.surfaceContext.dwell.markViewed(payload.cepCampaignId)
-        sdk.surfaceContext.recordShow(campaignKey: payload.campaignKey, cepCampaignId: payload.cepCampaignId)
-        sdk.events.toCep(.impressed, payload: payload)
+        reportViewed(showing.payload, entry: entryOf(showing.payload))
+        // The no-snapshot fallback of ``reportViewed`` never marks the showing's own stats shown; its held events wait for this.
+        showing.stats?.markShown()
+    }
+
+    /// A floating reels entry's floater is on screen: `Experience Viewed` with `reels_floating`.
+    func reportFloatingShown(_ payload: CEPTriggerPayload) { reportViewed(payload, entry: entryOf(payload)) }
+
+    /// A reels inline entry rendered in its slot: `Experience Viewed` with `reels_in_slot` or `reels_canvas`, once per slot showing.
+    func reportInlineShown(_ payload: CEPTriggerPayload) {
+        guard let entry = entryOf(payload), sdk.events.claimFirstImpression(payload) else { return }
+        reportViewed(payload, entry: entry)
+    }
+
+    /// The slot key of `payload`'s inline entry (its snapshot), or nil when it is not an inline reels entry.
+    func inlineSlotKeyOf(_ payload: CEPTriggerPayload) -> String? {
+        switch reelsConfig(payload)?.entry {
+        case .inSlot(let key, _)?: key
+        case .inlineCanvas(let card)?: card.slotKey
+        default: nil
+        }
+    }
+
+    private func reportViewed(_ payload: CEPTriggerPayload, entry: Entry?) {
+        let config: ReelsConfig? = if case .reels(let config)? = entry?.campaign.config { config } else { nil }
+        guard let entry, let config, let style = entry.displayStyle else {
+            // No snapshot to describe the entry with: still the campaign's impression, with what the payload knows.
+            let fallback = reelsConfig(payload).map { Self.displayStyle(of: $0.entry) } ?? "reels_direct"
+            sdk.surfaceContext.impressed(
+                payload, campaignKey: payload.campaignKey, viewed: ReelsEvent.Viewed(displayStyle: fallback))
+            return
+        }
+        sdk.surfaceContext.impressed(
+            payload, campaignKey: payload.campaignKey,
+            viewed: ReelsEvent.Viewed(
+                displayStyle: style, itemTotal: config.reels.count, slotKey: inlineSlotKeyOf(payload),
+                screenName: sdk.surfaceContext.currentScreen))
+        // After the Viewed: what waited for the showing to display (a first reel that left before its frame) follows it.
+        entry.stats?.markShown()
+    }
+
+    /// The showing of `payload` ends with `reason` (the wire value): its visit ends, and the `Experience Dismissed` it owes comes
+    /// back, with the dwell `dwellMs` and the totals of every open; nil when the showing is not a reels entry or never displayed
+    /// (nothing is owed then).
+    func dismissedEvent(_ payload: CEPTriggerPayload, reason: String, dwellMs: Int64?) -> EngageAnalyticsEvent? {
+        guard let entry = entryOf(payload) else { return nil }
+        return dismissedOf(entry.stats, style: entry.displayStyle, reason: reason, dwellMs: dwellMs)
+    }
+
+    private func dismissedOf(_ stats: ReelsShowingStats?, style: String?, reason: String, dwellMs: Int64?) -> EngageAnalyticsEvent? {
+        guard let style, let totals = stats?.finish() else { return nil }
+        return ReelsEvent.Dismissed(
+            displayStyle: style, dismissReason: reason, dwellMs: dwellMs, reelsWatched: totals.reelsWatched,
+            totalWatchMs: totals.totalWatchMs, opens: totals.opens)
+    }
+
+    /// A tap on an overlay or chrome element of reel `page` in `showing`'s player. A tap whose every step is navigation is not a
+    /// click (O10). Any other is one `Step Clicked` with the first non-navigation step; the first one marked primary also
+    /// marks the CEP clicked, once for the showing.
+    func onPlayerAction(_ showing: ReelsPlayerShowing, page: Int, request: CampaignCanvasActionRequest) {
+        reportClick(showing.stats, variables: showing.variables, payload: showing.payload, page: page, request: request)
+    }
+
+    /// The one path of a click on a reels overlay or chrome element, in the full-screen player and in an `inSlot` player.
+    func reportClick(
+        _ stats: ReelsShowingStats?, variables: VariableContext?, payload: CEPTriggerPayload, page: Int,
+        request: CampaignCanvasActionRequest
+    ) {
+        guard let stats else { return }
+        let action = firstReelsClickAction(request.actions)?.resolved(with: variables)
+        let clicked = stats.click(
+            page: page, elementId: request.elementId, ctaLabel: request.label, isPrimary: request.isPrimary, action: action,
+            actionType: action?.analyticsType, actionUrl: action?.analyticsURL)
+        if clicked, request.isPrimary, stats.claimCepClick() {
+            sdk.events.clicked(payload: payload, elementId: request.elementId)
+        }
     }
 
     /// Closes the player of open `token` as `reason` (idempotent: back, the close button and an overlay
@@ -369,14 +519,23 @@ final class ReelsSurface: ObservableObject, CampaignSurface {
     private func close(_ showing: ReelsPlayerShowing, reason: DismissReason) {
         guard player === showing else { return }
         player = nil
-        guard showing.direct else { return }
+        guard showing.direct else {
+            // A floating or inline entry stays: only the visit in progress ends.
+            showing.stats?.playerClosed()
+            return
+        }
         let payload = showing.payload
-        // A player that never reported shown owes nothing: no CEP `Dismissed`, no dwell (a cancel, a supersede or a
-        // JS reload before the first draw settles as a drop, as a nudge's does). Digia's own `Experience Dismissed`
-        // (dwell, opens, reels watched) is I9's.
+        // A player that never reported shown owes nothing: no CEP `Dismissed`, no dwell, none of its step events (a cancel, a
+        // supersede or a JS reload before the first draw settles as a drop, as a nudge's does).
         if showing.shownReported {
-            _ = sdk.surfaceContext.dwell.consumeDwellMs(payload.cepCampaignId)
+            // From the showing itself, not the snapshot: a user change while the player is open has dropped the snapshot.
+            let dismissed = dismissedOf(
+                showing.stats, style: "reels_direct", reason: reason.value,
+                dwellMs: sdk.surfaceContext.dwell.consumeDwellMs(payload.cepCampaignId))
             sdk.events.toCep(.dismissed(reason: reason), payload: payload)
+            if let dismissed { sdk.events.toDigia(dismissed, payload: payload) }
+        } else {
+            _ = showing.stats?.finish()
         }
         forgetEntry(payload)
     }
@@ -388,9 +547,14 @@ final class ReelsSurface: ObservableObject, CampaignSurface {
         if let showing = player, sameDelivery(showing.payload, payload) { player = nil }
     }
 
-    /// The inline slot of `payload` was cleared: its snapshot goes, and its player with it. Every cleared slot comes
-    /// through here (the controller's removal hook): only a reels entry's own is this surface's to end.
-    func onInlineEnded(_ payload: CEPTriggerPayload) {
+    /// The inline slot of `payload` was cleared for `reason` (the CEP has its `Dismissed`): the entry's own `Experience Dismissed`
+    /// goes out if it displayed, then its snapshot goes, and its player with it. Every cleared slot comes through here (the
+    /// controller's removal hook): only a reels entry's own is this surface's to end.
+    func onInlineEnded(_ payload: CEPTriggerPayload, reason: DismissReason) {
+        guard entryOf(payload) != nil else { return }
+        let dismissed = dismissedEvent(
+            payload, reason: reason.value, dwellMs: sdk.surfaceContext.dwell.consumeDwellMs(payload.cepCampaignId))
+        if let dismissed { sdk.events.toDigia(dismissed, payload: payload) }
         onFloaterEnded(payload)
     }
 
