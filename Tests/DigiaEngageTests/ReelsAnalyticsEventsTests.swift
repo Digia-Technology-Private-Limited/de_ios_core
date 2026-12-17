@@ -257,6 +257,33 @@ extension DigiaEngageTests {
             #expect(names(events) == ["Digia Experience Viewed", "Digia Experience Dismissed"], "no reels_open, no step events")
         }
 
+        // Fails if the surface does not tell the entry's stats the layer refused (`playerRefused` calling `openRefused()`): the
+        // refused open's clock then stays, and `time_to_complete_ms` counts the wait before the open that really presented. The
+        // surface's stats run on the real clock, so the wait is real time.
+        @Test("a refused first open starts no completion clock: time_to_complete_ms counts from the open that presented")
+        func refusedOpenStartsNoClock() async throws {
+            let sdk = try await makeSdk([reelsJson("floating", count: 3)])
+            _ = deliver(sdk)
+            let active = try #require(sdk.floaterStoryOrchestrator.state)
+            sdk.floaterStoryOrchestrator.markVisible(token: active.token)
+
+            #expect(sdk.openReelsFromEntry(active.payload, index: 0))
+            let refused = try #require(sdk.reelsSurface.player)
+            sdk.reelsSurface.playerRefused(token: refused.token, cause: "presenter_transitioning")
+            try await Task.sleep(nanoseconds: 500_000_000)
+
+            #expect(sdk.openReelsFromEntry(active.payload, index: 0))
+            let open = try #require(sdk.reelsSurface.player)
+            sdk.reelsSurface.playerPresented(token: open.token)
+            let stats = try #require(open.stats)
+            for page in 0...2 { play(stats, page) }
+            sdk.floaterStoryOrchestrator.dismiss(.userClose)
+
+            let completed = try #require(try await wire(sdk).first { $0.name == "Digia Experience Completed" })
+            let elapsed = try #require(completed.int("time_to_complete_ms"))
+            #expect(elapsed < 300, "the clock of the refused open was kept: \(elapsed) ms")
+        }
+
         // Fails if a floating entry's events lose `reels_floating`, `reels_open` is sent before the layer presents, a player close
         // sends an Experience Dismissed (only the floater's end does, with the floater's own wire reason), the Step Dismissed of
         // the visit in progress is lost, or Completed is sent with a reel of the three never viewed.
