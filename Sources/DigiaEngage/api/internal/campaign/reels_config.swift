@@ -147,6 +147,9 @@ struct ReelsConfig: Equatable {
         }
         var player = parsePlayer(json["player"] as? [String: Any], campaignKey: campaignKey)
         player.playButton = CampaignCanvasPlayButton.parse(chrome: json["chrome"] as? [String: Any], designTokens: designTokens)
+        // A reels campaign was read: the link monitor starts now, seconds before any slot shows, so the first path (metered or not)
+        // is there when the first in-slot player decides whether to start by itself (D6; its first update comes after `start()`).
+        ReelsLinkSource.start()
         return .ok(ReelsConfig(
             entry: entry,
             player: player,

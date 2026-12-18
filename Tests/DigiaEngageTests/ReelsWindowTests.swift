@@ -128,4 +128,21 @@ struct ReelsWindowTests {
         #expect(ReelsLinkSource(flags: { (expensive: true, constrained: false) }).isMetered)
         #expect(players(plan(3, firstFrame: true, slow: reels.isSlow))[4] == .viewerNext)
     }
+
+    private struct FixedNetwork: SlowNetworkSource {
+        var isSlow: Bool
+        var isMetered = false
+    }
+
+    // Fails if the source a reels surface plans with by default is the engine's measuring one (`reelsSlowSource`, used by the
+    // full-screen player, its network poll and the slot): a slow warm would flip `isSlow` and give the neighbours' players back
+    // again (r1-08). An override (the stories' test hook) is still honoured.
+    @Test("a reels surface's own link source ignores a measured warm, and an override is honoured")
+    func surfacesPlanWithTheReelsLinkSource() {
+        let source = reelsSlowSource(override: nil)
+        source.noteWarm(bytes: 512 * 1024, elapsed: 3.5)
+        #expect(source is ReelsLinkSource)
+        #expect(!source.isSlow)
+        #expect(reelsSlowSource(override: FixedNetwork(isSlow: true)).isSlow)
+    }
 }

@@ -102,7 +102,7 @@ struct ReelsPlayer: View {
                 model.playerAppeared()
                 if embedded?.active == true { model.slotActivated() }
                 if embedded?.active ?? true {
-                    model.start(services: services, namespace: campaignKey, slow: slowOverride ?? ReelsLinkSource.shared)
+                    model.start(services: services, namespace: campaignKey, slow: reelsSlowSource(override: slowOverride))
                 }
             }
             .onDisappear { model.stop() }
@@ -113,7 +113,7 @@ struct ReelsPlayer: View {
                 model.setPlaybackAllowed(active)
                 if active {
                     model.slotActivated()
-                    model.start(services: services, namespace: campaignKey, slow: slowOverride ?? ReelsLinkSource.shared)
+                    model.start(services: services, namespace: campaignKey, slow: reelsSlowSource(override: slowOverride))
                 } else {
                     model.releasePlayers()
                 }

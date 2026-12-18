@@ -50,6 +50,8 @@ final class ReelsPlan {
                 if kind == .image, await MainActor.run(body: { ReelsImageNegativeCache.contains(url) }) { return 0 }
                 return await MediaPrefetch.warm(url, kind: kind, bytes: bytes, services: services)
             },
+            // Reels' own source ignores warm samples (``ReelsLinkSource``): the stories' shared source no longer hears the
+            // warms of the reels' plan, which it did before D21 P2 (a story viewer's slow decision is its own warms' now).
             onWarm: { [slow] bytes, elapsed in slow.noteWarm(bytes: bytes, elapsed: elapsed) }
         )
         driver.usesNegativeCache = true
