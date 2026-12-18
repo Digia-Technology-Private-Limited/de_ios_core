@@ -12,14 +12,25 @@ struct YamlDuration {
 struct YamlContract {
     let commands: [String: YamlCommandSpec]
 
+    /// Loads `file` and, when it sits next to it, `commands-reels.yaml`: the reels commands stay in that fragment
+    /// (they are not folded into `commands.yaml`, and Flutter, which reads `commands.yaml` only, gets no stubs).
+    /// Mirrors the Android `Contract.load`.
     static func load(from file: URL) throws -> YamlContract {
+        let fragment = file.deletingLastPathComponent().appendingPathComponent("commands-reels.yaml")
+        var commands: [String: YamlCommandSpec] = [:]
+        for source in [file] + (FileManager.default.fileExists(atPath: fragment.path) ? [fragment] : []) {
+            try readEntries(from: source, into: &commands)
+        }
+        return YamlContract(commands: commands)
+    }
+
+    private static func readEntries(from file: URL, into commands: inout [String: YamlCommandSpec]) throws {
         let source = try String(contentsOf: file, encoding: .utf8)
         guard let doc = try Yams.load(yaml: source) as? [String: Any],
               let list = doc["commands"] as? [[String: Any]]
         else {
-            throw YamlTestFailure("commands.yaml has no commands list", line: 1)
+            throw YamlTestFailure("\(file.lastPathComponent) has no commands list", line: 1)
         }
-        var commands: [String: YamlCommandSpec] = [:]
         for entry in list {
             guard let name = entry["name"] as? String else { continue }
             commands[name] = YamlCommandSpec(
@@ -28,7 +39,6 @@ struct YamlContract {
                 args: entry["args"] as? [String: String] ?? [:],
                 required: entry["required"] as? [String] ?? [])
         }
-        return YamlContract(commands: commands)
     }
 
     /// [step]'s arguments as a plain map, checked against its command's spec

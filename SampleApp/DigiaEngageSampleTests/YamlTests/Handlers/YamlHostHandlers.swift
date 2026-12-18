@@ -159,6 +159,10 @@ let yamlHostHandlers: [String: YamlHandler] = [
             line: world.step.line)
     }
     let frameInWindow = window.convert(frame, from: window.screen.coordinateSpace)
+    if let point = reelsRailTilePoint(key: key, index: index, slotFrame: frameInWindow, in: window) {
+        try TouchSynthesizer.tap(at: point, in: window)
+        return
+    }
     // A canvas story rail's card is tapped where the rail draws it: on a wide
     // window the canvas card is capped and centred, so the slot's top-left is
     // empty margin (as Android taps the rail's first card, not a slot offset).

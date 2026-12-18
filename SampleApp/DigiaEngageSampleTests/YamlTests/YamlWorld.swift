@@ -1751,6 +1751,8 @@ struct YamlHostHome: View {
             DigiaSlot(item.key) { EmptyView() }
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("slot:\(item.key)")
+                // The reels tests boot on an unmetered link and change it with `setLinkMetered`; nil for every other test.
+                .environment(\.storySlowNetwork, yamlReelsLinkOverride)
         } else {
             DigiaAnchor(anchorKey: item.key) {
                 // The app's own tap handler counts the taps that reach it (assertAnchorTapped).

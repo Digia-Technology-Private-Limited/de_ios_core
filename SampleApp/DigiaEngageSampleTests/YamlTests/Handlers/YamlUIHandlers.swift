@@ -20,9 +20,7 @@ let yamlUiHandlers: [String: YamlHandler] = [
     "inputText": inputText,
     "pickDate": pickDate,
     "assertDatePicker": assertDatePicker,
-    "back": unsupported(
-        "iOS has no system back gesture: an iOS nudge never closes from back. " +
-        "A file that needs it is iOS-specific by platform design."),
+    "back": yamlBack,
     "dismissStoryViewer": dismissStoryViewer,
     "assertGolden": assertGolden,
     "waitForAnimationToEnd": { world, _ in

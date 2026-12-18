@@ -299,9 +299,14 @@ func pipPlayerPool(_ loader: MediaResourceLoader) -> VideoPlayerPool {
 /// shows wraps `YamlFakeVideoPlayer`, so playback is deterministic and no
 /// real transport runs in a test process.
 func yamlVideoPlayerPool(_ loader: MediaResourceLoader) -> VideoPlayerPool {
+    // Each launch makes a new pool: the reels driver counts loads of a link from here (`assertVideoRequests`).
+    YamlReelsLoads.bootMark()
     let pool = VideoPlayerPool(
         maxPlayers: 3,
-        makeItem: { url in mediaVideoItem(for: url, loader: loader) },
+        makeItem: { url in
+            YamlReelsLoads.noteHanded(url.absoluteString)
+            return mediaVideoItem(for: url, loader: loader)
+        },
         releaseItem: { loader.cancelLoading(for: $0) },
         makePlayer: { DigiaVideoPlayer(player: YamlFakeVideoPlayer(item: $0)) })
     pool.observeMemoryPressure()
