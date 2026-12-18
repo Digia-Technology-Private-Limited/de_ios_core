@@ -181,7 +181,9 @@ struct ReelsPageRulesTests {
         var drag = ReelsScrubTracker()
         _ = drag.down(x: 100)
         #expect(drag.move(x: 150, width: 200, nowMs: 1_000) == [.seek(fraction: 0.75, first: true, last: false)])
-        #expect(drag.move(x: 160, width: 200, nowMs: 1_050).isEmpty, "inside the interval")
+        #expect(
+            drag.move(x: 160, width: 200, nowMs: 1_050) == [.move(fraction: 0.8)],
+            "inside the interval the handle still follows the finger, no seek")
         #expect(
             drag.move(x: 170, width: 200, nowMs: 1_100) == [.seek(fraction: 0.85, first: false, last: false)])
         #expect(
@@ -194,5 +196,51 @@ struct ReelsPageRulesTests {
         _ = cancelled.move(x: 90, width: 200, nowMs: 5)
         #expect(cancelled.cancel() == [.end], "a cancelled touch seeks nowhere and lets go")
         #expect(cancelled.up(x: 90, width: 200).isEmpty, "nothing after the end")
+    }
+
+    // Fails if a drag seeks on every raw move (the player is flooded), drops the moves between two seeks (the handle trails the
+    // finger by up to an interval), seeks again inside the interval, or reports a move before the slop. Replays a 5 ms move stream.
+    @Test("the handle follows every move while the seeks stay one per 100 ms")
+    func scrubFollowsEveryMove() {
+        var tracker = ReelsScrubTracker()
+        _ = tracker.down(x: 50)
+        var seeks: [Int64] = []
+        var moves = 0
+        var before = 0
+        for t in stride(from: Int64(0), through: 300, by: 5) {
+            let events = tracker.move(x: 50 + CGFloat(t) * 0.4, width: 400, nowMs: t)
+            if t < 20 { before += events.count }
+            for event in events {
+                switch event {
+                case .seek: seeks.append(t)
+                case .move: moves += 1
+                default: break
+                }
+            }
+        }
+        #expect(before == 0, "nothing before the slop (the first 20 ms)")
+        #expect(seeks == [20, 120, 220], "the first move past the slop, then one per interval")
+        #expect(moves == 54, "every other move only follows the finger")
+    }
+
+    // Fails if the shown playhead runs on past the duration, runs ahead while the player does not advance, runs ahead of the poll by
+    // more than twice the poll interval (a stalled poll), goes below 0, follows a clock that went back, or traps on odd input.
+    @Test("the displayed playhead moves on between polls but never past the duration or the cap")
+    func displayPosition() {
+        let poll = Int64(reelsProgressPollMs)
+        #expect(displayPositionMs(lastPollMs: 5_000, lastPollAtMs: 1_000, nowMs: 1_040, durationMs: 20_000, playing: true, pollIntervalMs: poll) == 5_040)
+        #expect(
+            displayPositionMs(lastPollMs: 5_000, lastPollAtMs: 1_000, nowMs: 9_000, durationMs: 20_000, playing: true, pollIntervalMs: poll) == 5_000 + 2 * poll,
+            "a stalled poll runs ahead by two intervals at most")
+        #expect(displayPositionMs(lastPollMs: 19_950, lastPollAtMs: 1_000, nowMs: 1_190, durationMs: 20_000, playing: true, pollIntervalMs: poll) == 20_000)
+        #expect(displayPositionMs(lastPollMs: 20_300, lastPollAtMs: 1_000, nowMs: 1_010, durationMs: 20_000, playing: true, pollIntervalMs: poll) == 20_000)
+        #expect(displayPositionMs(lastPollMs: 5_000, lastPollAtMs: 1_000, nowMs: 1_090, durationMs: 20_000, playing: false, pollIntervalMs: poll) == 5_000)
+        #expect(displayPositionMs(lastPollMs: 5_000, lastPollAtMs: 1_000, nowMs: 900, durationMs: 20_000, playing: true, pollIntervalMs: poll) == 5_000, "a clock that went back adds nothing")
+        #expect(displayPositionMs(lastPollMs: -40, lastPollAtMs: 1_000, nowMs: 1_000, durationMs: 20_000, playing: false, pollIntervalMs: poll) == 0)
+        #expect(displayPositionMs(lastPollMs: 5_000, lastPollAtMs: 1_000, nowMs: 1_090, durationMs: nil, playing: true, pollIntervalMs: poll) == 5_000)
+        #expect(displayPositionMs(lastPollMs: 5_000, lastPollAtMs: 1_000, nowMs: 1_090, durationMs: 0, playing: true, pollIntervalMs: poll) == 5_000)
+        #expect(displayPositionMs(lastPollMs: 5_000, lastPollAtMs: 1_000, nowMs: 1_090, durationMs: -5, playing: true, pollIntervalMs: poll) == 5_000)
+        #expect(displayPositionMs(lastPollMs: 5_000, lastPollAtMs: Int64.max, nowMs: Int64.min, durationMs: 20_000, playing: true, pollIntervalMs: poll) == 5_000, "an overflowing clock difference adds nothing")
+        #expect(displayPositionMs(lastPollMs: Int64.max, lastPollAtMs: 0, nowMs: Int64.max, durationMs: Int64.max, playing: true, pollIntervalMs: Int64.max) == Int64.max)
     }
 }

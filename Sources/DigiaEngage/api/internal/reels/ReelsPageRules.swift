@@ -98,6 +98,23 @@ func seekDue(lastSeekAtMs: Int64?, nowMs: Int64) -> Bool {
     return nowMs - lastSeekAtMs >= reelsSeekIntervalMs
 }
 
+/// The playhead to draw (display only: the accumulators read the polled position): the last poll plus the time since it while
+/// the player advances, so the bar moves smoothly between two polls (D21). It never passes `durationMs`, never runs ahead of
+/// the poll by more than twice `pollIntervalMs` (a stalled poll must not carry the bar on), stands still while the player
+/// does not advance (paused, buffering, seeking) and adds nothing for a clock that went back. A duration of 0 or less (or none)
+/// leaves the poll as it is (floored at 0).
+func displayPositionMs(
+    lastPollMs: Int64, lastPollAtMs: Int64, nowMs: Int64, durationMs: Int64?, playing: Bool, pollIntervalMs: Int64
+) -> Int64 {
+    let base = max(lastPollMs, 0)
+    guard let durationMs, durationMs > 0 else { return base }
+    let held = min(base, durationMs)
+    guard playing, pollIntervalMs > 0, pollIntervalMs < Int64.max / 4 else { return held }
+    let (elapsed, overflow) = nowMs.subtractingReportingOverflow(lastPollAtMs)
+    let ahead = overflow ? 0 : min(max(elapsed, 0), 2 * pollIntervalMs)
+    return ahead >= durationMs - held ? durationMs : held + ahead
+}
+
 /// The part of the bar a touch at `x` (of `width`) points at, 0...1; a bar with no width reads 0.
 func seekFraction(x: CGFloat, width: CGFloat) -> CGFloat {
     guard width > 0, x.isFinite, width.isFinite else { return 0 }
@@ -125,6 +142,9 @@ struct ReelsScrubTracker {
     enum Event: Equatable {
         /// The finger is on the bar (the handle shows) or left it.
         case touch(Bool)
+        /// The finger moved along the bar and no seek is due: only the handle and the fill follow it (D21), so they track
+        /// every move while the seeks stay one per ``reelsSeekIntervalMs``.
+        case move(fraction: CGFloat)
         /// Seek to the part of the bar under the finger. `first` starts the hold (the reel pauses); `last` ends the drag.
         case seek(fraction: CGFloat, first: Bool, last: Bool)
         /// The touch is over: whatever it held is let go.
@@ -153,7 +173,7 @@ struct ReelsScrubTracker {
             lastSeekAtMs = nowMs
             return [.seek(fraction: fraction, first: true, last: false)]
         }
-        guard seekDue(lastSeekAtMs: lastSeekAtMs, nowMs: nowMs) else { return [] }
+        guard seekDue(lastSeekAtMs: lastSeekAtMs, nowMs: nowMs) else { return [.move(fraction: fraction)] }
         lastSeekAtMs = nowMs
         return [.seek(fraction: fraction, first: false, last: false)]
     }

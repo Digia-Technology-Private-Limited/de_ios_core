@@ -216,6 +216,8 @@ struct ReelsVideoPage: View {
             switch event {
             case let .touch(touching):
                 progress.touching = touching
+            case let .move(fraction):
+                progress.scrubFraction = fraction
             case let .seek(fraction, first, last):
                 if first { gate.scrub(true) }
                 progress.scrubFraction = last ? nil : fraction
@@ -223,7 +225,8 @@ struct ReelsVideoPage: View {
                 // Before the player's own seek, so it is no loop and no watch jump (I9).
                 callbacks.onSeek()
                 services.videoPool.heldPlayer(for: input.playerKey)?.seek(toMillis: target)
-                progress.positionMs = target
+                // The bar shows the target until the playhead catches up: no snap-back, no run-ahead while the seek lands.
+                progress.sample(positionMs: target, advancing: false)
                 callbacks.onProgress(target, durationMs)
                 if last { gate.scrub(false) }
             case .end:
@@ -248,13 +251,15 @@ struct ReelsVideoPage: View {
     /// report hold its last position and nothing ticks for nothing. The first frame restarts the read: a reel paused
     /// before it was ready had no duration yet. A seek on a paused reel moves the bar and reports by itself (``handle(_:)``).
     private func poll(playingNow: Bool) async {
-        guard input.mountsPlayer, input.isSettled else { return }
+        guard input.mountsPlayer, input.isSettled else { return progress.holdStill() }
         while !Task.isCancelled {
             if let player = services.videoPool.heldPlayer(for: input.playerKey) {
                 let duration = player.durationMs
-                progress.positionMs = player.positionMs
+                progress.sample(positionMs: player.positionMs, advancing: playingNow && player.avPlayer.timeControlStatus == .playing)
                 if durationMs != duration { durationMs = duration }
                 callbacks.onProgress(player.positionMs, duration)
+            } else {
+                progress.holdStill()
             }
             guard playingNow else { return }
             try? await Task.sleep(nanoseconds: reelsProgressPollMs * 1_000_000)

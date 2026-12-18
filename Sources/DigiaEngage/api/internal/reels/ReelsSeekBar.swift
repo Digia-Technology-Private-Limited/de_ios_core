@@ -14,6 +14,22 @@ final class ReelsProgress: ObservableObject {
     @Published var scrubFraction: CGFloat?
     /// A finger is on the bar: the handle shows.
     @Published var touching = false
+    /// When ``positionMs`` was read, on ``reelsUptimeMs()``'s clock, and whether the player was advancing then: what the bar's
+    /// per-frame display position carries on from (D21). Display only: the poll's own value is what the accumulators hear.
+    private(set) var sampledAtMs: Int64 = 0
+    @Published private(set) var advancing = false
+
+    /// The poll read the playhead at `position`; `advancing` is whether the player was playing (not paused, buffering or seeking).
+    func sample(positionMs position: Int64, advancing: Bool, atMs: Int64 = reelsUptimeMs()) {
+        sampledAtMs = atMs
+        self.advancing = advancing
+        positionMs = position
+    }
+
+    /// The reel does not play here (paused, covered, not the settled page, no player): the bar's frame clock stops.
+    func holdStill() {
+        if advancing { advancing = false }
+    }
 }
 
 /// The thin bar at the bottom of the page (D11): the played part, and a handle while it is touched. Touching it shows the
@@ -30,27 +46,42 @@ struct ReelsSeekBar: View {
     /// VoiceOver's increment/decrement: seek to this part of the reel, as a first-and-last seek.
     let onAdjust: (CGFloat) -> Void
 
+    /// The polled position, for VoiceOver and the adjust steps.
     private var fraction: CGFloat {
         progress.scrubFraction ?? playedFraction(positionMs: progress.positionMs, durationMs: durationMs)
+    }
+
+    /// What the bar draws at `nowMs`: the finger while it drags, else the playhead carried on between two polls.
+    private func shownFraction(at nowMs: Int64) -> CGFloat {
+        if let scrub = progress.scrubFraction { return scrub }
+        let shown = displayPositionMs(
+            lastPollMs: progress.positionMs, lastPollAtMs: progress.sampledAtMs, nowMs: nowMs, durationMs: durationMs,
+            playing: progress.advancing, pollIntervalMs: Int64(reelsProgressPollMs))
+        return playedFraction(positionMs: shown, durationMs: durationMs)
     }
 
     var body: some View {
         let track: CGFloat = progress.touching ? 4 : 2
         let handle: CGFloat = 12
         ZStack(alignment: .bottomLeading) {
-            GeometryReader { proxy in
-                ZStack(alignment: .leading) {
-                    Rectangle().fill(Color.white.opacity(0.3)).frame(height: track)
-                    Rectangle().fill(Color.white).frame(width: proxy.size.width * fraction, height: track)
-                    if progress.touching {
-                        Circle().fill(Color.white).frame(width: handle, height: handle)
-                            .offset(x: proxy.size.width * fraction - handle / 2)
-                            .accessibilityIdentifier("ReelSeekHandle")
+            // A frame clock only while the playhead advances and no finger holds the bar: the redraw is this bar's alone, so
+            // the page never re-renders per frame (D21).
+            TimelineView(.animation(paused: !progress.advancing || progress.scrubFraction != nil)) { _ in
+                let shown = shownFraction(at: reelsUptimeMs())
+                GeometryReader { proxy in
+                    ZStack(alignment: .leading) {
+                        Rectangle().fill(Color.white.opacity(0.3)).frame(height: track)
+                        Rectangle().fill(Color.white).frame(width: proxy.size.width * shown, height: track)
+                        if progress.touching {
+                            Circle().fill(Color.white).frame(width: handle, height: handle)
+                                .offset(x: proxy.size.width * shown - handle / 2)
+                                .accessibilityIdentifier("ReelSeekHandle")
+                        }
                     }
+                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottomLeading)
+                    // The handle is centred on the track.
+                    .offset(y: progress.touching ? (handle - track) / 2 : 0)
                 }
-                .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottomLeading)
-                // The handle is centred on the track.
-                .offset(y: progress.touching ? (handle - track) / 2 : 0)
             }
             .allowsHitTesting(false)
             ReelsSeekTouchLayer(onEvents: onEvents)
