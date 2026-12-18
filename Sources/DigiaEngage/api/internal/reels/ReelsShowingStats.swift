@@ -75,7 +75,14 @@ struct ReelsShowingTotals: Equatable {
 /// activation; if that ever changes, the clock falls back to the later of the first composition and `markShown`.
 ///
 /// **Watch time** runs only while the reel is playing (not held by a tap, a long press or a scrub, not in the background, not
-/// covered, not a page the pager is leaving) and its first frame is on screen. **A loop** is the playhead wrapping from the end
+/// covered, not a page the pager is leaving) and its first frame is on screen.
+///
+/// **`max_percent`** of a visit is the furthest point the reel's playhead reached in the visit, *including the point the visit started
+/// from*: a reel resumed at 3 s of 10 (D21b) reports 30 at its first read, not 0, and a loop reel resumed at 9.9 s of 10 reports 100
+/// and `loops` 1 once it wraps, 0.1 s later. It is a position, not a time watched (`watch_ms` is that); a scrub back does not lower
+/// it, and an unknown length omits it.
+///
+/// **A loop** is the playhead wrapping from the end
 /// back to the start while the reel plays: a drop of at least half the length with no seek, from a read within
 /// ``reelsLoopEndToleranceMs`` of the end, so a backward scrub and a restart from the middle are no loop; a wrap sets `max_percent`
 /// to 100.

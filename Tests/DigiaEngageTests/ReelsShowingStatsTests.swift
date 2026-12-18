@@ -99,24 +99,42 @@ final class ReelsShowingStatsTests {
         #expect(dismissals.first?.loops == 0)
     }
 
-    // Fails if a visit's loop or max percent carry over from the reel's earlier visit (`Visit` is per visit, D21b rule 5): a reel
-    // left at its end under `loop` and come back to, or one resumed mid-reel, must count its own visit, with no loop from the
-    // jump between the two visits' reads.
-    @Test("a resumed visit is its own: no loop from the earlier visit's last read, and its own max percent")
-    func resumedVisitIsItsOwn() {
+    // Fails if a visit's loop or max percent carry over from the reel's earlier visit (`Visit` is per visit, D21b rule 5), in the
+    // sequence D21b produces: a reel that ended is left at its very end and comes back at 0, so the new visit's first read (40 ms)
+    // must not pair with the earlier visit's last read (9 950 ms) as a wrap.
+    @Test("a visit of a reel that ended and starts again is its own: no loop from the earlier visit's last read")
+    func startedAgainVisitIsItsOwn() {
         let s = stats()
         play(s, 0)
-        s.onProgress(0, positionMs: 9_950, durationMs: 10_000)  // left at the very end of a loop
+        s.onProgress(0, positionMs: 9_950, durationMs: 10_000)
         s.onVisit(1)
         s.onProgress(1, positionMs: 1_000, durationMs: 10_000)
         play(s, 0)
-        s.onProgress(0, positionMs: 3_000, durationMs: 10_000)  // the second visit's first read: mid-reel, not a wrap
-        s.onProgress(0, positionMs: 4_000, durationMs: 10_000)
+        s.onProgress(0, positionMs: 40, durationMs: 10_000)
+        s.onProgress(0, positionMs: 1_000, durationMs: 10_000)
         s.onVisit(1)
 
         #expect(dismissals[0].loops == 0 && dismissals[0].maxPercent == 99)
-        #expect(dismissals[2].loops == 0, "the resumed visit counts no loop")
-        #expect(dismissals[2].maxPercent == 40, "its max percent is its own, not the first visit's 99")
+        #expect(dismissals[2].loops == 0, "the second visit counts no loop")
+        #expect(dismissals[2].maxPercent == 10, "its max percent is its own, not the first visit's 99")
+    }
+
+    // Pins the rule the docs state (r1-06): a visit's `max_percent` includes the point the visit started from. A reel resumed at 3 s
+    // of 10 reports 30 at its first read, and a loop reel resumed at 9.9 s of 10 reports loops 1 and max_percent 100 after the 0.1 s
+    // it takes to wrap. Fails if the first read of a visit stops counting for `max_percent`.
+    @Test("a resumed visit's max percent includes the point it started from, and a loop reel resumed near its end wraps at once")
+    func resumedVisitIncludesItsStart() {
+        let s = stats()
+        play(s, 0)
+        s.onProgress(0, positionMs: 3_000, durationMs: 10_000)  // the visit's first read is where it resumed
+        s.onVisit(1)
+        play(s, 0)
+        s.onProgress(0, positionMs: 9_900, durationMs: 10_000)  // a loop reel resumed 0.1 s before its end
+        s.onProgress(0, positionMs: 100, durationMs: 10_000)  // and wrapped, with no seek
+        s.onVisit(1)
+
+        #expect(dismissals[0].maxPercent == 30)
+        #expect(dismissals[2].loops == 1 && dismissals[2].maxPercent == 100)
     }
 
     // Fails if a looping reel watched to its end does not read 100: the poll never reads the last 100 ms before the wrap.
