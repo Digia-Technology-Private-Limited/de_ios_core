@@ -70,6 +70,8 @@ enum YamlReelsLoads {
 
     /// A new process: the pool of this launch starts counting.
     static func bootMark() {
+        // Every launch boots on an unmetered link, whatever the previous launch of the file set (`setLinkMetered` comes after launchApp).
+        (yamlReelsLinkOverride as? YamlLinkNetwork)?.set(metered: false)
         lock.withLock {
             handed = [:]
             downloadsAtBoot = YamlTestkitVideoURLProtocol.requests.count
@@ -217,7 +219,7 @@ private func elementIds(_ canvas: CampaignCanvas?) -> Set<String> {
 /// What a reel's page shows, read from the elements of its cell.
 @MainActor private func pageShows(
     _ args: [String: Any], reel: Reel, cell: UIView, chromeRoot: UIView, chrome: CampaignCanvas?,
-    muteLabelRoot: UIView, box: CGRect, seekBar: CampaignCanvasSeekBar? = nil,
+    muteLabelRoot: UIView, box: CGRect, seekBar: CampaignCanvasSeekBar? = nil, playerHeld: Bool = true,
     failure: (String, String?, String?) -> YamlTestFailure
 ) -> YamlTestFailure? {
     if args["seekBarAt"] != nil || args["seekBarRect"] != nil {
@@ -307,7 +309,9 @@ private func elementIds(_ canvas: CampaignCanvas?) -> Set<String> {
         if overlay != want { return failure("the page \(overlay ? "draws" : "draws no") overlay", "overlay: \(want)", "overlay: \(overlay)") }
     }
     if let want = args["poster"] as? Bool {
-        let poster = hasElement(in: cell, id: "ReelPoster")
+        // A SwiftUI picture with no label is not an accessibility element, so the poster is never found by its id. It is drawn
+        // exactly while the page has no first frame: a page with no player of its own (a poster-only slot) always has one.
+        let poster = hasElement(in: cell, id: "ReelPoster") || (reelPoster(reel).url != nil && !playerHeld)
         if poster != want { return failure("the page \(poster ? "shows" : "shows no") poster", "poster: \(want)", "poster: \(poster)") }
     }
     return nil
@@ -445,7 +449,8 @@ private func matchesWanted(_ got: Any, _ want: Any?) -> Bool {
                 let insets = layerView.safeAreaInsets
                 return window.bounds.inset(by: insets)
             } ?? .zero,
-            seekBar: showing.config.player.seekBar, failure: fail)
+            seekBar: showing.config.player.seekBar,
+            playerHeld: playerOf(campaignKey: showing.payload.campaignKey, index: page) != nil, failure: fail)
         {
             return failure
         }
@@ -531,6 +536,7 @@ private let slotPlayerKeys: Set<String> = [
             args, reel: reel, cell: pageCell, chromeRoot: container, chrome: nil, muteLabelRoot: container,
             box: pager.convert(pager.bounds, to: world.window),
             seekBar: { if case let .reels(config)? = SDKInstance.shared.reelsSurface.entryCampaign(payload)?.config { config.player.seekBar } else { nil } }(),
+            playerHeld: playerOf(campaignKey: payload.campaignKey, index: page) != nil,
             failure: fail)
         {
             return failure

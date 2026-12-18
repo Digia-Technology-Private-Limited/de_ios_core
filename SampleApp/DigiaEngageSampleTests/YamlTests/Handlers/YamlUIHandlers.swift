@@ -883,6 +883,14 @@ private func pointOnScreen(_ point: String, in window: UIWindow) throws -> CGPoi
     // floater `FloaterMediaView`) do not read `canvasLottieRuntime`: they play on
     // wall-clock time, so pin every Lottie to its mid-frame before each capture,
     // mirroring `PipGoldenTests.holdLottie`.
+    // A reels page fades its play button in over 0.15 s (a transition driven by main-actor work): the settle's 30 ms drain lands
+    // part way through it and the button's pixels differ run to run (0.985-0.9999 against the golden). Reels files wait for
+    // the fade first, so no test needs a sleep. Other suites' goldens are recorded on the fast path and stay on it.
+    if yamlReelsLinkOverride != nil {
+        // Awaited, not drained: main-actor work (SwiftUI's update of the page) cannot run inside a drain of this main-actor step.
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        await world.settle()
+    }
     holdYamlLottie(in: window)
     var image = ComponentTestHost.renderImage(of: window)
     if world.isSplashTest { image = splashGoldenImage(world, host: window, settled: false) }
