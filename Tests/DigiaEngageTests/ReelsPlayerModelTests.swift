@@ -210,29 +210,30 @@ struct ReelsPlayerModelTests {
         #expect(resumes(1) == false, "a page that was left owes no remount resume: its place is the session's memory (D21b)")
     }
 
-    // Fails if a tap on a slot that was not playing toggles the sound (`ReelsPlayerModel.slotTap`, D16i-r1-02): a tap on a
-    // visible slot without the turn, or on a started one under half visible, only asks for the turn; the sound stays as it was.
-    @Test("a tap toggles the sound only on a slot that was playing; the first tap on a metered slot unmutes")
-    func slotTapTogglesTheSoundOnlyWhenPlaying() {
+    // Fails if a tap on a slot that was not playing pauses it (`ReelsPlayerModel.slotTap`, D21: the tap only asks for the turn),
+    // if a tap on a playing one stops asking the page to pause, if any tap changes the sound again (Q2: the sound is the mute
+    // button's), or if the first tap on a metered slot stops starting it with sound (D6, D16).
+    @Test("a tap pauses or resumes only a slot that was playing and never touches the sound; the first tap on a metered slot unmutes")
+    func slotTapPausesOnlyWhenPlaying() {
         let model = handoverModel(start: 0, handedOver: nil)
         var playing = false
         model.setEmbedded(started: true, tap: { playing })
         let muted = model.session.muted
-        model.slotTap()
-        #expect(model.session.muted == muted, "not playing: the tap only asks for the turn")
+        #expect(model.slotTap() == false, "not playing: the tap only asks for the turn")
+        #expect(model.session.muted == muted)
         playing = true
-        model.slotTap()
-        #expect(model.session.muted == !muted, "playing: the tap toggles the sound")
+        #expect(model.slotTap() == true, "playing: the page pauses or resumes")
+        #expect(model.session.muted == muted, "the sound stays")
         model.session.chooseMuted(true)
         model.setEmbedded(started: false, tap: { false })
-        model.slotTap()
-        #expect(model.session.muted == false, "the first tap on a metered slot plays with sound")
+        #expect(model.slotTap() == false, "the first tap on a metered slot only starts it")
+        #expect(model.session.muted == false, "and plays with sound")
     }
 
-    // Fails if a tap on an image toggles or sets the sound (D17: an image has no sound; the mute stays for the next video), or
-    // if it stops taking the turn.
-    @Test("a tap on a slot showing an image takes the turn and leaves the sound alone, on a playing and a metered slot")
-    func slotTapOnAnImageLeavesTheSound() {
+    // Fails if a tap on an image sets the sound (D17: an image has no sound; the mute stays for the next video), stops taking the
+    // turn, or stops letting an image pause (D21).
+    @Test("a tap on a slot showing an image takes the turn, leaves the sound alone and pauses the playing image")
+    func slotTapOnAnImage() {
         MediaOrigin.install()
         defer { MediaOrigin.end() }
         let reels = [
@@ -243,17 +244,13 @@ struct ReelsPlayerModelTests {
             reels: reels, startIndex: 0, config: ReelsPlayerConfig(), lowClass: false, host: ReelsPlayerHost(), embedded: true)
         var tookTurn = 0
         model.setEmbedded(started: true, tap: { tookTurn += 1; return true })
-        model.slotTap()
+        #expect(model.slotTap() == true, "a playing image pauses")
         #expect(tookTurn == 1, "the tap still takes the turn")
         #expect(model.session.muted, "an image: the sound stays")
         model.setEmbedded(started: false, tap: { tookTurn += 1; return false })
-        model.slotTap()
+        #expect(model.slotTap() == false)
         #expect(tookTurn == 2)
         #expect(model.session.muted, "the first tap on a metered slot starts the image without unmuting")
-        model.pagerSettled(1)
-        model.setEmbedded(started: true, tap: { true })
-        model.slotTap()
-        #expect(!model.session.muted, "the next video toggles as before")
     }
 
     // Fails if the slot's remount does not carry the playhead the page last reported (`ReelsPlayerModel.playhead`, D16a-r2-01),

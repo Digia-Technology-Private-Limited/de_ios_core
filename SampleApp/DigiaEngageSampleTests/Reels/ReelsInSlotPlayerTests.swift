@@ -8,7 +8,7 @@ import UIKit
 
 extension HostedUITests {
 /// The `inSlot` reels player inside real host screens, through real touches (reels plan R41, D16; port of Android
-/// `ReelsInSlotPlayerTest`): a swipe in the slot changes reels, a tap toggles the sound, the drag passes to the host at the
+/// `ReelsInSlotPlayerTest`): a swipe in the slot changes reels, a tap pauses and resumes, the drag passes to the host at the
 /// first and last reel, a horizontal drag and a drag outside the slot are the host's, the seek bar's drag is its own, and an idle
 /// slot gives its players back and resumes where it was. Hosts: a SwiftUI `ScrollView`, a UIKit `UIScrollView` and a horizontal
 /// paging scroll view. Never a full-screen player.
@@ -226,10 +226,11 @@ struct ReelsInSlotPlayerTests {
 
     // MARK: Sound, start and overlay
 
-    // Fails if a tap does not toggle the sound (`ReelsPlayerModel.slotTap`), or the slot does not start muted although the
-    // campaign says `startMuted: false` (`ReelsInSlotPlayer`'s forced config).
-    @Test("a tap toggles the sound; the slot starts muted whatever the campaign says")
-    func tapTogglesTheSound() async throws {
+    // Fails if a tap on a playing slot stops pausing and resuming it (`ReelsPlayerModel.slotTap`, D21), or starts changing the
+    // sound again (it is the mute button's), or the slot does not start muted although the campaign says `startMuted: false`
+    // (`ReelsInSlotPlayer`'s forced config).
+    @Test("a tap pauses and resumes and leaves the sound; the slot starts muted whatever the campaign says")
+    func tapPausesAndResumes() async throws {
         let rig = try await start(.plain, startMuted: false)
         defer { rig.tearDown() }
         try await playing(rig)
@@ -237,9 +238,11 @@ struct ReelsInSlotPlayerTests {
         #expect(player.avPlayer.isMuted, "starts muted")
 
         try TouchSynthesizer.tap(at: slotCentre(rig), in: rig.window)
-        try await wait(rig, "unmuted") { !player.avPlayer.isMuted }
+        try await wait(rig, "paused") { !player.isPlaying }
+        #expect(player.avPlayer.isMuted, "the tap leaves the sound")
         try TouchSynthesizer.tap(at: slotCentre(rig), in: rig.window)
-        try await wait(rig, "muted again") { player.avPlayer.isMuted }
+        try await wait(rig, "playing again") { player.isPlaying }
+        #expect(player.avPlayer.isMuted, "still muted")
         #expect(rig.surface.player == nil, "a tap never opens a full-screen player")
     }
 
@@ -443,7 +446,11 @@ struct ReelsInSlotPlayerTests {
         try drag(rig, from: slotCentre(rig), dy: -300)
         try await wait(rig, "reel 2 is the page") { page(try! pager(rig)) == 1 }
         try await wait(rig, "reel 2 plays") { (rig.player(1)?.positionMs ?? 0) > 500 }
-        try TouchSynthesizer.tap(at: slotCentre(rig), in: rig.window)
+        // The sound is the SDK mute button's now (D21: a tap on the slot pauses). NOTE: with the sound set by the button this test
+        // fails on 5eabcfcf too (the redelivered showing never plays): reported as a finding, left red.
+        let mute = try #require(rig.harness.element(text: "Unmute reels"))
+        let muteFrame = rig.window.convert(mute.accessibilityFrame, from: rig.window.screen.coordinateSpace)
+        try TouchSynthesizer.tap(at: CGPoint(x: muteFrame.midX, y: muteFrame.midY), in: rig.window)
         try await wait(rig, "the sound is on") { rig.player(1)?.avPlayer.isMuted == false }
 
         let current = try #require(rig.sdk.inlineController.getCampaign(ReelsInlineHostedRig.slotKey))

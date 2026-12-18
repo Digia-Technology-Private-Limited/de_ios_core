@@ -38,7 +38,9 @@ final class ReelsPlayerModel: ObservableObject {
     let state: ReelsPlayerState
     /// The campaign's `player.showSeekBar`.
     let showSeekBar: Bool
-    /// The `inSlot` player (D16): a slot, not a screen. Its tap toggles the sound and its plan runs only while it is active.
+    /// The campaign's `digia/playButton` (D21).
+    let playButton: CampaignCanvasPlayButton
+    /// The `inSlot` player (D16): a slot, not a screen. Its tap pauses and resumes and its plan runs only while it is active.
     let embedded: Bool
     private var embeddedStarted = true
     private var embeddedTap: () -> Bool = { false }
@@ -79,6 +81,7 @@ final class ReelsPlayerModel: ObservableObject {
         self.host = host
         observer = host.observer
         showSeekBar = config.showSeekBar
+        playButton = config.playButton
         session = ReelsSession(count: reels.count, startIndex: startIndex, config: config)
         state = ReelsPlayerState(anchor: session.index)
         readiness = ReelsNeighbourReadyTracker(startPage: session.index)
@@ -125,18 +128,20 @@ final class ReelsPlayerModel: ObservableObject {
         embeddedTap = tap
     }
 
-    /// A tap on the slot: the first one on a metered link starts the reel with sound; one on a slot that is playing toggles the
-    /// sound; one on a visible slot that does not hold the turn only asks for it (the sound stays as it was). An image has no
-    /// sound (D17): a tap on it starts it or takes the turn as above and otherwise does nothing; the mute stays for the next video.
-    func slotTap() {
+    /// A tap on the slot: the first one on a metered link starts the reel with sound (an image has none, D17); one on a visible slot
+    /// that does not hold the turn only asks for it; any other pauses or resumes the page (D21), which the answer says (true). The
+    /// sound is the slot's mute button's.
+    @discardableResult
+    func slotTap() -> Bool {
         let started = embeddedStarted
         let wasPlaying = embeddedTap()
-        guard !(reels.indices.contains(session.index) && reels[session.index].isImage) else { return }
-        if !started {
-            session.chooseMuted(false)
-        } else if wasPlaying {
-            session.chooseMuted(!session.muted)
+        guard started else {
+            // An image has no sound (D17): it starts without unmuting.
+            if !(reels.indices.contains(session.index) && reels[session.index].isImage) { session.chooseMuted(false) }
+            return false
         }
+        // A slot that was not playing only asked for the turn; otherwise the page pauses or resumes (D21).
+        return wasPlaying
     }
 
     /// The slot went idle (scrolled below half, covered, another slot has the turn): every player is given back and its
@@ -183,7 +188,8 @@ final class ReelsPlayerModel: ObservableObject {
         ReelsPageEnv(
             showSeekBar: showSeekBar,
             onAction: { [weak self] page, request in self?.runPageAction(page, request, fromChrome: false) },
-            embedded: embedded, onTap: { [weak self] in self?.slotTap() })
+            embedded: embedded, onTap: { [weak self] in self?.slotTap() ?? false },
+            playButton: playButton)
     }
 
     /// Gives every hold back (the player closed).

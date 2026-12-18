@@ -217,8 +217,31 @@ private func elementIds(_ canvas: CampaignCanvas?) -> Set<String> {
 /// What a reel's page shows, read from the elements of its cell.
 @MainActor private func pageShows(
     _ args: [String: Any], reel: Reel, cell: UIView, chromeRoot: UIView, chrome: CampaignCanvas?,
-    muteLabelRoot: UIView, failure: (String, String?, String?) -> YamlTestFailure
+    muteLabelRoot: UIView, box: CGRect, failure: (String, String?, String?) -> YamlTestFailure
 ) -> YamlTestFailure? {
+    if let want = args["userPaused"] as? Bool {
+        // The page's tap control says "Play" exactly while the person's tap has paused it (the gate's `tapPaused`).
+        let paused = hasLabel(in: cell, ["Play"])
+        if paused != want { return failure("the page \(paused ? "is" : "is not") paused by the user", "userPaused: \(want)", "userPaused: \(paused)") }
+    }
+    if let want = args["playButton"] as? Bool {
+        let drawn = hasElement(in: cell, id: "ReelPlayButton")
+        if drawn != want { return failure("the page \(drawn ? "draws" : "draws no") play button", "playButton: \(want)", "playButton: \(drawn)") }
+    }
+    if let at = args["playButtonAt"] as? [String: Any] {
+        guard let button = elements(in: cell, id: "ReelPlayButton").first, !box.isEmpty,
+              let window = cell.window
+        else { return failure("the page draws no play button", "playButtonAt: \(at)", "no play button") }
+        let frame = window.convert(button.accessibilityFrame, from: window.screen.coordinateSpace)
+        let x = Double((frame.midX - box.minX) / box.width * 100), y = Double((frame.midY - box.minY) / box.height * 100)
+        let tolerance = (at["tolerancePercent"] as? NSNumber)?.doubleValue ?? 2
+        let wantX = (at["x"] as? NSNumber)?.doubleValue ?? .nan, wantY = (at["y"] as? NSNumber)?.doubleValue ?? .nan
+        if !(abs(x - wantX) <= tolerance && abs(y - wantY) <= tolerance) {
+            return failure(
+                "the play button's centre is at \(String(format: "%.1f", x)) %, \(String(format: "%.1f", y)) % of the box",
+                "playButtonAt: \(wantX), \(wantY) +-\(tolerance)", String(format: "%.1f, %.1f", x, y))
+        }
+    }
     if let want = args["failed"] as? Bool {
         let failed = hasElement(in: cell, id: "ReelFailure")
         if failed != want {
@@ -374,13 +397,18 @@ private func matchesWanted(_ got: Any, _ want: Any?) -> Bool {
         if fit != want { return fail("reel \(page) is fitted \(fit)", "fit: \(want)", "fit: \(fit)") }
     }
     guard let layerView = presentedStoryViewer(world)?.view else { return fail("no player view", nil, nil) }
-    if args.keys.contains(where: { ["failed", "seekBar", "image", "muteControl"].contains($0) }) {
+    if args.keys.contains(where: { ["failed", "seekBar", "image", "muteControl", "playButton", "userPaused", "playButtonAt"].contains($0) }) {
         guard let pageCell = cell(pager, page: page) else {
             return fail("the pager has no cell for reel \(page)", "the settled page's cell", "none")
         }
         if let failure = pageShows(
             args, reel: reel, cell: pageCell, chromeRoot: layerView, chrome: showing.config.chrome,
-            muteLabelRoot: layerView, failure: fail)
+            muteLabelRoot: layerView,
+            box: layerView.window.map { window in
+                let insets = layerView.safeAreaInsets
+                return window.bounds.inset(by: insets)
+            } ?? .zero,
+            failure: fail)
         {
             return failure
         }
@@ -456,14 +484,15 @@ private let slotPlayerKeys: Set<String> = [
             return fail("the slot is \(String(format: "%.3f", ratio)) as tall as it is wide", "heightRatio: \(want)", "heightRatio: \(String(format: "%.3f", ratio))")
         }
     }
-    if args.keys.contains(where: { ["seekBar", "image", "muteControl", "overlay", "poster"].contains($0) }) {
+    if args.keys.contains(where: { ["seekBar", "image", "muteControl", "overlay", "poster", "playButton", "userPaused", "playButtonAt"].contains($0) }) {
         guard let pageCell = cell(pager, page: page) else {
             return fail("the slot's pager has no cell for reel \(page)", "the settled page's cell", "none")
         }
         // The slot's own mute control sits in the slot's container, beside the pager.
         let container: UIView = pager.superview?.superview ?? pager
         if let failure = pageShows(
-            args, reel: reel, cell: pageCell, chromeRoot: container, chrome: nil, muteLabelRoot: container, failure: fail)
+            args, reel: reel, cell: pageCell, chromeRoot: container, chrome: nil, muteLabelRoot: container,
+            box: pager.convert(pager.bounds, to: world.window), failure: fail)
         {
             return failure
         }

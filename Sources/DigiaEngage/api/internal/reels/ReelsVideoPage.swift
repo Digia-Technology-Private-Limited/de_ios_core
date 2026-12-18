@@ -9,12 +9,14 @@ let reelsProgressPollMs: UInt64 = 100
 /// `showSeekBar` is the campaign's `player.showSeekBar` (the `inSlot` player shows the bar too, D16). `onAction` is how an
 /// overlay element's actions run (the player supplies the executor, with `Action.dismiss`, `next` and `previous` wired to
 /// it); it is also the one place the analytics hook sees an overlay click. `embedded` is the page of the `inSlot` player
-/// (D16): a tap is the player's `onTap` (it toggles the sound) instead of a pause, and there are no safe-area insets.
+/// (D16): a tap is the player's `onTap` first (it starts or takes the turn), then a pause as everywhere, and there are no safe-area insets.
 struct ReelsPageEnv {
     var showSeekBar: Bool
     var onAction: (_ page: Int, _ request: CampaignCanvasActionRequest) -> Void
     var embedded = false
-    var onTap: (() -> Void)?
+    /// The slot's part of a tap (D16, D21); true when the page then pauses or resumes.
+    var onTap: (() -> Bool)?
+    var playButton = CampaignCanvasPlayButton.standard
 }
 
 /// The reels page (reels plan I6; port of Android `ReelsVideoPage`): the video over the poster, the spinner, the failure
@@ -66,6 +68,9 @@ struct ReelsVideoPage: View {
             if failedNow { failureLabel }
             gestureLayer(failed: failedNow)
             if !input.releasesHeavy, let overlay = input.reel.overlay { overlayView(overlay) }
+            ReelsPlayButtonLayer(
+                spec: env.playButton, shown: gate.tapPaused && shownFrame && !failedNow, insets: input.safeInsets,
+                onToggle: { gate.tap() })
             if seekBarVisible(
                 campaignOn: env.showSeekBar, firstFrame: shownFrame, durationMs: durationMs,
                 failed: failedNow)
@@ -169,12 +174,12 @@ struct ReelsVideoPage: View {
     /// busy) borrows again and plays; otherwise the slot's tap is the sound (and, on a metered link, the start) and the full
     /// screen's is the pause.
     private func gestureLayer(failed: Bool) -> some View {
-        ReelsGestureLayer(gate: gate) {
+        ReelsGestureLayer(gate: gate, announcesPause: !failed) {
             guard !failed else { return }
             if input.mountsPlayer, services.videoPool.heldPlayer(for: input.playerKey) == nil {
                 showAgain += 1
             } else if env.embedded {
-                env.onTap?()
+                if env.onTap?() == true { gate.tap() }
             } else {
                 gate.tap()
             }
@@ -272,6 +277,8 @@ struct ReelsVideoPage: View {
 /// or tap region takes its own touch first. `onTap` is the page's meaning of a tap.
 struct ReelsGestureLayer: View {
     @ObservedObject var gate: ReelsPlayGate
+    /// The layer is the page's one accessible "Pause" / "Play" control (D21): a screen reader activates it like a tap.
+    var announcesPause = true
     let onTap: () -> Void
     /// A long press fired in the current touch: the release is not a tap.
     @State private var longPressFired = false
@@ -279,6 +286,7 @@ struct ReelsGestureLayer: View {
     var body: some View {
         Color.clear
             .contentShape(Rectangle())
+            .modifier(ReelsPauseAccessibility(enabled: announcesPause, paused: gate.userPaused, action: onTap))
             .onTapGesture {
                 if longPressFired {
                     longPressFired = false
@@ -337,5 +345,70 @@ struct ReelsOverlayLayer: View {
             }
         }
         .environment(\.layoutDirection, .leftToRight)
+    }
+}
+
+/// The page's accessibility for its tap: a button that says what the tap does now, "Pause" while it plays and "Play" after the person's pause.
+private struct ReelsPauseAccessibility: ViewModifier {
+    let enabled: Bool
+    let paused: Bool
+    let action: () -> Void
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .accessibilityElement()
+                .accessibilityLabel(paused ? "Play" : "Pause")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction(.default, action)
+        } else {
+            content
+        }
+    }
+}
+
+/// The play button of a page (D21, `digia/playButton`): the floater's button, drawn at its resolved place in the page's safe box
+/// while the person has paused. It takes no touch: a tap anywhere, also on it, falls to the page, which resumes. It fades in over
+/// 150 ms from 90 % and out over 100 ms; with reduce motion on it just appears and goes.
+struct ReelsPlayButtonLayer: View {
+    let spec: CampaignCanvasPlayButton
+    let shown: Bool
+    let insets: EdgeInsets
+    /// A screen reader's activation of the button (the same effect as a tap on the page).
+    let onToggle: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject private var theme = CampaignCanvasTheme.shared
+
+    var body: some View {
+        GeometryReader { proxy in
+            let box = CGSize(
+                width: max(proxy.size.width - insets.leading - insets.trailing, 0),
+                height: max(proxy.size.height - insets.top - insets.bottom, 0))
+            if spec.visible, shown, box.width > 0, box.height > 0 {
+                let placed = resolveChromeElement(
+                    kind: .playButton, present: true, rect: spec.rect, canvas: spec.canvasSize, box: box, minTouch: 0
+                ).rect
+                let dark = theme.isDark(colorScheme)
+                ChromeButton(
+                    glyph: .play,
+                    tint: canvasColor(spec.iconColor, dark, .white),
+                    scrim: canvasColor(spec.backgroundColor, dark, chromeDefaultScrim),
+                    label: "Play", action: onToggle
+                )
+                .frame(width: placed.width, height: placed.height)
+                .position(x: insets.leading + placed.midX, y: insets.top + placed.midY)
+                .accessibilityIdentifier("ReelPlayButton")
+                .transition(
+                    reduceMotion
+                        ? .identity
+                        : .asymmetric(
+                            insertion: AnyTransition.opacity.combined(with: .scale(scale: 0.9)).animation(.easeOut(duration: 0.15)),
+                            removal: AnyTransition.opacity.animation(.easeOut(duration: 0.1))))
+            }
+        }
+        .environment(\.layoutDirection, .leftToRight)
+        .allowsHitTesting(false)
     }
 }

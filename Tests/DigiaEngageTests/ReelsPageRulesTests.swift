@@ -146,6 +146,23 @@ struct ReelsPageRulesTests {
         #expect(gate.playing(allowed: true))
     }
 
+    // Fails if a hold or a scrub counts as the person's pause (the play button would then show over a held reel, D21), or a
+    // leave keeps it.
+    @Test("only a tap is the person's pause; a hold, a scrub and the system are not; leaving clears it")
+    func userPausedIsOnlyTheTap() {
+        let gate = ReelsPlayGate()
+        gate.hold(true)
+        gate.scrub(true)
+        #expect(!gate.userPaused)
+        #expect(!gate.playing(allowed: false) && !gate.userPaused, "the system's pause is not it either")
+        gate.hold(false)
+        gate.scrub(false)
+        gate.tap()
+        #expect(gate.userPaused)
+        gate.reset()
+        #expect(!gate.userPaused)
+    }
+
     // Fails if a drag may seek again inside the interval (a seek per raw touch event), or never again after the first.
     @Test("a drag seeks at most once per interval")
     func seekThrottle() {

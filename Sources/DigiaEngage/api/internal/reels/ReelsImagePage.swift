@@ -67,12 +67,19 @@ struct ReelsImagePage: View {
                 }
                 if failed { failureLabel }
             }
-            ReelsGestureLayer(gate: gate) {
-                // A tap pauses the timer; in a slot it is the player's (take the turn, start), an image has no sound to toggle.
+            ReelsGestureLayer(gate: gate, announcesPause: !failed) {
+                // A tap pauses the timer; in a slot the player's part comes first (take the turn, start), then the pause as everywhere.
                 guard !failed else { return }
-                if env.embedded { env.onTap?() } else { gate.tap() }
+                if env.embedded {
+                    if env.onTap?() == true { gate.tap() }
+                } else {
+                    gate.tap()
+                }
             }
             if !input.releasesHeavy, let overlay = reel.overlay { ReelsOverlayLayer(overlay: overlay, input: input, env: env) }
+            ReelsPlayButtonLayer(
+                spec: env.playButton, shown: gate.tapPaused && shown && !failed, insets: input.safeInsets,
+                onToggle: { gate.tap() })
         }
         .onAppear {
             load.configure(tuning)

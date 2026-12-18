@@ -61,6 +61,9 @@ final class ReelsPlayGate: ObservableObject {
     @Published private(set) var held = false
     @Published private(set) var scrubbing = false
 
+    /// The person's tap pause (D21): what the play button shows. A hold, a scrub, the background and a cover are not it.
+    var userPaused: Bool { tapPaused }
+
     func playing(allowed: Bool) -> Bool { allowed && !tapPaused && !held && !scrubbing }
 
     func tap() { tapPaused.toggle() }
