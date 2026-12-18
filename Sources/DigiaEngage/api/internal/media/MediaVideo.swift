@@ -701,17 +701,19 @@ struct MediaPlayerControllerView: UIViewControllerRepresentable {
 /// Reports when that layer is ready to display, which is this view's first frame, and when it is
 /// not again.
 private struct MediaPlayerLayerView: UIViewRepresentable {
-    let player: DigiaVideoPlayer
+    /// Weak: a value SwiftUI has not replaced yet (a host out of the window) must not keep a player the pool destroyed.
+    weak var player: DigiaVideoPlayer?
     let gravity: AVLayerVideoGravity
     let onReadyForDisplay: (Bool) -> Void
 
     func makeUIView(context: Context) -> PlayerLayerView {
         let view = PlayerLayerView()
-        view.apply(player: player, gravity: gravity, onReady: onReadyForDisplay)
+        if let player { view.apply(player: player, gravity: gravity, onReady: onReadyForDisplay) }
         return view
     }
 
     func updateUIView(_ view: PlayerLayerView, context: Context) {
+        guard let player else { return view.detach() }
         view.apply(player: player, gravity: gravity, onReady: onReadyForDisplay)
     }
 
