@@ -110,4 +110,22 @@ struct ReelsWindowTests {
         for page in 9 ... 11 { #expect(!ReelsWindow.releasesHeavyContent(page, anchor: 10)) }
         #expect(!ReelsWindow.releasesHeavyContent(8, anchor: 10), "within two: reloaded and ready")
     }
+
+    // Fails if the last warm's measured throughput votes on the reels' player decision again: that 512 KiB warm runs while the
+    // reels download too, so it under-reads on a fast link (D21 P2) and the plan used to drop the neighbours' players. Low Data
+    // Mode still votes, and the engine's own source (the stories') still sees the measurement.
+    @Test("a measured warm does not drop the neighbours' players, Low Data Mode still does")
+    func measuredWarmDoesNotDropNeighbourPlayers() {
+        let reels = ReelsLinkSource(flags: { (expensive: false, constrained: false) })
+        let engine = PathSlowNetworkSource()
+        for source in [reels, engine] as [any SlowNetworkSource] {
+            source.noteWarm(bytes: 512 * 1024, elapsed: 3.5)  // about 1.2 Mbit/s, read while the reels download too
+        }
+        #expect(!reels.isSlow)
+        #expect(engine.isSlow, "the engine's rule (stories) keeps the measured vote")
+        #expect(ReelsLinkSource(flags: { (expensive: false, constrained: true) }).isSlow)
+        #expect(!ReelsLinkSource(flags: { (expensive: true, constrained: false) }).isSlow, "mobile data alone is not slow")
+        #expect(ReelsLinkSource(flags: { (expensive: true, constrained: false) }).isMetered)
+        #expect(players(plan(3, firstFrame: true, slow: reels.isSlow))[4] == .viewerNext)
+    }
 }

@@ -309,7 +309,7 @@ struct ReelsInSlotPlayer: View {
     /// Re-reads the network class while the slot is on screen.
     @State private var networkPoll = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
-    private var network: any SlowNetworkSource { slowOverride ?? PathSlowNetworkSource.shared }
+    private var network: any SlowNetworkSource { slowOverride ?? ReelsLinkSource.shared }
 
     /// The entry's numbers run while the slot is composed (even below the fold), as a visit that is no player open; a slot has
     /// no player to close, so it hands no dismiss. A disappearance (a host cover, a tab switch) is idle: the visit stays open

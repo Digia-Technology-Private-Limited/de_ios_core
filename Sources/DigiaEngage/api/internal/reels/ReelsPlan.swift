@@ -23,6 +23,8 @@ final class ReelsPlan {
     private var task: Task<Void, Never>?
     private var plannedSlow: Bool?
     private var plannedMetered: Bool?
+    /// The slow answer the plan was last driven with (the telemetry's hold reason).
+    var lastPlannedSlow: Bool { plannedSlow ?? false }
     /// The pages currently allowed to mount a player.
     private(set) var published: Set<Int>
 

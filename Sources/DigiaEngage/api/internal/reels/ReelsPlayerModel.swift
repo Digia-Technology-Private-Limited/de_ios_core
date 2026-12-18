@@ -3,6 +3,9 @@ import Foundation
 import SwiftUI
 internal import DigiaVideoEngine
 
+/// The SDK's one logging style — see ``DigiaLogger``.
+private let log = DigiaLogger()
+
 /// What the pages read besides the session: which pages may mount a player, the page the heavy-content window
 /// follows, and whether anything covers the player.
 @MainActor
@@ -56,6 +59,9 @@ final class ReelsPlayerModel: ObservableObject {
     /// What the accumulators hear (I9), nil for a player with no entry (the pager's tests).
     private let observer: ReelsPlayerObserver?
     private var muteWatch: AnyCancellable?
+    /// D21 telemetry: one `neighbour_ready_at_swipe` line per settled swipe that changes page (video landings).
+    private let readiness: ReelsNeighbourReadyTracker
+    private let deviceClassName = reelsDeviceClassName(deviceClassFor(physicalMemoryBytes: ProcessInfo.processInfo.physicalMemory))
 
     private struct DriveKey: Equatable {
         let settled: Int
@@ -75,6 +81,7 @@ final class ReelsPlayerModel: ObservableObject {
         showSeekBar = config.showSeekBar
         session = ReelsSession(count: reels.count, startIndex: startIndex, config: config)
         state = ReelsPlayerState(anchor: session.index)
+        readiness = ReelsNeighbourReadyTracker(startPage: session.index)
         // Only the page the open starts at can be a handover; it is mounted from the start, so it takes the held player
         // before the tile lets go (and the plan then names it like any settled page).
         let settled = session.index
@@ -198,8 +205,22 @@ final class ReelsPlayerModel: ObservableObject {
         if state.anchor != page { state.anchor = page }
     }
 
+    /// The pager started to move (a drag, or a requested move): the clock of the swipe's drag start.
+    func pagerMoveStarted() {
+        readiness.onMoveStart()
+    }
+
     /// The pager came to rest on `page`: the session follows, and the plan with it.
     func pagerSettled(_ page: Int) {
+        // First, while the plan still stands as it held the neighbours during the drag (`state.mounted`).
+        let record = readiness.onSettle(page: page, deviceClass: deviceClassName) { [self] from in
+            reelsNeighbourHold(
+                held: state.mounted.contains(page), leftPageHadFirstFrame: state.firstFrames.contains(from),
+                slow: plan?.lastPlannedSlow ?? false, lowClass: lowClass, backwards: page < from)
+        }
+        if let record, reels.indices.contains(page), !reels[page].isImage, log.isEnabled(.info) {
+            log.i(reelsNeighbourReadyLog(record))
+        }
         let changed = session.settle(page)
         setAnchor(session.index)
         if changed {
@@ -238,11 +259,13 @@ final class ReelsPlayerModel: ObservableObject {
             onFirstFrame: { [weak self] shown in
                 guard let self else { return }
                 if shown {
+                    readiness.onFirstFrame(page)
                     state.firstFrames.insert(page)
                     if page == session.index { state.started.insert(page) }
                     session.reelRecovered(page)
                     observer?.onFirstFrame(page)
                 } else {
+                    readiness.onFrameLost(page)
                     state.firstFrames.remove(page)
                     observer?.onFrameLost(page)
                 }

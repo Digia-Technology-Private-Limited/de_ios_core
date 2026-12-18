@@ -78,6 +78,42 @@ struct ReelsPlayerModelTests {
         #expect(await waitUntilMedia { mounts(model, 4) && mounts(model, 2) && mounts(model, 3) }, "page 4 mounts with no wait")
     }
 
+    private final class LineCapture: DiagnosticSink, @unchecked Sendable {
+        private let lock = NSLock()
+        private var seen: [String] = []
+        var lines: [String] { lock.withLock { seen } }
+        func accepts(_ record: TimelineRecord) -> Bool { record.message.hasPrefix("neighbour_ready_at_swipe") }
+        func emit(_ record: TimelineRecord) { lock.withLock { seen.append(record.message) } }
+    }
+
+    // Fails if the swipe's three events are read in the wrong order (the first frame, then the drag, then the settle), the
+    // hold is read after the plan moved on, or a settle logs more than once or not at all (D21 telemetry, INFO).
+    @Test("a settled swipe logs one neighbour_ready_at_swipe line with the first frame before the drag")
+    func swipeLogsNeighbourReady() async throws {
+        let capture = LineCapture()
+        let level = DigiaLogger.level
+        DigiaLogger.configure(.info)
+        DigiaLogger.registerSink(capture)
+        defer { DigiaLogger.unregisterSink(capture); DigiaLogger.configure(level) }
+        let (model, _) = make(count: 8, start: 2)
+        defer { model.stop(); MediaOrigin.end() }
+        #expect(await waitUntilMedia { mounts(model, 2) })
+        model.callbacks(for: 2).onFirstFrame(true)
+        #expect(await waitUntilMedia { mounts(model, 3) })
+        model.callbacks(for: 3).onFirstFrame(true)
+
+        model.pagerMoveStarted()
+        model.pagerSettled(3)
+        #expect(capture.lines.count == 1)
+        let line = capture.lines.first ?? ""
+        #expect(line.hasPrefix("neighbour_ready_at_swipe (page=3, from=2, dir=next, ready=true, "), "\(line)")
+        #expect(line.hasSuffix("hold=ok)"), "\(line)")
+
+        model.pagerMoveStarted()
+        model.pagerSettled(3)  // a drag that sprang back is no swipe
+        #expect(capture.lines.count == 1)
+    }
+
     // Fails if the pages a fling passes mount a player (each would open a connection and a decoder for a page the person
     // never stopped on, P3r1-09), or the page it lands on waits behind them.
     @Test("a fling from page 3 to page 6 mounts nothing on pages 4 and 5")
