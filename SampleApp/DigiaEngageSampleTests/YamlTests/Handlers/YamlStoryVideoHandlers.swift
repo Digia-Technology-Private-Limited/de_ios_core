@@ -201,6 +201,8 @@ final class YamlCanvasVideos {
     let ms = Int64(duration.milliseconds)
     world.time.advance(byMs: ms)
     await world.clock.advance(byNanoseconds: UInt64(max(0, ms)) * 1_000_000)
+    // SwiftUI's long press (0.3 s) runs on real time: a hold that lets go at once reads as a tap.
+    try await Task.sleep(nanoseconds: 350_000_000)
     try finger.release()
 }
 

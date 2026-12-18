@@ -160,6 +160,18 @@ let yamlUiHandlers: [String: YamlHandler] = [
     _ matches: @escaping (NSObject) -> Bool
 ) async throws {
     let point = try await resolveTapPoint(world, window, what: what, exactlyOne: exactlyOne, matches)
+    // The tablet host is a 1024 x 768 window on a phone-sized simulator screen: the digitizer cannot reach a point past the screen
+    // (R21-r1-18: the reels close at x 931 never saw a touch), so the element is activated as a screen reader would.
+    if !window.screen.bounds.contains(window.convert(point, to: nil)), let element = YamlWorld.find(in: window, where: matches) {
+        // The element that matched, or the button drawn at the same place (an id can sit on a wrapper around it).
+        let button = YamlWorld.find(in: window, where: {
+            $0.accessibilityTraits.contains(.button) && $0.accessibilityFrame == element.accessibilityFrame
+        })
+        if element.accessibilityActivate() || button?.accessibilityActivate() == true {
+            await world.settle()
+            return
+        }
+    }
     try TouchSynthesizer.tap(at: point, in: window)
 }
 

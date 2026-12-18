@@ -231,6 +231,20 @@ final class ReelsShowingStatsTests {
         #expect(dismissals.first?.muted == true)
     }
 
+    // Fails if a person's pause counts toward the engaged time or the dwell's watch part (the YAML r23 cannot run on iOS: its stats
+    // clock is the wall clock): 1 s playing, 30 s paused, 1 s playing is 2 s watched and engaged, never 32 s.
+    @Test("a pause adds nothing to the watch or the engaged time, however long")
+    func pauseIsExcluded() {
+        let s = stats()
+        at(0); play(s, 0)
+        at(1_000); s.onPlayingChanged(0, playing: false)  // the tap pauses
+        at(31_000); s.onPlayingChanged(0, playing: true)  // 30 s later it resumes
+        at(32_000); s.onVisit(1)
+
+        #expect(dismissals.first?.watchMs == 2_000)
+        #expect(s.finish()?.engagedMs == 2_000)
+    }
+
     // Fails if engaged_ms is not the sum of the visits' watch time over every open of the showing (a player closed and opened
     // again), or counts a visit more than once.
     @Test("the engaged time is the sum of the visits over every open")
