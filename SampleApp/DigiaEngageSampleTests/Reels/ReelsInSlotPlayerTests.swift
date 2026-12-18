@@ -479,10 +479,13 @@ struct ReelsInSlotPlayerTests {
         try drag(rig, from: slotCentre(rig), dy: -300)
         try await wait(rig, "reel 2 is the page") { page(try! pager(rig)) == 1 }
         try await wait(rig, "reel 2 plays") { (rig.player(1)?.positionMs ?? 0) > 500 }
-        // The sound is the SDK mute button's now (D21: a tap on the slot pauses). NOTE: with the sound set by the button this test
-        // fails on 5eabcfcf too (the redelivered showing never plays): reported as a finding, left red.
-        let mute = try #require(rig.harness.element(text: "Unmute reels"))
-        let muteFrame = rig.window.convert(mute.accessibilityFrame, from: rig.window.screen.coordinateSpace)
+        // The sound is the SDK mute button's now (D21: a tap on the slot pauses).
+        // The accessibility element is read inside a closure: held to the end of the test it would keep the old delivery's view tree
+        // (and with it the old slot's state, which holds the slot turn) alive after the swap, and the new delivery never gets the turn.
+        let muteFrame: CGRect = try {
+            let mute = try #require(rig.harness.element(text: "Unmute reels"))
+            return rig.window.convert(mute.accessibilityFrame, from: rig.window.screen.coordinateSpace)
+        }()
         try TouchSynthesizer.tap(at: CGPoint(x: muteFrame.midX, y: muteFrame.midY), in: rig.window)
         try await wait(rig, "the sound is on") { rig.player(1)?.avPlayer.isMuted == false }
 
