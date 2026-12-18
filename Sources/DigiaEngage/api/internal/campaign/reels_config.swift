@@ -51,8 +51,8 @@ struct ReelsPlayerConfig: Equatable {
     var startMuted = true
     var endBehavior = ReelsEndBehavior.loop
     var showSeekBar = true
-    /// The chrome's `digia/playButton` (D21): on at its default when the chrome has none. Read from the raw chrome, so a chrome
-    /// the canvas parser rejects still leaves the button on.
+    /// The chrome's `digia/playButton` (D21): on at its default when the chrome has none, or when the chrome is unreadable
+    /// or too new (the canvas parser rejects it): then no element is read from it.
     var playButton = CampaignCanvasPlayButton.standard
     /// The chrome's `digia/seekBar` (D21); nil when the chrome has none: today's bar.
     var seekBar: CampaignCanvasSeekBar?
@@ -148,10 +148,12 @@ struct ReelsConfig: Equatable {
                 $0, campaignKey: campaignKey, what: "chrome")
         }
         var player = parsePlayer(json["player"] as? [String: Any], campaignKey: campaignKey)
-        player.playButton = CampaignCanvasPlayButton.parse(chrome: json["chrome"] as? [String: Any], designTokens: designTokens)
-        player.seekBar = CampaignCanvasSeekBar.parse(chrome: json["chrome"] as? [String: Any], designTokens: designTokens)
+        // A chrome the canvas parser rejected is no chrome: the default button and today's bar (design 4).
+        if chrome != nil {
+            player.playButton = CampaignCanvasPlayButton.parse(chrome: json["chrome"] as? [String: Any], designTokens: designTokens)
+            player.seekBar = CampaignCanvasSeekBar.parse(chrome: json["chrome"] as? [String: Any], designTokens: designTokens)
+        }
         // A reels campaign was read: the link monitor starts now, seconds before any slot shows, so the first path (metered or not)
-        // is there when the first in-slot player decides whether to start by itself (D6; its first update comes after `start()`).
         ReelsLinkSource.start()
         return .ok(ReelsConfig(
             entry: entry,

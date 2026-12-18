@@ -1,8 +1,8 @@
 import CoreGraphics
 import Foundation
 
-/// The chrome elements of a reels campaign that the pages draw (D21, plan §2.6): the play button `digia/playButton` today, the
-/// seek bar `digia/seekBar` next (I1b). Both are children of `templateConfig.chrome` stored like `digia/storyMute` (a `rect` as
+/// The chrome elements of a reels campaign that the pages draw (D21, plan §2.6): the play button `digia/playButton` and the
+/// seek bar `digia/seekBar`. Both are children of `templateConfig.chrome` stored like `digia/storyMute` (a `rect` as
 /// fractions of the chrome canvas plus a `widget.props` bag). One pure resolver places either in the page's safe box; the same
 /// cases (`testkit/contracts/chrome-element-cases.json`) run on Android and in the dashboard.
 
@@ -19,10 +19,12 @@ struct ChromeResolved: Equatable {
     let touch: CGRect
 }
 
-private let chromeDefaultRects: [ChromeElementKind: ChromeFractions] = [
-    .playButton: ChromeFractions(x: 0.4222, y: 0.4563, width: 0.1556, height: 0.0875),
-    .seekBar: ChromeFractions(x: 0, y: 0.95625, width: 1, height: 0.04375),
-]
+private func chromeDefaultFractions(_ kind: ChromeElementKind) -> ChromeFractions {
+    switch kind {
+    case .playButton: return ChromeFractions(x: 0.4222, y: 0.4563, width: 0.1556, height: 0.0875)
+    case .seekBar: return ChromeFractions(x: 0, y: 0.95625, width: 1, height: 0.04375)
+    }
+}
 
 private let chromeButtonMin: Double = 24
 private let chromeButtonMax: Double = 120
@@ -61,7 +63,7 @@ func resolveChromeElement(
         let strip = CGRect(x: 0, y: bh - min(chromeLegacyBarHeight, bh), width: bw, height: min(chromeLegacyBarHeight, bh))
         return ChromeResolved(rect: strip, touch: strip)
     }
-    let fractions = (present ? rect : nil) ?? chromeDefaultRects[kind]!
+    let fractions = (present ? rect : nil) ?? chromeDefaultFractions(kind)
     let cw = Double(canvas.width), ch = Double(canvas.height)
     let scale = cw.isFinite && cw > 0 ? bw / cw : 1
     let canvasHeight = ch.isFinite && ch > 0 ? ch : 640

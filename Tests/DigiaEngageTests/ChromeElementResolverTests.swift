@@ -126,4 +126,17 @@ struct ChromeElementResolverTests {
         #expect([bad.barHeight, bad.activeBarHeight, bad.cornerRadius, bad.thumbSize] == [2, 4, 0, 12], "unreadable: the defaults")
         #expect(bad.rect == nil && bad.activeColor == nil, "a bad rect and colour: the defaults")
     }
+
+    // Fails if a chrome with no `canvasHeight` stops meaning 640 (Android reads 640 too: the default rect is the same place).
+    @Test("a chrome without a canvas height is 360 x 640 for both elements, and its own size when it has one")
+    func canvasDefault() throws {
+        let tokens = DesignTokenCatalog.empty
+        func button(_ chrome: [String: Any]) -> CGSize {
+            CampaignCanvasPlayButton.parse(chrome: chrome, designTokens: tokens).canvasSize
+        }
+        let child: [String: Any] = ["kind": "widget", "id": "p", "rect": ["x": 0.4, "y": 0.4, "width": 0.2, "height": 0.1],
+                                    "widget": ["type": "digia/playButton", "props": [String: Any]()]]
+        #expect(button(["children": [child]]) == CGSize(width: 360, height: 640))
+        #expect(button(["canvasWidth": 400, "canvasHeight": 800, "children": [child]]) == CGSize(width: 400, height: 800))
+    }
 }

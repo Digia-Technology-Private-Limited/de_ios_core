@@ -205,6 +205,35 @@ struct ReelsConfigTests {
         #expect(try CampaignCanvasParser(allowReelsRail: true).parse(json).children.count == 1)
     }
 
+    // Fails if the chrome elements stop being known widget types on a canvas parse: every reels chrome with them would send
+    // `unsupported_widget_type`, the health signal reserved for an SDK too old to know a widget.
+    @Test("the play button and seek bar elements are known widgets that draw nothing: no unsupported-widget signal")
+    func chromeElementsAreKnownWidgets() throws {
+        let recorder = TimelineRecorder()
+        DigiaLogger.registerSink(recorder)
+        defer { DigiaLogger.unregisterSink(recorder) }
+        let json = try object(canvas([widget("digia/playButton", "{}"), widget("digia/seekBar", "{}")].joined(separator: ",")))
+        _ = try CampaignCanvasParser(ignoreEntryActions: true).parse(json)
+        let reasons = recorder.records.compactMap { record in record.reason?.wire }
+        #expect(!reasons.contains("unsupported_widget_type"))
+    }
+
+    // Fails if elements are read from a chrome the canvas parser rejected (too new): the button would follow its `visible: false` and
+    // the bar its moved rect under v2 rules, instead of the default button and today's bar (design 4).
+    @Test("a chrome the parser rejects is no chrome: the default play button and today's bar")
+    func rejectedChromeLeavesDefaults() throws {
+        let children = [
+            widget("digia/playButton", "{\"visible\":false}"), widget("digia/seekBar", "{\"barHeight\":6}"),
+        ].joined(separator: ",")
+        let tooNew = "{\"version\":3,\"canvasWidth\":360,\"canvasHeight\":640,\"children\":[\(children)]}"
+        let config = try reelsConfig(try parse(extra: ",\"chrome\":\(tooNew)"))
+        #expect(config.chrome == nil)
+        #expect(config.player.playButton == .standard)
+        #expect(config.player.seekBar == nil)
+        let ok = try reelsConfig(try parse(extra: ",\"chrome\":\(canvas(children))"))
+        #expect(!ok.player.playButton.visible && ok.player.seekBar?.barHeight == 6, "a readable chrome is read")
+    }
+
     @Test("a card keeps its first reels rail")
     func cardKeepsItsFirstRail() throws {
         let rails = [

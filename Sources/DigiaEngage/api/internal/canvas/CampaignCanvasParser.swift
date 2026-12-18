@@ -83,6 +83,10 @@ struct CampaignCanvasParser {
             "digia/storyClose": parseStoryClose,
             "digia/storyMute": parseStoryMute,
             "digia/timer": parseTimer,
+            // Reels chrome elements (D21): read by the reels config, drawn by the page; on a canvas stage they draw nothing,
+            // and they are known, so they raise no `unsupported_widget_type` signal.
+            "digia/playButton": { _, _ in nil },
+            "digia/seekBar": { _, _ in nil },
         ]
     }
 
