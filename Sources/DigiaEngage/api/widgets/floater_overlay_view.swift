@@ -787,46 +787,6 @@ private struct FloaterPlayPauseButton: View {
     }
 }
 
-/// A bare tappable glyph, no ripple — mirrors Flutter's plain `GestureDetector.onTap`.
-/// Renders Android core's own chrome icon vectors (see `FloaterIconGlyph`) rather
-/// than an SF Symbol standing in for the same concept — SF Symbols are a different
-/// icon family with a different visual weight/style, so "closest available symbol"
-/// read as visibly different chrome across platforms even for icons as simple as ×.
-private struct FloaterChromeIcon: View {
-    let glyph: FloaterIconGlyph
-    let size: CGFloat
-    let onTap: () -> Void
-
-    var body: some View {
-        Button(action: onTap) {
-            Group {
-                if glyph.rendersAsStroke {
-                    // fullscreen/fullscreenExit are open corner-arrow strokes (ported
-                    // from the dashboard's lucide `Maximize2`/`Minimize2`, matched to
-                    // Android core's identically-stroked vector), not closed filled
-                    // shapes — filling them would render nothing, since a zero-width
-                    // open path encloses no area.
-                    FloaterVectorIcon(glyph: glyph)
-                        .stroke(
-                            Color.white,
-                            style: StrokeStyle(
-                                lineWidth: size * (2.5 / 24), lineCap: .round, lineJoin: .round)
-                        )
-                } else {
-                    FloaterVectorIcon(glyph: glyph)
-                        .fill(Color.white)
-                }
-            }
-            .frame(width: size, height: size)
-            // The whole icon square is the target. A `.plain` button hit-tests only what its
-            // label draws, so a stroked glyph took taps on its strokes alone and a tap between
-            // them — the centre of the collapse arrows — fell through to the swipe strip below.
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-}
-
 /// The floater's chrome glyphs, ported byte-for-byte from Android core's own
 /// `drawable/ic_*.xml` vectors (`android:pathData`) so both platforms render the
 /// identical shape rather than each platform's closest built-in equivalent.
@@ -1013,39 +973,6 @@ private func svgPath(_ data: String) -> Path {
         lastCommand = command
     }
     return path
-}
-
-/// One scrim pill behind a group of chrome icons — a stadium radius means the shape
-/// follows the contents for free: a lone icon renders as the circle it always was,
-/// two or more as one pill, so mute-beside-collapse reads as one object rather than
-/// two unrelated dots. Padding and spacing scale with `size` (0.3× / 0.55×,
-/// matching `_chromePill`'s ratios exactly).
-private struct FloaterChromePill<Content: View>: View {
-    let size: CGFloat
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        HStack(spacing: size * 0.55) {
-            content()
-        }
-        .padding(size * 0.3)
-        .background(Color.black.opacity(0.55))
-        .clipShape(Capsule())
-    }
-}
-
-/// A lone × whose whole circle takes the tap, like the story close, not just the glyph.
-private struct FloaterChromeCloseButton: View {
-    let size: CGFloat
-    let onTap: () -> Void
-
-    var body: some View {
-        FloaterChromePill(size: size) {
-            FloaterChromeIcon(glyph: .close, size: size, onTap: onTap)
-        }
-        .contentShape(Capsule())
-        .onTapGesture(perform: onTap)
-    }
 }
 
 private struct FloaterProgressBarView: View {

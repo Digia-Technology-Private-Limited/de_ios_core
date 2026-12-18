@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// The look of the SDK's own close and mute: white icon on a soft dark disc.
-private let reelsChromeButton = StoryOverlayButtonConfig(
-    visible: true, iconColor: "#FFFFFF", backgroundColor: "#59000000", size: 36)
+/// The SDK's own close and mute are the floater's button (white on black 55 %): a 32 pt disc with a 48 pt touch target.
+private let reelsChromeDisc: CGFloat = 32
+private let reelsChromeTouch: CGFloat = 48
 
 /// The chrome drawn once over every reel (reels plan I6, P9; port of Android `ReelsChromeLayer`): the marketer's chrome
 /// canvas, and the SDK's own close and mute for whatever it lacks. The canvas's `storyClose` and `storyMute` widgets
@@ -71,20 +71,23 @@ struct ReelsChromeLayer: View {
         .environment(
             \.canvasStoryViewer,
             CanvasStoryViewerState(
-                index: session.index, pageCount: session.count, progress: 0, muted: session.muted, muteAvailable: !muteHidden)
+                index: session.index, pageCount: session.count, progress: 0, muted: session.muted, muteAvailable: !muteHidden,
+                sharedChromeButtons: true)
         )
         .environment(\.canvasStoryClose, CanvasStoryCallback(run: { MainActor.assumeIsolated { onClose() } }))
         .environment(\.canvasStoryToggleMute, CanvasStoryCallback(run: { MainActor.assumeIsolated { toggleMute() } }))
     }
 
     private var closeButton: some View {
-        StoryChromeButton(
-            config: reelsChromeButton, systemImage: "xmark", accessibilityLabel: "Close reels", action: onClose)
+        ChromeButton(
+            glyph: .close, size: reelsChromeDisc, label: "Close reels", minTouch: reelsChromeTouch,
+            action: { onClose() })
     }
 
     private func muteButton(_ toggle: @escaping @MainActor () -> Void) -> some View {
-        StoryChromeButton(
-            config: reelsChromeButton, systemImage: session.muted ? "speaker.slash.fill" : "speaker.wave.2.fill",
-            accessibilityLabel: session.muted ? "Unmute reels" : "Mute reels", action: toggle)
+        ChromeButton(
+            glyph: session.muted ? .volumeOff : .volumeUp, size: reelsChromeDisc,
+            label: session.muted ? "Unmute reels" : "Mute reels", minTouch: reelsChromeTouch,
+            action: { toggle() })
     }
 }

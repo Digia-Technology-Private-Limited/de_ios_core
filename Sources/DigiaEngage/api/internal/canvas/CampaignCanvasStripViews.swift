@@ -19,6 +19,9 @@ struct CanvasStoryViewerState: Equatable {
     /// Whether the current page has sound to mute (a reels image page has none): a `storyMute` widget draws nothing when not.
     /// Additive: a story viewer never sets it.
     var muteAvailable = true
+    /// Draw `storyClose` and `storyMute` as the floater/PiP button (``ChromeButton``), with the reels' labels and a 48 pt touch (D21).
+    /// Additive: only the reels player sets it, so the story viewers keep their own look.
+    var sharedChromeButtons = false
 }
 
 private struct CanvasStoryViewerKey: EnvironmentKey {
@@ -986,7 +989,16 @@ struct CanvasStoryChromeButton: View {
     }
 
     var body: some View {
-        if Self.isDrawn(kind: kind, visible: visible, viewer: viewer) {
+        if Self.isDrawn(kind: kind, visible: visible, viewer: viewer), viewer?.sharedChromeButtons == true {
+            let muted = viewer?.muted ?? true
+            ChromeButton(
+                glyph: kind == .close ? .close : (muted ? .volumeOff : .volumeUp),
+                tint: canvasColor(iconColor, isDark, .white),
+                scrim: canvasColor(backgroundColor, isDark, chromeDefaultScrim),
+                label: kind == .close ? "Close reels" : (muted ? "Unmute reels" : "Mute reels"),
+                minTouch: 48,
+                action: { Self.performAction(kind: kind, close: close, toggleMute: toggleMute) })
+        } else if Self.isDrawn(kind: kind, visible: visible, viewer: viewer) {
             GeometryReader { proxy in
                 let side = min(proxy.size.width, proxy.size.height)
                 ZStack {
