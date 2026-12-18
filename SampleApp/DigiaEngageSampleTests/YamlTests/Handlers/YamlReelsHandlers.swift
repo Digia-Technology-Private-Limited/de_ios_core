@@ -224,12 +224,13 @@ private func elementIds(_ canvas: CampaignCanvas?) -> Set<String> {
         guard let bar = elements(in: cell, id: "ReelSeekBar").first, !box.isEmpty, let window = cell.window else {
             return failure("the page draws no seek bar", "seekBarAt / seekBarRect", "no seek bar")
         }
-        // The bar's frame is its touch box; the drawn rect is the part of it at the bottom, as tall as the resolver says.
+        // The bar's frame is its touch box; the drawn rect sits in it where the resolver puts it (the bottom, or higher at the top edge).
         let touch = window.convert(bar.accessibilityFrame, from: window.screen.coordinateSpace)
         let placed = resolveChromeElement(
             kind: .seekBar, present: seekBar != nil, rect: seekBar?.rect, canvas: seekBar?.canvasSize ?? CGSize(width: 360, height: 640),
-            box: box.size, minTouch: reelsSeekBarMinTouch)
-        let drawn = CGRect(x: touch.minX, y: touch.maxY - placed.rect.height, width: touch.width, height: placed.rect.height)
+            box: box.size, minTouch: seekBarMinTouch)
+        let drawn = CGRect(
+            x: touch.minX, y: touch.minY + (placed.rect.minY - placed.touch.minY), width: touch.width, height: placed.rect.height)
         func percent(_ value: CGFloat, _ origin: CGFloat, _ size: CGFloat) -> Double { Double((value - origin) / size * 100) }
         func number(_ dictionary: [String: Any], _ key: String) -> Double { (dictionary[key] as? NSNumber)?.doubleValue ?? .nan }
         if let at = args["seekBarAt"] as? [String: Any] {
@@ -247,7 +248,8 @@ private func elementIds(_ canvas: CampaignCanvas?) -> Set<String> {
                 "x": percent(drawn.minX, box.minX, box.width), "y": percent(drawn.minY, box.minY, box.height),
                 "width": Double(drawn.width / box.width * 100), "height": Double(drawn.height / box.height * 100),
             ]
-            for (key, value) in got where !(abs(value - number(want, key) * 100) <= tolerance) {
+            // Any subset of the members: the ones the step leaves out are not checked.
+            for (key, value) in got where want[key] != nil && !(abs(value - number(want, key) * 100) <= tolerance) {
                 return failure(
                     "the seek bar's \(key) is \(String(format: "%.1f", value)) % of the box",
                     "seekBarRect.\(key): \(number(want, key)) +-\(tolerance) %", String(format: "%.1f", value / 100))

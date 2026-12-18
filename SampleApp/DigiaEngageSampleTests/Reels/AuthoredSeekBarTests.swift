@@ -10,7 +10,7 @@ extension HostedUITests {
 /// touches, and that the bar of a campaign without the element is today's 28 pt strip.
 @Suite("Reels authored seek bar", .serialized, .tags(.component, .media))
 @MainActor
-struct ReelsAuthoredSeekBarTests {
+struct AuthoredSeekBarTests {
     private static let magenta = (r: 255, g: 0, b: 255)
 
     /// A 4-unit magenta line, thumb off, in the rect `x 0.05, y 0.8, width 0.9, height 0.05` (35 pt tall on a 393 pt screen:
@@ -59,6 +59,27 @@ struct ReelsAuthoredSeekBarTests {
         let above = ReelsPageLayoutTests.pixel(image, at: CGPoint(x: x, y: frame.maxY - 4 * scale - 6))
         #expect((line.r, line.g, line.b) == Self.magenta, "the line sits at the bottom of the box: \(line)")
         #expect((above.r, above.g, above.b) != Self.magenta, "and nothing of it above its thickness: \(above)")
+    }
+
+    // Fails if the line is drawn at the bottom of the shifted touch box instead of the bottom of the RECT (rule 4, the table's
+    // `bar-top-edge`: rect y 0..10 pt, touch 0..44): the line would be 34 pt too low (`ReelsSeekBar.authoredLift`).
+    @Test("a bar at the top edge keeps its line at the bottom of the rect, not of the 44 pt touch box")
+    func topEdgeLineStaysAtTheRect() async throws {
+        // A canvas taller than the box (as on a tablet) puts the rect past the top edge: the resolver shifts it in, to y 0..10 pt.
+        let scale = UIScreen.main.bounds.width / 360
+        var bar = Self.moved
+        bar.canvasSize = CGSize(width: 360, height: 1_600)
+        bar.rect = ChromeFractions(x: 0.05, y: 0, width: 0.9, height: 10 / (1_600 * scale))
+        let rig = try rig(seekBar: bar)
+        defer { rig.tearDown() }
+        try #require(await rig.waitPlaying())
+        let frame = try #require(barFrame(rig))
+        #expect(abs(frame.minY - rig.insets.top) < 1.5 && abs(frame.height - 44) < 1.5, "the touch box is shifted down to the top: \(frame)")
+        let image = rig.snapshot()
+        let line = ReelsPageLayoutTests.pixel(image, at: CGPoint(x: frame.midX, y: frame.minY + 8))
+        let low = ReelsPageLayoutTests.pixel(image, at: CGPoint(x: frame.midX, y: frame.maxY - 1.5))
+        #expect((line.r, line.g, line.b) == Self.magenta, "the line is in the rect's 6..10 pt: \(line)")
+        #expect((low.r, low.g, low.b) != Self.magenta, "and not at the bottom of the touch box: \(low)")
     }
 
     // Fails if a chrome with no `digia/seekBar` stops drawing today's strip: 28 pt tall, full width, on the bottom safe edge

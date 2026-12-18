@@ -75,8 +75,11 @@ struct ReelsVideoPage: View {
             gestureLayer(failed: failedNow)
             if !input.releasesHeavy, let overlay = input.reel.overlay { overlayView(overlay) }
             ChromePlayButtonLayer(
-                spec: env.playButton, shown: gate.tapPaused && shownFrame && !failedNow, insets: input.safeInsets,
-                onToggle: { gate.tap() })
+                spec: env.playButton,
+                shown: playButtonShown(
+                    userPaused: gate.userPaused, drawn: reelsVideoDrawn(mounts: mounts, firstFrame: firstFrame, settled: input.isSettled),
+                    failed: failedNow),
+                insets: input.safeInsets, onToggle: { pageTap(failed: failedNow) })
             if seekBarVisible(
                 campaignOn: env.showSeekBar, firstFrame: shownFrame, durationMs: durationMs,
                 failed: failedNow)
@@ -200,15 +203,18 @@ struct ReelsVideoPage: View {
     /// busy) borrows again and plays; otherwise the slot's tap is the sound (and, on a metered link, the start) and the full
     /// screen's is the pause.
     private func gestureLayer(failed: Bool) -> some View {
-        ReelsGestureLayer(gate: gate, announcesPause: !failed) {
-            guard !failed else { return }
-            if input.mountsPlayer, services.videoPool.heldPlayer(for: input.playerKey) == nil {
-                showAgain += 1
-            } else if env.embedded {
-                if env.onTap?() == true { gate.tap() }
-            } else {
-                gate.tap()
-            }
+        ReelsGestureLayer(gate: gate, announcesPause: !failed) { pageTap(failed: failed) }
+    }
+
+    /// What a tap on the page does, whoever makes it: the gesture layer, or a screen reader activating the play button.
+    private func pageTap(failed: Bool) {
+        guard !failed else { return }
+        if input.mountsPlayer, services.videoPool.heldPlayer(for: input.playerKey) == nil {
+            showAgain += 1
+        } else if env.embedded {
+            if env.onTap?() == true { gate.tap() }
+        } else {
+            gate.tap()
         }
     }
 
@@ -224,7 +230,7 @@ struct ReelsVideoPage: View {
         if let authored = env.seekBar { authoredSeekBar(authored) } else { legacySeekBar }
     }
 
-    private func seekBarView(authored: CampaignCanvasSeekBar? = nil, scale: CGFloat = 1) -> ReelsSeekBar {
+    private func seekBarView(authored: CampaignCanvasSeekBar? = nil, scale: CGFloat = 1, lift: CGFloat = 0) -> ReelsSeekBar {
         ReelsSeekBar(
             progress: progress, durationMs: durationMs,
             onEvents: { events in handle(events) },
@@ -234,10 +240,10 @@ struct ReelsVideoPage: View {
                     .seek(fraction: fraction, first: false, last: true), .end,
                 ])
             },
-            authored: authored, authoredScale: scale)
+            authored: authored, authoredScale: scale, authoredLift: lift)
     }
 
-    /// The authored bar (D21): its resolved touch box in the page's safe box, the line at the bottom of it. It draws above the
+    /// The authored bar (D21): its resolved touch box in the page's safe box, the line at the bottom of the RECT (lifted inside the touch box at the top edge). It draws above the
     /// overlay and takes the touches of its own box; the rest of the layer is clear and takes none.
     private func authoredSeekBar(_ spec: CampaignCanvasSeekBar) -> some View {
         let insets = input.safeInsets
@@ -246,10 +252,10 @@ struct ReelsVideoPage: View {
                 width: max(proxy.size.width - insets.leading - insets.trailing, 0),
                 height: max(proxy.size.height - insets.top - insets.bottom, 0))
             let placed = resolveChromeElement(
-                kind: .seekBar, present: true, rect: spec.rect, canvas: spec.canvasSize, box: box, minTouch: reelsSeekBarMinTouch)
+                kind: .seekBar, present: true, rect: spec.rect, canvas: spec.canvasSize, box: box, minTouch: seekBarMinTouch)
             if placed.touch.width > 0, placed.touch.height > 0 {
                 let scale = spec.canvasSize.width > 0 ? box.width / spec.canvasSize.width : 1
-                seekBarView(authored: spec, scale: scale)
+                seekBarView(authored: spec, scale: scale, lift: max(placed.touch.maxY - placed.rect.maxY, 0))
                     .frame(width: placed.touch.width, height: placed.touch.height)
                     .offset(x: insets.leading + placed.touch.minX, y: insets.top + placed.touch.minY)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

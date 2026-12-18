@@ -367,4 +367,24 @@ struct ReelsPageRulesTests {
         #expect(spec.holdsFirstFrameForStartSeek)
         #expect(spec.startMs == 3_000)
     }
+
+    // Fails if the button's condition gains a `playing`/`active` term (a system pause or a slot losing its turn would hide the
+    // person's pause button, D21 3.2), or if it drops the drawn or failed terms.
+    @Test("the play button shows while the person's pause holds on a drawn page that has not failed, whatever else pauses it")
+    func playButtonCondition() {
+        #expect(playButtonShown(userPaused: true, drawn: true, failed: false))
+        #expect(!playButtonShown(userPaused: false, drawn: true, failed: false))
+        #expect(!playButtonShown(userPaused: true, drawn: false, failed: false))
+        #expect(!playButtonShown(userPaused: true, drawn: true, failed: true))
+    }
+
+    // Fails if a video page whose player was given back (an idle slot shows its poster) stops counting as drawn, so the button
+    // would vanish while the person's pause still holds; or if a mounted page without a frame counts.
+    @Test("a video page counts as drawn with its first frame, or as the settled poster once its player was given back")
+    func videoDrawn() {
+        #expect(reelsVideoDrawn(mounts: true, firstFrame: true, settled: true))
+        #expect(!reelsVideoDrawn(mounts: true, firstFrame: false, settled: true), "mounted, no frame yet")
+        #expect(reelsVideoDrawn(mounts: false, firstFrame: false, settled: true), "the slot lost its turn: the poster, the pause holds")
+        #expect(!reelsVideoDrawn(mounts: false, firstFrame: false, settled: false), "a page that is not the settled one")
+    }
 }

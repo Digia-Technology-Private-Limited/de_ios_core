@@ -118,6 +118,14 @@ final class ReelsPlayGate: ObservableObject {
     }
 }
 
+/// The play button shows while the person's own pause holds and the page has drawn (D21 3.2): a system pause on top of it (the
+/// slot losing its turn, a cover, the background) does not hide it, so it needs no `playing` or `active` term.
+func playButtonShown(userPaused: Bool, drawn: Bool, failed: Bool) -> Bool { userPaused && drawn && !failed }
+
+/// Whether a video page counts as drawn for the play button: it has its first frame, or its player was given back (an idle slot)
+/// and it shows its poster, where the person's pause still holds.
+func reelsVideoDrawn(mounts: Bool, firstFrame: Bool, settled: Bool) -> Bool { mounts ? firstFrame : settled }
+
 /// The seek bar shows (D11) only when the campaign has it on (`showSeekBar`, which defaults to on; the full-screen and the
 /// `inSlot` player both show it), the reel has drawn its first frame, the duration is known (a live stream
 /// has none: AVFoundation reports it as indefinite, which the engine reads as nil) and the reel has not failed.

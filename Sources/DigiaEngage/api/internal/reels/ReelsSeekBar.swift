@@ -6,7 +6,7 @@ import UIKit
 let reelsSeekBarTouchHeight: CGFloat = 28
 
 /// The least touch height of an authored seek bar (D21): the rect grown upward to it, the line staying put.
-let reelsSeekBarMinTouch: CGFloat = 44
+let seekBarMinTouch: CGFloat = 44
 
 /// What the seek bar draws and a page reports into the player, kept apart from the page so a 10 Hz playhead redraws
 /// the bar alone (P3r1-11): the page holds it in `@State` and never observes it.
@@ -70,9 +70,9 @@ struct ReelsSeekBar: View {
     /// The authored bar (`digia/seekBar`, D21) and the canvas-to-points scale it is drawn at; nil is today's strip, untouched.
     var authored: CampaignCanvasSeekBar?
     var authoredScale: CGFloat = 1
-
-    @Environment(\.colorScheme) private var colorScheme
-    @ObservedObject private var theme = CampaignCanvasTheme.shared
+    /// How far above the bottom of the touch box the authored line sits: the touch box is the rect grown upward, and shifted down
+    /// at the top edge, but the line stays at the bottom of the RECT (D21 rule 4).
+    var authoredLift: CGFloat = 0
 
     /// The polled position, for VoiceOver and the adjust steps.
     private var fraction: CGFloat {
@@ -120,7 +120,10 @@ struct ReelsSeekBar: View {
     /// The authored bar fills the frame its page gives it (the touch box); the line sits at the bottom of it and the thumb is centred
     /// on the line (D21). A page that cannot place it never reaches here with a non-positive size.
     private func authoredBar(_ spec: CampaignCanvasSeekBar) -> some View {
-        let dark = theme.isDark(colorScheme)
+        AuthoredSeekBarLook { dark in authoredBarContent(spec, dark: dark) }
+    }
+
+    private func authoredBarContent(_ spec: CampaignCanvasSeekBar, dark: Bool) -> some View {
         let line = CGFloat(progress.touching ? spec.activeBarHeight : spec.barHeight) * authoredScale
         let thumb = CGFloat(spec.thumbSize) * authoredScale
         let corner = CGFloat(spec.cornerRadius) * authoredScale
@@ -132,8 +135,13 @@ struct ReelsSeekBar: View {
                 let shown = shownFraction(at: reelsUptimeMs())
                 GeometryReader { proxy in
                     ZStack(alignment: .bottomLeading) {
-                        RoundedRectangle(cornerRadius: corner).fill(trackColor).frame(height: line)
-                        RoundedRectangle(cornerRadius: corner).fill(active).frame(width: proxy.size.width * shown, height: line)
+                        // The full track is clipped by the corner radius; the progress inside it ends square (as Android).
+                        ZStack(alignment: .leading) {
+                            Rectangle().fill(trackColor)
+                            Rectangle().fill(active).frame(width: proxy.size.width * shown)
+                        }
+                        .frame(height: line)
+                        .clipShape(RoundedRectangle(cornerRadius: corner))
                         if progress.touching, thumb > 0 {
                             Circle().fill(thumbColor).frame(width: thumb, height: thumb)
                                 .offset(x: proxy.size.width * shown - thumb / 2, y: (thumb - line) / 2)
@@ -141,6 +149,7 @@ struct ReelsSeekBar: View {
                         }
                     }
                     .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottomLeading)
+                    .offset(y: -max(authoredLift, 0))
                 }
             }
             .allowsHitTesting(false)
@@ -165,6 +174,16 @@ struct ReelsSeekBar: View {
             }
         }
     }
+}
+
+/// Reads the theme and the colour scheme for the authored bar alone: the legacy bar never observes either.
+private struct AuthoredSeekBarLook<Content: View>: View {
+    @ViewBuilder let content: (_ dark: Bool) -> Content
+
+    @Environment(\.colorScheme) private var colorScheme
+    @ObservedObject private var theme = CampaignCanvasTheme.shared
+
+    var body: some View { content(theme.isDark(colorScheme)) }
 }
 
 /// The bar's touches, read in UIKit so the gesture is the bar's alone: while a finger is on it the pager's pan is held

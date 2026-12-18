@@ -69,19 +69,11 @@ struct ReelsImagePage: View {
                 }
                 if failed { failureLabel }
             }
-            ReelsGestureLayer(gate: gate, announcesPause: !failed) {
-                // A tap pauses the timer; in a slot the player's part comes first (take the turn, start), then the pause as everywhere.
-                guard !failed else { return }
-                if env.embedded {
-                    if env.onTap?() == true { gate.tap() }
-                } else {
-                    gate.tap()
-                }
-            }
+            ReelsGestureLayer(gate: gate, announcesPause: !failed) { pageTap(failed: failed) }
             if !input.releasesHeavy, let overlay = reel.overlay { ReelsOverlayLayer(overlay: overlay, input: input, env: env) }
             ChromePlayButtonLayer(
-                spec: env.playButton, shown: gate.tapPaused && shown && !failed, insets: input.safeInsets,
-                onToggle: { gate.tap() })
+                spec: env.playButton, shown: playButtonShown(userPaused: gate.userPaused, drawn: load.drawn, failed: failed),
+                insets: input.safeInsets, onToggle: { pageTap(failed: failed) })
         }
         .onAppear {
             load.configure(tuning)
@@ -127,6 +119,17 @@ struct ReelsImagePage: View {
         }
         .task(id: TimerKey(settled: input.isSettled, playing: playingNow, drawn: load.drawn, failed: failed, duration: duration)) {
             await tick(playing: playingNow, duration: duration)
+        }
+    }
+
+    /// What a tap on the page does, whoever makes it: the gesture layer, or a screen reader activating the play button. A tap pauses
+    /// the timer; in a slot the player's part comes first (take the turn, start), then the pause as everywhere.
+    private func pageTap(failed: Bool) {
+        guard !failed else { return }
+        if env.embedded {
+            if env.onTap?() == true { gate.tap() }
+        } else {
+            gate.tap()
         }
     }
 
