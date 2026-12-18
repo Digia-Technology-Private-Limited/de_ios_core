@@ -37,15 +37,6 @@ struct ReelsResumeHostedTests {
         return workspace.appendingPathComponent("testkit/mock-server/assets/strawberry.jpg").absoluteString
     }
 
-    private func posterShown(_ rig: ReelsHostedRig) -> Bool {
-        // A poster of the page on screen: the neighbours' posters sit off screen in the pager and do not count.
-        let screen = rig.window.bounds
-        return SdkHarness.find(in: rig.window) {
-            SdkHarness.identifier(of: $0) == "ReelPoster" && $0.accessibilityFrame.intersects(screen)
-                && $0.accessibilityFrame.intersection(screen).height > screen.height / 2
-        } != nil
-    }
-
     /// Reel 0 has played past 3 s on screen.
     private func playPastThreeSeconds(_ rig: ReelsHostedRig) async throws {
         try #require(await rig.waitPlaying())
@@ -54,15 +45,16 @@ struct ReelsResumeHostedTests {
 
     // Fails if the page seeks its held player back to 0 when it stops being the settled one (`ReelsVideoPage` `onChange(of:
     // isSettled)`, the old restart-at-0 rule), or lets it play on while away: the swipe back would land at 0, or the reel
-    // would have moved on while off screen. Also fails if the poster comes back over the returning reel (the cover must not
-    // flash on a reel that already drew its first frame).
-    @Test("a swipe away and back resumes the reel the pool still holds where it was, paused while away, with no poster on the return")
+    // would have moved on while off screen. Also fails if the reel loses its first frame on the way (a first-frame loss event
+    // for it, or its layer no longer ready for display): the poster would come back over a reel that already drew.
+    @Test("a swipe away and back resumes the reel the pool still holds where it was, paused while away, with its frame kept")
     func pooledReelResumes() async throws {
         let rig = try ReelsHostedRig(count: 3, posterUrl: try poster(), recordsPage: true)
         defer { rig.tearDown() }
         try await playPastThreeSeconds(rig)
         try #require(await rig.wait { rig.player(1) != nil }, "reel 1's player is held as the neighbour")
         let held = try #require(rig.player(0))
+        let lossesBefore = rig.pageEvents.filter { $0.page == 0 && !$0.shown }.count
 
         try await go(rig, to: 1, up: true)
         let away = held.positionMs
@@ -73,16 +65,17 @@ struct ReelsResumeHostedTests {
         #expect(away > 2_800, "it was left past 3 s, not at 0: \(away)")
 
         try swipe(rig, up: false)
-        var posterSeen = false
         var lowest = Int64.max
+        var layerLost = false
         let end = Date().addingTimeInterval(2.5)
         while Date() < end {
-            posterSeen = posterSeen || posterShown(rig)
             if let position = rig.player(0)?.positionMs { lowest = min(lowest, position) }
+            if rig.layer(of: 0)?.isReadyForDisplay == false { layerLost = true }
             try? await Task.sleep(nanoseconds: 20_000_000)
         }
         #expect(lowest >= away - 300, "the reel never went back toward 0: the lowest position seen was \(lowest), it was left at \(away)")
-        #expect(!posterSeen, "no poster shown over the returning reel")
+        #expect(!layerLost, "its layer stayed ready for display: nothing to cover with the poster")
+        #expect(rig.pageEvents.filter { $0.page == 0 && !$0.shown }.count == lossesBefore, "reel 0 never reported its frame lost")
         #expect(held.isPlaying, "and it plays on")
         #expect(held.positionMs > away, "from where it was")
     }
