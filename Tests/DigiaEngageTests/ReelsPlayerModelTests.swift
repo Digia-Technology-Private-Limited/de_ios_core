@@ -86,8 +86,8 @@ struct ReelsPlayerModelTests {
         func emit(_ record: TimelineRecord) { lock.withLock { seen.append(record.message) } }
     }
 
-    // Fails if the swipe's three events are read in the wrong order (the first frame, then the drag, then the settle), the
-    // hold is read after the plan moved on, or a settle logs more than once or not at all (D21 telemetry, INFO).
+    // Fails if a settle that follows a drag stops logging exactly one line (the landing page's readiness and the hold the plan stood
+    // in), or a drag that springs back logs (D21 telemetry, INFO). The order of the three events is pinned by the tracker's tests.
     @Test("a settled swipe logs one neighbour_ready_at_swipe line with the first frame before the drag")
     func swipeLogsNeighbourReady() async throws {
         let capture = LineCapture()
@@ -112,6 +112,53 @@ struct ReelsPlayerModelTests {
         model.pagerMoveStarted()
         model.pagerSettled(3)  // a drag that sprang back is no swipe
         #expect(capture.lines.count == 1)
+    }
+
+    private func capturing(_ body: (LineCapture) async throws -> Void) async rethrows {
+        let capture = LineCapture()
+        let level = DigiaLogger.level
+        DigiaLogger.configure(.info)
+        DigiaLogger.registerSink(capture)
+        defer { DigiaLogger.unregisterSink(capture); DigiaLogger.configure(level) }
+        try await body(capture)
+    }
+
+    private func mixedModel() -> ReelsPlayerModel {
+        var reels = (0 ..< 6).map { Reel(id: "r\($0)", videoUrl: "https://cdn.test/\($0).mp4", posterUrl: nil, overlay: nil) }
+        reels[3] = Reel(id: "r3", videoUrl: nil, posterUrl: nil, overlay: nil, imageUrl: "https://cdn.test/3.png")
+        return ReelsPlayerModel(reels: reels, startIndex: 2, config: ReelsPlayerConfig(), lowClass: false, host: ReelsPlayerHost())
+    }
+
+    // Fails if an image landing is logged (`!reels[page].isImage`: an image has no player, so "was its neighbour ready" is no question
+    // for it), or a video landing after it is not.
+    @Test("a swipe onto an image reel logs nothing, onto a video it does")
+    func imageLandingsAreNotLogged() async {
+        await capturing { capture in
+            let model = mixedModel()
+            model.pagerMoveStarted()
+            model.pagerSettled(3)
+            #expect(capture.lines.isEmpty, "page 3 is an image")
+            model.pagerMoveStarted()
+            model.pagerSettled(4)
+            #expect(capture.lines.count == 1)
+        }
+    }
+
+    // Fails if a swipe in a player that may not play (the idle slot, a cover, the app in the background) is logged
+    // (`state.playbackAllowed`): no plan holds players there, so a cold landing would be blamed on the plan.
+    @Test("a swipe while playback is not allowed logs nothing")
+    func idleSwipesAreNotLogged() async {
+        await capturing { capture in
+            let model = mixedModel()
+            model.setPlaybackAllowed(false)
+            model.pagerMoveStarted()
+            model.pagerSettled(4)
+            #expect(capture.lines.isEmpty)
+            model.setPlaybackAllowed(true)
+            model.pagerMoveStarted()
+            model.pagerSettled(5)
+            #expect(capture.lines.count == 1)
+        }
     }
 
     // Fails if the pages a fling passes mount a player (each would open a connection and a decoder for a page the person

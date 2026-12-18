@@ -118,6 +118,40 @@ struct ReelsPagerTests {
         #expect(rig.recorder.inputs[3]?.rank == .viewerPrev)
     }
 
+    private final class LineCapture: DiagnosticSink, @unchecked Sendable {
+        private let lock = NSLock()
+        private var seen: [String] = []
+        var lines: [String] { lock.withLock { seen } }
+        func accepts(_ record: TimelineRecord) -> Bool { record.message.hasPrefix("neighbour_ready_at_swipe") }
+        func emit(_ record: TimelineRecord) { lock.withLock { seen.append(record.message) } }
+    }
+
+    // Fails if the drag's start stops reaching the readiness clock (`scrollViewWillBeginDragging`: the swiped landing logs nothing),
+    // or a settle the person did not drag starts it (a scroll with no drag, VoiceOver's page scroll; the pager's own move for an
+    // advance, a chrome next or the keyboard): each of those lands on a page the plan held all along.
+    @Test("a drag logs one neighbour_ready_at_swipe line; a scroll with no drag, and a move the player asked for, log none")
+    func readinessIsLoggedForADragOnly() async {
+        let capture = LineCapture()
+        let level = DigiaLogger.level
+        DigiaLogger.configure(.info)
+        DigiaLogger.registerSink(capture)
+        defer { DigiaLogger.unregisterSink(capture); DigiaLogger.configure(level) }
+        let rig = mount(count: 5)
+        defer { ComponentTestHost.unmount(rig.window) }
+        rig.controller.animatesMoves = false
+
+        rig.visit(1)
+        #expect(capture.lines.isEmpty, "a settle with no drag")
+        rig.controller.scrollViewWillBeginDragging(rig.collection)
+        rig.visit(2)
+        #expect(capture.lines.count == 1, "\(capture.lines)")
+        #expect(capture.lines.first?.hasPrefix("neighbour_ready_at_swipe (page=2, from=1, dir=next") == true)
+
+        rig.model.session.requestMove(3)
+        #expect(await waitUntilMedia { rig.model.session.index == 3 })
+        #expect(capture.lines.count == 1, "a requested move is no swipe")
+    }
+
     // Fails if a move the session asks for (advance at the end of a reel, a chrome `next`) stops scrolling the pager.
     @Test("a move the session asks for scrolls the pager there and settles")
     func moveRequestScrolls() async {

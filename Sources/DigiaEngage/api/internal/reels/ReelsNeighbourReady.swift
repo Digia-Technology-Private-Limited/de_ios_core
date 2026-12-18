@@ -24,9 +24,10 @@ func reelsNeighbourHold(held: Bool, leftPageHadFirstFrame: Bool, slow: Bool, low
     return .other
 }
 
-/// One swipe, from the drag start to the settle (D21 telemetry `neighbour_ready_at_swipe`). `frameVsDragMs` and
-/// `frameVsSettleMs` are the landing page's first-frame time minus the drag start / the settle time: negative means the
-/// frame was already drawn before that moment, nil means it had no frame yet.
+/// One swipe the person made, from the pager's drag start (`scrollViewWillBeginDragging`, after the touch slop) to the settle
+/// (D21 telemetry `neighbour_ready_at_swipe`). `frameVsDragMs` and `frameVsSettleMs` are the landing page's first-frame time minus
+/// the drag start / the settle time: negative means the page's own surface (a neighbour's is off screen) had drawn its frame before
+/// that moment. `frameVsSettleMs` is nil when the landing page had drawn no frame, and `frameVsDragMs` then too.
 struct ReelsNeighbourReadyRecord: Equatable {
     var page: Int
     var from: Int
@@ -55,9 +56,11 @@ func reelsDeviceClassName(_ deviceClass: DeviceClass) -> String {
     }
 }
 
-/// Remembers when each reel drew its first frame and when the drag started, and answers at the settle whether the landing reel
-/// was ready before the person touched the screen. Main thread, nothing per frame (one record per settled swipe).
-/// `clock` is any monotonic millisecond clock.
+/// Remembers when each reel drew its first frame and when the person's drag started, and answers at the settle whether the landing
+/// reel was ready before the drag began. Only a drag is a swipe: a move the player asked for (an advance at the end of a reel, a
+/// chrome next or previous, the keyboard, VoiceOver's page scroll) lands on a page the plan held a player for all along and would
+/// read as ready whatever the swipes do, so a settle with no drag logs nothing. Main thread, nothing per frame (one record per
+/// settled swipe). `clock` is any monotonic millisecond clock.
 @MainActor
 final class ReelsNeighbourReadyTracker {
     private var frameAt: [Int: Int64] = [:]
@@ -78,12 +81,13 @@ final class ReelsNeighbourReadyTracker {
         frameAt[page] = nil
     }
 
-    /// The pager started to move (a drag or a requested move); the first start of a swipe counts.
+    /// The person's drag began (`scrollViewWillBeginDragging`); the first start of a swipe counts.
     func onMoveStart() {
         if dragAt == nil { dragAt = clock() }
     }
 
-    /// The pager rests on `page`: nil when it is the page it already rested on (a drag that sprang back).
+    /// The pager rests on `page`: nil when it is the page it already rested on (a drag that sprang back) or no drag began (a move the
+    /// player asked for, VoiceOver's page scroll).
     func onSettle(
         page: Int, deviceClass: String, hold: (_ from: Int) -> ReelsNeighbourHold
     ) -> ReelsNeighbourReadyRecord? {
@@ -92,12 +96,13 @@ final class ReelsNeighbourReadyTracker {
         dragAt = nil
         guard page != from else { return nil }
         settledPage = page
+        guard let drag else { return nil }
         let now = clock()
         let frame = frameAt[page]
         return ReelsNeighbourReadyRecord(
             page: page, from: from,
-            ready: frame != nil && drag != nil && frame! <= drag!,
-            frameVsDragMs: frame != nil && drag != nil ? frame! - drag! : nil,
+            ready: frame.map { $0 <= drag } ?? false,
+            frameVsDragMs: frame.map { $0 - drag },
             frameVsSettleMs: frame.map { $0 - now },
             deviceClass: deviceClass, hold: hold(from))
     }

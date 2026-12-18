@@ -165,7 +165,6 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
         moves = model.session.$moveRequest.compactMap { $0 }.receive(on: RunLoop.main).sink { [weak self] target in
             guard let self else { return }
             model.session.moveTaken()
-            model.pagerMoveStarted()
             scroll(to: target, animated: animatesMoves)
             if !animatesMoves { settleIfAtRest() }
         }

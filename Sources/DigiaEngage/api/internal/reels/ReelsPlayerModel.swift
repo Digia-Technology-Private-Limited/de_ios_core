@@ -63,7 +63,7 @@ final class ReelsPlayerModel: ObservableObject {
     /// What the accumulators hear (I9), nil for a player with no entry (the pager's tests).
     private let observer: ReelsPlayerObserver?
     private var muteWatch: AnyCancellable?
-    /// D21 telemetry: one `neighbour_ready_at_swipe` line per settled swipe that changes page (video landings).
+    /// D21 telemetry: one `neighbour_ready_at_swipe` line per swipe the person dragged that changes page (video landings, playback allowed).
     private let readiness: ReelsNeighbourReadyTracker
     private let deviceClassName = reelsDeviceClassName(deviceClassFor(physicalMemoryBytes: ProcessInfo.processInfo.physicalMemory))
 
@@ -217,7 +217,7 @@ final class ReelsPlayerModel: ObservableObject {
         if state.anchor != page { state.anchor = page }
     }
 
-    /// The pager started to move (a drag, or a requested move): the clock of the swipe's drag start.
+    /// The person's drag began: the clock of the swipe's drag start. A move the player asks for does not start it.
     func pagerMoveStarted() {
         readiness.onMoveStart()
     }
@@ -230,7 +230,7 @@ final class ReelsPlayerModel: ObservableObject {
                 held: state.mounted.contains(page), leftPageHadFirstFrame: state.firstFrames.contains(from),
                 slow: plan?.lastPlannedSlow ?? false, lowClass: lowClass, backwards: page < from)
         }
-        if let record, reels.indices.contains(page), !reels[page].isImage, log.isEnabled(.info) {
+        if let record, state.playbackAllowed, reels.indices.contains(page), !reels[page].isImage, log.isEnabled(.info) {
             log.i(reelsNeighbourReadyLog(record))
         }
         let changed = session.settle(page)

@@ -44,6 +44,35 @@ struct ReelsNeighbourReadyTests {
         #expect(none?.frameVsSettleMs == nil)
     }
 
+    // Fails if the frame and the drag starting in the same millisecond stops counting as ready (`frame <= drag`; the events are
+    // read in that order and a real clock often ties them), or the offsets stop being the landing frame's minus the drag's.
+    @Test("a first frame at the very moment the drag starts is ready")
+    func frameAtTheDragIsReady() {
+        let clock = Clock()
+        let t = tracker(clock)
+        clock.now = 300; t.onFirstFrame(5)
+        t.onMoveStart()
+        let record = settle(t, clock, at: 450, page: 5)
+        #expect(record?.ready == true)
+        #expect(record?.frameVsDragMs == 0)
+        #expect(record?.frameVsSettleMs == -150)
+    }
+
+    // Fails if a settle that no drag began logs (an advance at the end of a reel, a chrome next, VoiceOver's page scroll: the
+    // landing page was held all along, so it would read as ready whatever the swipes do), or such a settle is not remembered as the
+    // page the next swipe leaves.
+    @Test("a settle with no drag is no swipe, and the next swipe leaves the page it landed on")
+    func noDragNoLine() {
+        let clock = Clock()
+        let t = tracker(clock)
+        clock.now = 10; t.onFirstFrame(5); t.onFirstFrame(6)
+        #expect(settle(t, clock, at: 100, page: 5) == nil)
+        clock.now = 120; t.onMoveStart()
+        let swipe = settle(t, clock, at: 300, page: 6)
+        #expect(swipe?.from == 5, "the page the player moved to is the one the swipe leaves")
+        #expect(swipe?.ready == true)
+    }
+
     // Fails if a drag that springs back to the page it left logs, or a lost frame still counts.
     @Test("a spring-back is no swipe and a lost frame is not ready")
     func springBackAndLostFrame() {
