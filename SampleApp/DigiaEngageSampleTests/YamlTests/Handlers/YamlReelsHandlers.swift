@@ -217,8 +217,43 @@ private func elementIds(_ canvas: CampaignCanvas?) -> Set<String> {
 /// What a reel's page shows, read from the elements of its cell.
 @MainActor private func pageShows(
     _ args: [String: Any], reel: Reel, cell: UIView, chromeRoot: UIView, chrome: CampaignCanvas?,
-    muteLabelRoot: UIView, box: CGRect, failure: (String, String?, String?) -> YamlTestFailure
+    muteLabelRoot: UIView, box: CGRect, seekBar: CampaignCanvasSeekBar? = nil,
+    failure: (String, String?, String?) -> YamlTestFailure
 ) -> YamlTestFailure? {
+    if args["seekBarAt"] != nil || args["seekBarRect"] != nil {
+        guard let bar = elements(in: cell, id: "ReelSeekBar").first, !box.isEmpty, let window = cell.window else {
+            return failure("the page draws no seek bar", "seekBarAt / seekBarRect", "no seek bar")
+        }
+        // The bar's frame is its touch box; the drawn rect is the part of it at the bottom, as tall as the resolver says.
+        let touch = window.convert(bar.accessibilityFrame, from: window.screen.coordinateSpace)
+        let placed = resolveChromeElement(
+            kind: .seekBar, present: seekBar != nil, rect: seekBar?.rect, canvas: seekBar?.canvasSize ?? CGSize(width: 360, height: 640),
+            box: box.size, minTouch: reelsSeekBarMinTouch)
+        let drawn = CGRect(x: touch.minX, y: touch.maxY - placed.rect.height, width: touch.width, height: placed.rect.height)
+        func percent(_ value: CGFloat, _ origin: CGFloat, _ size: CGFloat) -> Double { Double((value - origin) / size * 100) }
+        func number(_ dictionary: [String: Any], _ key: String) -> Double { (dictionary[key] as? NSNumber)?.doubleValue ?? .nan }
+        if let at = args["seekBarAt"] as? [String: Any] {
+            let x = percent(drawn.midX, box.minX, box.width), y = percent(drawn.midY, box.minY, box.height)
+            let tolerance = (at["tolerancePercent"] as? NSNumber)?.doubleValue ?? 2
+            if !(abs(x - number(at, "x")) <= tolerance && abs(y - number(at, "y")) <= tolerance) {
+                return failure(
+                    "the seek bar's centre is at \(String(format: "%.1f", x)) %, \(String(format: "%.1f", y)) % of the box",
+                    "seekBarAt: \(number(at, "x")), \(number(at, "y")) +-\(tolerance)", String(format: "%.1f, %.1f", x, y))
+            }
+        }
+        if let want = args["seekBarRect"] as? [String: Any] {
+            let tolerance = (want["tolerancePercent"] as? NSNumber)?.doubleValue ?? 2
+            let got = [
+                "x": percent(drawn.minX, box.minX, box.width), "y": percent(drawn.minY, box.minY, box.height),
+                "width": Double(drawn.width / box.width * 100), "height": Double(drawn.height / box.height * 100),
+            ]
+            for (key, value) in got where !(abs(value - number(want, key) * 100) <= tolerance) {
+                return failure(
+                    "the seek bar's \(key) is \(String(format: "%.1f", value)) % of the box",
+                    "seekBarRect.\(key): \(number(want, key)) +-\(tolerance) %", String(format: "%.1f", value / 100))
+            }
+        }
+    }
     if let want = args["userPaused"] as? Bool {
         // The page's tap control says "Play" exactly while the person's tap has paused it (the gate's `tapPaused`).
         let paused = hasLabel(in: cell, ["Play"])
@@ -397,7 +432,7 @@ private func matchesWanted(_ got: Any, _ want: Any?) -> Bool {
         if fit != want { return fail("reel \(page) is fitted \(fit)", "fit: \(want)", "fit: \(fit)") }
     }
     guard let layerView = presentedStoryViewer(world)?.view else { return fail("no player view", nil, nil) }
-    if args.keys.contains(where: { ["failed", "seekBar", "image", "muteControl", "playButton", "userPaused", "playButtonAt"].contains($0) }) {
+    if args.keys.contains(where: { ["failed", "seekBar", "image", "muteControl", "playButton", "userPaused", "playButtonAt", "seekBarAt", "seekBarRect"].contains($0) }) {
         guard let pageCell = cell(pager, page: page) else {
             return fail("the pager has no cell for reel \(page)", "the settled page's cell", "none")
         }
@@ -408,7 +443,7 @@ private func matchesWanted(_ got: Any, _ want: Any?) -> Bool {
                 let insets = layerView.safeAreaInsets
                 return window.bounds.inset(by: insets)
             } ?? .zero,
-            failure: fail)
+            seekBar: showing.config.player.seekBar, failure: fail)
         {
             return failure
         }
@@ -484,7 +519,7 @@ private let slotPlayerKeys: Set<String> = [
             return fail("the slot is \(String(format: "%.3f", ratio)) as tall as it is wide", "heightRatio: \(want)", "heightRatio: \(String(format: "%.3f", ratio))")
         }
     }
-    if args.keys.contains(where: { ["seekBar", "image", "muteControl", "overlay", "poster", "playButton", "userPaused", "playButtonAt"].contains($0) }) {
+    if args.keys.contains(where: { ["seekBar", "image", "muteControl", "overlay", "poster", "playButton", "userPaused", "playButtonAt", "seekBarAt", "seekBarRect"].contains($0) }) {
         guard let pageCell = cell(pager, page: page) else {
             return fail("the slot's pager has no cell for reel \(page)", "the settled page's cell", "none")
         }
@@ -492,7 +527,9 @@ private let slotPlayerKeys: Set<String> = [
         let container: UIView = pager.superview?.superview ?? pager
         if let failure = pageShows(
             args, reel: reel, cell: pageCell, chromeRoot: container, chrome: nil, muteLabelRoot: container,
-            box: pager.convert(pager.bounds, to: world.window), failure: fail)
+            box: pager.convert(pager.bounds, to: world.window),
+            seekBar: { if case let .reels(config)? = SDKInstance.shared.reelsSurface.entryCampaign(payload)?.config { config.player.seekBar } else { nil } }(),
+            failure: fail)
         {
             return failure
         }

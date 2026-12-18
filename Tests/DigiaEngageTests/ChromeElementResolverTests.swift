@@ -100,4 +100,30 @@ struct ChromeElementResolverTests {
         let bad = CampaignCanvasPlayButton.parse(chrome: try chrome("reels-chrome-invalid"), designTokens: tokens)
         #expect(bad.visible && bad.rect == nil && bad.iconColor == nil && bad.backgroundColor == nil, "bad rect and props: the defaults")
     }
+
+    // Fails if a chrome with no seek bar child stops meaning "today's bar" (nil), a moved bar loses its rect or numbers, a prop out of
+    // range stops being clamped to the design's bounds (barHeight 1-16, activeBarHeight 1-24, cornerRadius 0-12, thumbSize 0-32), or a
+    // prop that is not a number stops being the default.
+    @Test("the seek bar: absent is nil, a moved one keeps its rect and numbers, out-of-range numbers clamp, unreadable ones are the defaults")
+    func seekBarParse() throws {
+        let tokens = DesignTokenCatalog.empty
+        #expect(CampaignCanvasSeekBar.parse(chrome: nil, designTokens: tokens) == nil)
+        #expect(CampaignCanvasSeekBar.parse(chrome: try chrome("reels-chrome-old"), designTokens: tokens) == nil)
+        let moved = try #require(CampaignCanvasSeekBar.parse(chrome: try chrome("reels-chrome-moved"), designTokens: tokens))
+        #expect(moved.rect == ChromeFractions(x: 0.05, y: 0.8, width: 0.9, height: 0.05))
+        #expect([moved.barHeight, moved.activeBarHeight, moved.cornerRadius, moved.thumbSize] == [4, 8, 2, 16])
+        #expect(moved.activeColor != nil && moved.trackColor != nil && moved.thumbColor != nil)
+
+        func parse(_ props: [String: Any], rect: Any? = ["x": 0, "y": 0.5, "width": 1, "height": 0.1]) throws -> CampaignCanvasSeekBar {
+            let child: [String: Any] = ["kind": "widget", "id": "s", "rect": rect as Any, "widget": ["type": "digia/seekBar", "props": props]]
+            return try #require(CampaignCanvasSeekBar.parse(chrome: ["children": [child]], designTokens: tokens))
+        }
+        let big = try parse(["barHeight": 99, "activeBarHeight": 99, "cornerRadius": 99, "thumbSize": 99])
+        #expect([big.barHeight, big.activeBarHeight, big.cornerRadius, big.thumbSize] == [16, 24, 12, 32])
+        let small = try parse(["barHeight": 0, "activeBarHeight": -3, "cornerRadius": -1, "thumbSize": -5])
+        #expect([small.barHeight, small.activeBarHeight, small.cornerRadius, small.thumbSize] == [1, 1, 0, 0], "thumbSize 0 stays 0: no thumb")
+        let bad = try parse(["barHeight": "9", "activeBarHeight": true, "thumbSize": Double.nan, "activeColor": 5], rect: ["x": 2])
+        #expect([bad.barHeight, bad.activeBarHeight, bad.cornerRadius, bad.thumbSize] == [2, 4, 0, 12], "unreadable: the defaults")
+        #expect(bad.rect == nil && bad.activeColor == nil, "a bad rect and colour: the defaults")
+    }
 }

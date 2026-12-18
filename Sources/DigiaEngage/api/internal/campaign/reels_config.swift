@@ -54,6 +54,8 @@ struct ReelsPlayerConfig: Equatable {
     /// The chrome's `digia/playButton` (D21): on at its default when the chrome has none. Read from the raw chrome, so a chrome
     /// the canvas parser rejects still leaves the button on.
     var playButton = CampaignCanvasPlayButton.standard
+    /// The chrome's `digia/seekBar` (D21); nil when the chrome has none: today's bar.
+    var seekBar: CampaignCanvasSeekBar?
 }
 
 struct Reel: Equatable {
@@ -147,6 +149,7 @@ struct ReelsConfig: Equatable {
         }
         var player = parsePlayer(json["player"] as? [String: Any], campaignKey: campaignKey)
         player.playButton = CampaignCanvasPlayButton.parse(chrome: json["chrome"] as? [String: Any], designTokens: designTokens)
+        player.seekBar = CampaignCanvasSeekBar.parse(chrome: json["chrome"] as? [String: Any], designTokens: designTokens)
         // A reels campaign was read: the link monitor starts now, seconds before any slot shows, so the first path (metered or not)
         // is there when the first in-slot player decides whether to start by itself (D6; its first update comes after `start()`).
         ReelsLinkSource.start()

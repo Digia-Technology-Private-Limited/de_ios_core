@@ -5,6 +5,9 @@ import UIKit
 /// The height of the seek bar's touch strip, above the bottom safe area; the overlay leaves it free (P3r1-02).
 let reelsSeekBarTouchHeight: CGFloat = 28
 
+/// The least touch height of an authored seek bar (D21): the rect grown upward to it, the line staying put.
+let reelsSeekBarMinTouch: CGFloat = 44
+
 /// What the seek bar draws and a page reports into the player, kept apart from the page so a 10 Hz playhead redraws
 /// the bar alone (P3r1-11): the page holds it in `@State` and never observes it.
 @MainActor
@@ -64,6 +67,12 @@ struct ReelsSeekBar: View {
     let onEvents: ([ReelsScrubTracker.Event]) -> Void
     /// VoiceOver's increment/decrement: seek to this part of the reel, as a first-and-last seek.
     let onAdjust: (CGFloat) -> Void
+    /// The authored bar (`digia/seekBar`, D21) and the canvas-to-points scale it is drawn at; nil is today's strip, untouched.
+    var authored: CampaignCanvasSeekBar?
+    var authoredScale: CGFloat = 1
+
+    @Environment(\.colorScheme) private var colorScheme
+    @ObservedObject private var theme = CampaignCanvasTheme.shared
 
     /// The polled position, for VoiceOver and the adjust steps.
     private var fraction: CGFloat {
@@ -79,7 +88,7 @@ struct ReelsSeekBar: View {
         return playedFraction(positionMs: shown, durationMs: durationMs)
     }
 
-    var body: some View {
+    @ViewBuilder private var legacyBar: some View {
         let track: CGFloat = progress.touching ? 4 : 2
         let handle: CGFloat = 12
         ZStack(alignment: .bottomLeading) {
@@ -106,6 +115,43 @@ struct ReelsSeekBar: View {
             ReelsSeekTouchLayer(onEvents: onEvents)
         }
         .frame(height: reelsSeekBarTouchHeight)
+    }
+
+    /// The authored bar fills the frame its page gives it (the touch box); the line sits at the bottom of it and the thumb is centred
+    /// on the line (D21). A page that cannot place it never reaches here with a non-positive size.
+    private func authoredBar(_ spec: CampaignCanvasSeekBar) -> some View {
+        let dark = theme.isDark(colorScheme)
+        let line = CGFloat(progress.touching ? spec.activeBarHeight : spec.barHeight) * authoredScale
+        let thumb = CGFloat(spec.thumbSize) * authoredScale
+        let corner = CGFloat(spec.cornerRadius) * authoredScale
+        let active = canvasColor(spec.activeColor, dark, .white)
+        let trackColor = canvasColor(spec.trackColor, dark, Color.white.opacity(0.3))
+        let thumbColor = canvasColor(spec.thumbColor, dark, .white)
+        return ZStack(alignment: .bottomLeading) {
+            TimelineView(.animation(paused: !progress.advancing || progress.scrubFraction != nil)) { _ in
+                let shown = shownFraction(at: reelsUptimeMs())
+                GeometryReader { proxy in
+                    ZStack(alignment: .bottomLeading) {
+                        RoundedRectangle(cornerRadius: corner).fill(trackColor).frame(height: line)
+                        RoundedRectangle(cornerRadius: corner).fill(active).frame(width: proxy.size.width * shown, height: line)
+                        if progress.touching, thumb > 0 {
+                            Circle().fill(thumbColor).frame(width: thumb, height: thumb)
+                                .offset(x: proxy.size.width * shown - thumb / 2, y: (thumb - line) / 2)
+                                .accessibilityIdentifier("ReelSeekHandle")
+                        }
+                    }
+                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottomLeading)
+                }
+            }
+            .allowsHitTesting(false)
+            ReelsSeekTouchLayer(onEvents: onEvents)
+        }
+    }
+
+    var body: some View {
+        Group {
+            if let authored { authoredBar(authored) } else { legacyBar }
+        }
         .environment(\.layoutDirection, .leftToRight)
         .accessibilityElement(children: .ignore)
         .accessibilityIdentifier("ReelSeekBar")

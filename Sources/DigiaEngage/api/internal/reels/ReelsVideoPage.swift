@@ -17,6 +17,8 @@ struct ReelsPageEnv {
     /// The slot's part of a tap (D16, D21); true when the page then pauses or resumes.
     var onTap: (() -> Bool)?
     var playButton = CampaignCanvasPlayButton.standard
+    /// The chrome's `digia/seekBar` (D21); nil is today's bar.
+    var seekBar: CampaignCanvasSeekBar?
 }
 
 /// The reels page (reels plan I6; port of Android `ReelsVideoPage`): the video over the poster, the spinner, the failure
@@ -218,20 +220,48 @@ struct ReelsVideoPage: View {
 
     // MARK: Seek bar
 
-    private var seekBar: some View {
+    @ViewBuilder private var seekBar: some View {
+        if let authored = env.seekBar { authoredSeekBar(authored) } else { legacySeekBar }
+    }
+
+    private func seekBarView(authored: CampaignCanvasSeekBar? = nil, scale: CGFloat = 1) -> ReelsSeekBar {
+        ReelsSeekBar(
+            progress: progress, durationMs: durationMs,
+            onEvents: { events in handle(events) },
+            onAdjust: { fraction in
+                handle([
+                    .seek(fraction: fraction, first: true, last: false),
+                    .seek(fraction: fraction, first: false, last: true), .end,
+                ])
+            },
+            authored: authored, authoredScale: scale)
+    }
+
+    /// The authored bar (D21): its resolved touch box in the page's safe box, the line at the bottom of it. It draws above the
+    /// overlay and takes the touches of its own box; the rest of the layer is clear and takes none.
+    private func authoredSeekBar(_ spec: CampaignCanvasSeekBar) -> some View {
+        let insets = input.safeInsets
+        return GeometryReader { proxy in
+            let box = CGSize(
+                width: max(proxy.size.width - insets.leading - insets.trailing, 0),
+                height: max(proxy.size.height - insets.top - insets.bottom, 0))
+            let placed = resolveChromeElement(
+                kind: .seekBar, present: true, rect: spec.rect, canvas: spec.canvasSize, box: box, minTouch: reelsSeekBarMinTouch)
+            if placed.touch.width > 0, placed.touch.height > 0 {
+                let scale = spec.canvasSize.width > 0 ? box.width / spec.canvasSize.width : 1
+                seekBarView(authored: spec, scale: scale)
+                    .frame(width: placed.touch.width, height: placed.touch.height)
+                    .offset(x: insets.leading + placed.touch.minX, y: insets.top + placed.touch.minY)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+        }
+    }
+
+    private var legacySeekBar: some View {
         let insets = input.safeInsets
         return VStack(spacing: 0) {
             Spacer(minLength: 0)
-            ReelsSeekBar(
-                progress: progress, durationMs: durationMs,
-                onEvents: { events in handle(events) },
-                onAdjust: { fraction in
-                    handle([
-                        .seek(fraction: fraction, first: true, last: false),
-                        .seek(fraction: fraction, first: false, last: true), .end,
-                    ])
-                }
-            )
+            seekBarView()
             .padding(.leading, insets.leading)
             .padding(.trailing, insets.trailing)
             .padding(.bottom, insets.bottom)

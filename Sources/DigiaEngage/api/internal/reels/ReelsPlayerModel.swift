@@ -40,6 +40,8 @@ final class ReelsPlayerModel: ObservableObject {
     let showSeekBar: Bool
     /// The campaign's `digia/playButton` (D21).
     let playButton: CampaignCanvasPlayButton
+    /// The campaign's `digia/seekBar` (D21); nil: today's bar.
+    let seekBar: CampaignCanvasSeekBar?
     /// The `inSlot` player (D16): a slot, not a screen. Its tap pauses and resumes and its plan runs only while it is active.
     let embedded: Bool
     private var embeddedStarted = true
@@ -86,6 +88,7 @@ final class ReelsPlayerModel: ObservableObject {
         observer = host.observer
         showSeekBar = config.showSeekBar
         playButton = config.playButton
+        seekBar = config.seekBar
         session = ReelsSession(
             count: reels.count, startIndex: memory?.index ?? startIndex, config: config,
             positions: memory?.positions ?? ReelsPositionMemory())
@@ -196,7 +199,7 @@ final class ReelsPlayerModel: ObservableObject {
             showSeekBar: showSeekBar,
             onAction: { [weak self] page, request in self?.runPageAction(page, request, fromChrome: false) },
             embedded: embedded, onTap: { [weak self] in self?.slotTap() ?? false },
-            playButton: playButton)
+            playButton: playButton, seekBar: seekBar)
     }
 
     /// Gives every hold back (the player closed).

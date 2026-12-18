@@ -30,7 +30,7 @@ private let chromeBarMinWidth: Double = 64
 private let chromeLegacyBarHeight: Double = 28
 
 /// A wire member that is a finite number (not a boolean, not a string), as a double.
-private func chromeNumber(_ raw: Any?) -> Double? {
+func chromeNumber(_ raw: Any?) -> Double? {
     guard let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
     let value = number.doubleValue
     return value.isFinite ? value : nil
@@ -47,7 +47,7 @@ func chromeValidRect(_ raw: Any?) -> ChromeFractions? {
     return ChromeFractions(x: x, y: y, width: width, height: height)
 }
 
-private func chromeClamp(_ value: Double, _ low: Double, _ high: Double) -> Double { max(low, min(value, high)) }
+func chromeClamp(_ value: Double, _ low: Double, _ high: Double) -> Double { max(low, min(value, high)) }
 
 /// Places a chrome element in a safe box (design §5). `present` is whether the chrome has the child; `rect` its valid rect (nil =
 /// the kind's default). An absent play button is on at the default; an absent seek bar is today's 28 pt strip, unscaled. The
@@ -98,6 +98,14 @@ func resolveChromeElement(
     }
 }
 
+/// The chrome canvas the rect fractions are of: the chrome's own size when it is two positive numbers, else 360 x 640.
+func chromeCanvasSize(_ chrome: [String: Any]) -> CGSize {
+    var size = CGSize(width: 360, height: 640)
+    if let width = chromeNumber(chrome["canvasWidth"]), width > 0 { size.width = CGFloat(width) }
+    if let height = chromeNumber(chrome["canvasHeight"]), height > 0 { size.height = CGFloat(height) }
+    return size
+}
+
 /// The play button of a reels campaign (`digia/playButton`, D21). No child at all is ON at the default place and look; a child
 /// with `visible: false` is off, and no SDK default is drawn. A rect or a prop that cannot be read is the default (never an
 /// error): the look is the floater's, white on `#8C000000`.
@@ -117,8 +125,7 @@ struct CampaignCanvasPlayButton: Equatable {
     static func parse(chrome: [String: Any]?, designTokens: DesignTokenCatalog) -> CampaignCanvasPlayButton {
         guard let chrome else { return .standard }
         var button = CampaignCanvasPlayButton.standard
-        if let width = chromeNumber(chrome["canvasWidth"]), width > 0 { button.canvasSize.width = CGFloat(width) }
-        if let height = chromeNumber(chrome["canvasHeight"]), height > 0 { button.canvasSize.height = CGFloat(height) }
+        button.canvasSize = chromeCanvasSize(chrome)
         for case let child as [String: Any] in chrome["children"] as? [Any] ?? [] {
             guard let widget = child["widget"] as? [String: Any], widget["type"] as? String == wireType else { continue }
             button.rect = chromeValidRect(child["rect"])
@@ -131,5 +138,48 @@ struct CampaignCanvasPlayButton: Equatable {
             break
         }
         return button
+    }
+}
+
+/// The seek bar of a reels campaign (`digia/seekBar`, D21): its rect is the bar's place and touch box, the props its look. A
+/// chrome with no such child has no `CampaignCanvasSeekBar` at all (nil: today's bar). Whether the bar shows stays
+/// `player.showSeekBar`. A rect or a prop that cannot be read is the default; a number out of range is clamped. Never an error.
+struct CampaignCanvasSeekBar: Equatable {
+    /// Nil: the default rect.
+    var rect: ChromeFractions?
+    var activeColor: CampaignColor?
+    var trackColor: CampaignColor?
+    var thumbColor: CampaignColor?
+    /// Design units (points on a 360-wide canvas), clamped.
+    var barHeight: Double = 2
+    var activeBarHeight: Double = 4
+    var cornerRadius: Double = 0
+    var thumbSize: Double = 12
+    var canvasSize = CGSize(width: 360, height: 640)
+
+    static let wireType = "digia/seekBar"
+
+    /// The first `digia/seekBar` child of the raw `chrome` object; nil when it has none.
+    static func parse(chrome: [String: Any]?, designTokens: DesignTokenCatalog) -> CampaignCanvasSeekBar? {
+        guard let chrome else { return nil }
+        for case let child as [String: Any] in chrome["children"] as? [Any] ?? [] {
+            guard let widget = child["widget"] as? [String: Any], widget["type"] as? String == wireType else { continue }
+            var bar = CampaignCanvasSeekBar()
+            bar.canvasSize = chromeCanvasSize(chrome)
+            bar.rect = chromeValidRect(child["rect"])
+            let props = widget["props"] as? [String: Any] ?? [:]
+            func number(_ key: String, _ fallback: Double, _ low: Double, _ high: Double) -> Double {
+                chromeNumber(props[key]).map { chromeClamp($0, low, high) } ?? fallback
+            }
+            bar.barHeight = number("barHeight", bar.barHeight, 1, 16)
+            bar.activeBarHeight = number("activeBarHeight", bar.activeBarHeight, 1, 24)
+            bar.cornerRadius = number("cornerRadius", bar.cornerRadius, 0, 12)
+            bar.thumbSize = number("thumbSize", bar.thumbSize, 0, 32)
+            bar.activeColor = (try? designTokens.resolveColor(props["activeColor"])) ?? nil
+            bar.trackColor = (try? designTokens.resolveColor(props["trackColor"])) ?? nil
+            bar.thumbColor = (try? designTokens.resolveColor(props["thumbColor"])) ?? nil
+            return bar
+        }
+        return nil
     }
 }
