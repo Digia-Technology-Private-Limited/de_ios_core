@@ -42,6 +42,10 @@ struct ReelsVideoPage: View {
     @State private var durationMs: Int64?
     /// Bumped to borrow again and play when the page's player was taken (the engine's tap-to-play).
     @State private var showAgain = 0
+    /// Where the settled reel's player was when the page lost it (the pool took it, a decoder failed): the playhead its last poll
+    /// read. The borrow that follows starts there, not at the start this page mounted with (a restart at 0 otherwise). Cleared
+    /// when the page is left.
+    @State private var lostAtMs: Int64?
 
     var body: some View {
         let poster = reelPoster(input.reel)
@@ -84,20 +88,23 @@ struct ReelsVideoPage: View {
         .onDisappear { callbacks.onPlayingChanged(false) }
         .onChange(of: input.isSettled) { settled in
             // A reel resumes where it was left (D21b): the held player (the neighbour hold keeps the playhead) stays paused
-            // where it is, with its first frame on, so a swipe back shows no poster and no jump. Only a reel that ended and
-            // does not loop goes back to 0, paused, so its swipe back starts again.
+            // where it is, with its first frame on, so a swipe back shows no poster and no jump. Only a reel with no place to
+            // resume (it ended and does not loop, or was left within the end tolerance of its end) goes back to 0, paused, so
+            // its swipe back starts again.
             guard !settled else { return }
             gate.reset()
-            if let player = services.videoPool.heldPlayer(for: input.playerKey) {
-                let position = player.positionMs
-                callbacks.onLeaving(position, player.durationMs)
-                if position > 0, reelsResumeMs(positionMs: position, durationMs: player.durationMs, loops: input.loop) == nil {
-                    player.seek(toMillis: 0)
-                }
-            } else if progress.positionMs > 0 {
-                // The player was taken while the page was on screen: the last position it polled is what there is.
-                callbacks.onLeaving(progress.positionMs, durationMs)
+            let held = services.videoPool.heldPlayer(for: input.playerKey)
+            let leave = reelsLeave(
+                heldPositionMs: held?.positionMs, drewFrame: firstFrame, durationMs: held?.durationMs ?? durationMs, loops: input.loop,
+                lostAtMs: lostAtMs, visitPositionMs: progress.visitPositionMs)
+            if let report = leave.reportMs { callbacks.onLeaving(report, held?.durationMs ?? durationMs) }
+            if leave.restartsHeldPlayer {
+                held?.seek(toMillis: 0)
+                // The bar and VoiceOver read the held player's place, not the end it was left at, until the next poll.
+                progress.sought(to: 0)
             }
+            lostAtMs = nil
+            progress.visitPositionMs = nil
         }
         .task(id: PollKey(mounts: mounts, settled: input.isSettled, playing: playingNow, firstFrame: shownFrame)) {
             await poll(playingNow: playingNow)
@@ -120,11 +127,8 @@ struct ReelsVideoPage: View {
             playerKey: input.playerKey,
             poolPriority: input.rank,
             showAgain: showAgain,
-            // A player this page borrows anew starts at 0, or where the person left the reel in this showing (D21b: the seek
-            // lands before the first frame, so frame 0 is never drawn). Nil keeps the playhead a parked player of this key last
-            // had: only the handed-over start page until it joins, and a remount of the settled page that already drew its
-            // first frame (a cover took the view out of the window and back).
-            startMs: input.resumeHandedOver ? nil : (input.resumeAtMs ?? (input.resumesRemount ? nil : (input.rememberedMs ?? 0))),
+            // A player this page borrows anew starts at 0, or where the person left the reel in this showing (D21b; ``startMs``).
+            startMs: startMs,
             onFirstFrame: {
                 firstFrame = true
                 failed = false
@@ -133,6 +137,9 @@ struct ReelsVideoPage: View {
             },
             onLost: {
                 firstFrame = false
+                // A settled reel that lost its player starts again where its last poll saw it (the engine would start it at the
+                // page's own start, where it mounted); one not polled past 0 in this visit has nothing better.
+                if input.isSettled, let last = progress.visitPositionMs, last > 0 { lostAtMs = last }
                 callbacks.onFirstFrame(false)
             },
             onEnded: callbacks.onEnded,
@@ -152,6 +159,15 @@ struct ReelsVideoPage: View {
             firstFrame = false
             callbacks.onFirstFrame(false)
         }
+    }
+
+    /// Where a player this page borrows anew starts: nil keeps the playhead a parked player of the key last had (the handed-over start
+    /// page until it joins, and a remount of the settled page that already drew its first frame: a cover took the view out of the
+    /// window and back); else where the page lost its player in this visit, the `inSlot` player's saved place, or where the reel was left.
+    private var startMs: Int64? {
+        reelsPageStartMs(
+            resumeHandedOver: input.resumeHandedOver, isSettled: input.isSettled, lostAtMs: lostAtMs, durationMs: durationMs,
+            loops: input.loop, resumeAtMs: input.resumeAtMs, resumesRemount: input.resumesRemount, rememberedMs: input.rememberedMs)
     }
 
     private var failureLabel: some View {
@@ -231,7 +247,7 @@ struct ReelsVideoPage: View {
                 callbacks.onSeek()
                 services.videoPool.heldPlayer(for: input.playerKey)?.seek(toMillis: target)
                 // The bar shows the target until the playhead catches up: no snap-back, no run-ahead while the seek lands.
-                progress.sample(positionMs: target, advancing: false)
+                progress.sought(to: target)
                 callbacks.onProgress(target, durationMs)
                 if last { gate.scrub(false) }
             case .end:
@@ -260,7 +276,9 @@ struct ReelsVideoPage: View {
         while !Task.isCancelled {
             if let player = services.videoPool.heldPlayer(for: input.playerKey) {
                 let duration = player.durationMs
-                progress.sample(positionMs: player.positionMs, advancing: playingNow && player.avPlayer.timeControlStatus == .playing)
+                progress.sample(
+                    positionMs: player.positionMs,
+                    advancing: reelsPollAdvancing(playingNow: playingNow, status: player.avPlayer.timeControlStatus))
                 if durationMs != duration { durationMs = duration }
                 callbacks.onProgress(player.positionMs, duration)
             } else {

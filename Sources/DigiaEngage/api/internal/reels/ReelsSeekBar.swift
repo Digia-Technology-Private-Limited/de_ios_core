@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 import UIKit
 
@@ -18,12 +19,23 @@ final class ReelsProgress: ObservableObject {
     /// per-frame display position carries on from (D21). Display only: the poll's own value is what the accumulators hear.
     private(set) var sampledAtMs: Int64 = 0
     @Published private(set) var advancing = false
+    /// The playhead the poll (or a seek) last read in the visit of the page that holds this, nil before the first one of the visit.
+    /// What the page falls back to when its player is taken: ``positionMs`` alone cannot tell it from the visit before.
+    var visitPositionMs: Int64?
 
     /// The poll read the playhead at `position`; `advancing` is whether the player was playing (not paused, buffering or seeking).
     func sample(positionMs position: Int64, advancing: Bool, atMs: Int64 = reelsUptimeMs()) {
         sampledAtMs = atMs
         self.advancing = advancing
         positionMs = position
+        visitPositionMs = position
+    }
+
+    /// The player's own seek moved the playhead to `target`: the bar shows it as standing still until a poll sees the player advance
+    /// (no run-ahead while the seek lands).
+    func sought(to target: Int64) {
+        sample(positionMs: target, advancing: false)
+        visitPositionMs = target
     }
 
     /// The reel does not play here (paused, covered, not the settled page, no player): the bar's frame clock stops.
@@ -31,6 +43,13 @@ final class ReelsProgress: ObservableObject {
         if advancing { advancing = false }
     }
 }
+
+/// Whether the bar's frame clock stands still: the playhead is not advancing (paused, buffering, seeking), or a drag holds the bar
+/// (the fill follows the finger then).
+func reelsBarClockPaused(advancing: Bool, scrubbing: Bool) -> Bool { !advancing || scrubbing }
+
+/// Whether the poll saw the player advance: the page plays it and AVPlayer is playing (not buffering, not waiting on a seek).
+func reelsPollAdvancing(playingNow: Bool, status: AVPlayer.TimeControlStatus) -> Bool { playingNow && status == .playing }
 
 /// The thin bar at the bottom of the page (D11): the played part, and a handle while it is touched. Touching it shows the
 /// handle and dragging seeks; **a tap that does not move does nothing** (``ReelsScrubTracker``). The gesture is consumed
@@ -64,9 +83,9 @@ struct ReelsSeekBar: View {
         let track: CGFloat = progress.touching ? 4 : 2
         let handle: CGFloat = 12
         ZStack(alignment: .bottomLeading) {
-            // A frame clock only while the playhead advances and no finger holds the bar: the redraw is this bar's alone, so
+            // A frame clock only while the playhead advances and no drag is in progress: the redraw is this bar's alone, so
             // the page never re-renders per frame (D21).
-            TimelineView(.animation(paused: !progress.advancing || progress.scrubFraction != nil)) { _ in
+            TimelineView(.animation(paused: reelsBarClockPaused(advancing: progress.advancing, scrubbing: progress.scrubFraction != nil))) { _ in
                 let shown = shownFraction(at: reelsUptimeMs())
                 GeometryReader { proxy in
                     ZStack(alignment: .leading) {

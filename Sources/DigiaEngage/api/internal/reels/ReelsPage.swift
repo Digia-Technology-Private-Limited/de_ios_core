@@ -39,8 +39,9 @@ struct ReelsPageInput {
     /// parked player's playhead" (a nil start) holds only while that same player is still parked.
     var resumeAtMs: Int64?
     /// Where the person left this reel earlier in the showing (D21b), nil for a reel never left (or one that ended and does not
-    /// loop): a player the page borrows anew starts there instead of 0, so a swipe back to a reel the pool took shows its poster
-    /// until the first frame and then plays on from where it was. A player the page still holds is not seeked at all.
+    /// loop): a player the page borrows anew is put there instead of 0 (the engine defers the first frame until that seek has
+    /// landed, so the poster stays up and then the reel plays on from where it was), and an image's timer starts there. A player
+    /// the page still holds is not seeked at all.
     var rememberedMs: Int64?
     /// The player may play now: always, in the full-screen player (which keeps its frames while covered); the `inSlot` player only
     /// while the slot is active. An image page has no player to give back, so it counts as shown only while this holds (D17).
@@ -130,8 +131,9 @@ struct DefaultReelsPage: View {
             if !input.releasesHeavy, let overlay { overlay(input.reel) }
         }
         .onChange(of: input.isSettled) { settled in
-            // A reel resumes where it was left (D21b): the held player (the neighbour hold keeps the playhead) stays paused where
-            // it is. Only a reel that ended and does not loop goes back to 0, paused, so its swipe back starts again.
+            // The leave half of D21b only (this page is the pager tests'): the held player (the neighbour hold keeps the playhead)
+            // stays paused where it is, and a reel with no place to resume goes back to 0, paused. It never seeks a player it
+            // borrows anew to the remembered place (``ReelsVideoPage`` does, ``ReelsPageInput/rememberedMs``).
             guard !settled, let player = services.videoPool.heldPlayer(for: input.playerKey) else { return }
             let position = player.positionMs
             callbacks.onLeaving(position, player.durationMs)

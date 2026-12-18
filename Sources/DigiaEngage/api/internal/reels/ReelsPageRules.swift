@@ -24,6 +24,44 @@ func reelPoster(_ reel: Reel) -> ReelPoster {
     return ReelPoster(url: url, blurHash: reel.poster?.blurHash)
 }
 
+/// What a reel page that stops being the settled one hands the session's memory and does with its held player (D21b).
+struct ReelsLeave: Equatable {
+    /// The playhead to remember; nil keeps the memory as it was.
+    var reportMs: Int64?
+    /// The held player goes back to 0, paused: the reel has no place to resume (it ended and does not loop, or was left within
+    /// ``reelsResumeEndToleranceMs`` of its end), so its swipe back starts again with nothing to jump.
+    var restartsHeldPlayer: Bool
+}
+
+/// The leave of a page. A held player that drew its frame in this visit reports its own playhead. One that drew none has not been where
+/// the reel was left yet (still loading, or its start seek not landed): its playhead says nothing, so the memory is kept, except for
+/// the place the page lost the earlier player at (`lostAtMs`). A page with no player (the pool took it while the page was on screen)
+/// reports the last position it polled in this visit (`visitPositionMs`), when there was one.
+func reelsLeave(
+    heldPositionMs: Int64?, drewFrame: Bool, durationMs: Int64?, loops: Bool, lostAtMs: Int64?, visitPositionMs: Int64?
+) -> ReelsLeave {
+    guard let held = heldPositionMs else {
+        return ReelsLeave(reportMs: visitPositionMs.flatMap { $0 > 0 ? $0 : nil }, restartsHeldPlayer: false)
+    }
+    guard drewFrame else { return ReelsLeave(reportMs: lostAtMs, restartsHeldPlayer: false) }
+    return ReelsLeave(
+        reportMs: held,
+        restartsHeldPlayer: held > 0 && reelsResumeMs(positionMs: held, durationMs: durationMs, loops: loops) == nil)
+}
+
+/// Where a player a video page borrows anew is put (nil: where a parked player of the key last was). The handed-over start page keeps the
+/// player it joins; a settled page that lost its player starts where its last poll saw it (the engine starts a settled page at the
+/// start the page mounted with); the `inSlot` player's saved place; a remount of the settled page that already drew its first frame
+/// (a cover took the view out of the window and back) keeps the parked playhead; else where the reel was left, or 0.
+func reelsPageStartMs(
+    resumeHandedOver: Bool, isSettled: Bool, lostAtMs: Int64?, durationMs: Int64?, loops: Bool, resumeAtMs: Int64?,
+    resumesRemount: Bool, rememberedMs: Int64?
+) -> Int64? {
+    if resumeHandedOver { return nil }
+    if isSettled, let lostAtMs { return reelsResumeMs(positionMs: lostAtMs, durationMs: durationMs, loops: loops) ?? 0 }
+    return resumeAtMs ?? (resumesRemount ? nil : (rememberedMs ?? 0))
+}
+
 /// The poster stays until the video draws its first frame (O5: no dark or blank frame when a reel becomes the page),
 /// and comes back when the reel fails.
 func reelPosterVisible(firstFrame: Bool, failed: Bool) -> Bool { !firstFrame || failed }
@@ -106,6 +144,10 @@ func seekDue(lastSeekAtMs: Int64?, nowMs: Int64) -> Bool {
 /// the poll by more than twice `pollIntervalMs` (a stalled poll must not carry the bar on), stands still while the player
 /// does not advance (paused, buffering, seeking) and adds nothing for a clock that went back. A duration of 0 or less (or none)
 /// leaves the poll as it is (floored at 0).
+///
+/// A stall right after a playing poll steps the bar back: the bar ran on up to `2 * pollIntervalMs` (200 ms) past that poll, and the next
+/// poll that sees the player not advancing draws the poll's own position again. One step of at most 200 ms of the reel (a few points
+/// on a bar), by design: the other way would hold the bar still until a poll saw the stall, and let the bar lag a playing reel.
 func displayPositionMs(
     lastPollMs: Int64, lastPollAtMs: Int64, nowMs: Int64, durationMs: Int64?, playing: Bool, pollIntervalMs: Int64
 ) -> Int64 {
