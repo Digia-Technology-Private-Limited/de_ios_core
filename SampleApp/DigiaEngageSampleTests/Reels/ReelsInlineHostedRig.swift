@@ -52,7 +52,7 @@ final class ReelsInlineHostedRig {
     init(
         style: String, count: Int = 3, poster: Bool = false, host: Host = .plain, metered: Bool? = nil,
         startMuted: Bool = true, overlay: CampaignCanvas? = nil, imageAt: Set<Int> = [],
-        slotEntry: [String: Any] = [:]
+        slotEntry: [String: Any] = [:], chrome: [String: Any]? = nil
     ) async throws {
         self.style = style
         let workspace = try #require(FixtureLoader.workspaceURL())
@@ -113,7 +113,7 @@ final class ReelsInlineHostedRig {
         let picture = assets.appendingPathComponent("strawberry.jpg").absoluteString
         var campaigns = [try Self.campaign(
             style: style, videos: videos, poster: posterUrl, startMuted: startMuted, overlay: overlay,
-            imageAt: imageAt, picture: picture, slotEntry: slotEntry)]
+            imageAt: imageAt, picture: picture, slotEntry: slotEntry, chrome: chrome)]
         if case .twoSlots = host {
             campaigns.append(
                 try Self.campaign(
@@ -128,7 +128,7 @@ final class ReelsInlineHostedRig {
     private static func campaign(
         style: String, videos: [String], poster: String?, startMuted: Bool = true, overlay: CampaignCanvas? = nil,
         key: String = campaignKey, slotKey: String = slotKey, imageAt: Set<Int> = [], picture: String = "",
-        slotEntry: [String: Any] = [:]
+        slotEntry: [String: Any] = [:], chrome: [String: Any]? = nil
     ) throws -> CampaignModel {
         var template: [String: Any] = [
             "templateType": "reels", "slotKey": slotKey,
@@ -137,6 +137,7 @@ final class ReelsInlineHostedRig {
             "player": ["startMuted": startMuted],
             "reels": videos.indices.map { ["id": "r\($0)", "videoUrl": "https://cdn.test/\($0).mp4"] },
         ]
+        if let chrome { template["chrome"] = chrome }
         if style == "canvas" || style == "canvasButton" {
             // `canvasButton`: the rail is off and a button opens reel 3 (`Action.openReels { index: 2 }`).
             let railOn = style == "canvas"

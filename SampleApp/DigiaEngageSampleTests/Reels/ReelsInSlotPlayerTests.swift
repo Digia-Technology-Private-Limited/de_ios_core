@@ -61,10 +61,10 @@ struct ReelsInSlotPlayerTests {
 
     private func start(
         _ host: ReelsInlineHostedRig.Host, count: Int = 3, metered: Bool? = nil, startMuted: Bool = true,
-        overlay: CampaignCanvas? = nil
+        overlay: CampaignCanvas? = nil, chrome: [String: Any]? = nil
     ) async throws -> ReelsInlineHostedRig {
         let rig = try await ReelsInlineHostedRig(
-            style: "inSlot", count: count, host: host, metered: metered, startMuted: startMuted, overlay: overlay)
+            style: "inSlot", count: count, host: host, metered: metered, startMuted: startMuted, overlay: overlay, chrome: chrome)
         _ = try rig.deliver()
         return rig
     }
@@ -315,6 +315,50 @@ struct ReelsInSlotPlayerTests {
         try await rig.harness.settle(0.5)
         let current = try page(pager(rig))
         #expect(rig.player(0)?.isPlaying == true && current == 0, "Action.dismiss closed nothing")
+    }
+
+    // Fails if the slot hands the marketer's chrome canvas to the stage: two independent gates hold it back (the slot's showing carries
+    // no chrome, and `let chrome = embedded ? nil : chrome` in `ReelsChromeLayer`); the test fails once both are opened (the
+    // `storyClose` / `storyMute` would draw: a close the slot must not have, a second mute). The play button the canvas places is
+    // still read through the player config (D21 rule 7: the slot reads only `playButton` and `seekBar`).
+    @Test("a slot draws no marketer close or mute, only the SDK's mute, and still reads the chrome's play button")
+    func slotDrawsNoMarketerCloseOrMute() async throws {
+        func child(_ id: String, _ type: String, _ x: Double, _ y: Double, _ w: Double, _ h: Double) -> [String: Any] {
+            ["kind": "widget", "id": id, "rect": ["x": x, "y": y, "width": w, "height": h], "widget": ["type": type, "props": [String: Any]()]]
+        }
+        let chrome: [String: Any] = [
+            "version": 2, "canvasWidth": 360, "canvasHeight": 640,
+            "children": [
+                child("close", "digia/storyClose", 0.05, 0.8, 0.2, 0.1),
+                child("mute", "digia/storyMute", 0.4, 0.8, 0.2, 0.1),
+                child("play", "digia/playButton", 0.7, 0.7, 0.2, 0.1),
+                child("bar", "digia/seekBar", 0, 0.95, 1, 0.05),
+            ],
+        ]
+        let rig = try await start(.plain, chrome: chrome)
+        defer { rig.tearDown() }
+        try await playing(rig)
+        let slot = try pager(rig).convert(pager(rig).bounds, to: rig.window)
+        #expect(rig.harness.element(text: "Close reels") == nil, "no close")
+        var mutes = Set<ObjectIdentifier>()
+        _ = SdkHarness.find(in: rig.window) { object in
+            if object.accessibilityLabel == "Unmute reels" || object.accessibilityLabel == "Mute reels" { mutes.insert(ObjectIdentifier(object)) }
+            return false
+        }
+        #expect(mutes.count == 1, "exactly one mute: the SDK's, not also the marketer's (\(mutes.count))")
+        let mute = try #require(rig.harness.element(text: "Unmute reels"))
+        let muteFrame = rig.window.convert(mute.accessibilityFrame, from: rig.window.screen.coordinateSpace)
+        #expect(muteFrame.midX > slot.midX && muteFrame.minY < slot.minY + 60, "the SDK's mute, top right (not the marketer's at x 0.5, y 0.85): \(muteFrame)")
+
+        try TouchSynthesizer.tap(at: slotCentre(rig), in: rig.window)
+        let player = try #require(rig.player(0))
+        try await wait(rig, "paused") { !player.isPlaying }
+        try await wait(rig, "the play button shows") { rig.harness.element(id: "ReelPlayButton") != nil }
+        let button = try #require(rig.harness.element(id: "ReelPlayButton"))
+        let frame = rig.window.convert(button.accessibilityFrame, from: rig.window.screen.coordinateSpace)
+        #expect(abs((frame.midX - slot.minX) / slot.width - 0.8) < 0.03, "the chrome's play button rect is read (x centre 0.8): \(frame) in \(slot)")
+        #expect(abs((frame.midY - slot.minY) / slot.height - 0.75) < 0.03, "the chrome's play button rect is read (y centre 0.75): \(frame) in \(slot)")
+        #expect(rig.harness.element(text: "Close reels") == nil, "still no close")
     }
 
     // Fails if VoiceOver cannot change the reel in the slot (`ReelsPlayerFrame`'s custom actions): the pager's own scroll is a
