@@ -75,7 +75,8 @@ struct ReelsImagePage: View {
         }
         .onAppear {
             load.configure(tuning)
-            load.onFailedForGood = { callbacks.onFailed($0) }
+            // Only the callbacks: capturing the page would hold its `load`, which holds this closure (a cycle).
+            load.onFailedForGood = { [callbacks] in callbacks.onFailed($0) }
             load.reportKnownFailure()
             load.begin()
             // A page that comes back (a cover over it was dismissed) is still drawn: `shown` does not change, so say it again.

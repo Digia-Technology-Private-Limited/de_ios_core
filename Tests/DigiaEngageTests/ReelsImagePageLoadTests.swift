@@ -273,5 +273,49 @@ struct ReelsImagePageLoadTests {
         #expect(health.all.isEmpty, "a transport failure that keeps its spinner is no failure of the reel: nothing in sdk_health")
         #expect(await waitUntilMedia { reports.ended == 1 }, "its timer ran from the draw")
     }
+
+    private struct ImageStage: View {
+        let input: ReelsPageInput
+        let callbacks: ReelsPageCallbacks
+        var body: some View {
+            ReelsImagePage(input: input, callbacks: callbacks, env: ReelsPageEnv(showSeekBar: true, onAction: { _, _ in }))
+        }
+    }
+
+    private final class Sentinel {}
+
+    // Fails without the `[callbacks]` capture list on `load.onFailedForGood`: the closure then holds the page, the page its
+    // `load`, the load the closure (a cycle), and with it every callback's context, for every showing that builds an image page.
+    @Test("an unmounted image page lets go of what its callbacks hold (no cycle through its load)")
+    func unmountedPageFreesItsCallbacks() async throws {
+        MediaOrigin.install()
+        defer { MediaOrigin.end() }
+        let url = MediaOrigin.url("leak.png")
+        try png(url)
+        let pageInput = input(url.absoluteString, durationMs: 60_000)
+        let reports = Reports()
+        weak var weakSentinel: Sentinel?
+        var window: UIWindow?
+        do {
+            let sentinel = Sentinel()
+            weakSentinel = sentinel
+            // Only the callbacks hold the sentinel: it lives as long as anything keeps them.
+            let callbacks = ReelsPageCallbacks(
+                onFirstFrame: { [sentinel] shown in
+                    _ = sentinel
+                    reports.firstFrames.append(shown)
+                },
+                onEnded: {}, onFailed: { _ in }, onMutedByOther: {})
+            window = MediaStage.mount(ImageStage(input: pageInput, callbacks: callbacks))
+        }
+        #expect(await waitUntilMedia { reports.firstFrames.contains(true) }, "the picture drew")
+        ComponentTestHost.unmount(try #require(window))
+        window = nil
+        for _ in 0 ..< 10 {
+            ComponentTestHost.drainRunLoop(for: 0.05)
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        #expect(weakSentinel == nil, "the unmounted page's callbacks are still held")
+    }
 }
 }
