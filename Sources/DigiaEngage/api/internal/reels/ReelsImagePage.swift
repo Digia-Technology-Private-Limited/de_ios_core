@@ -79,7 +79,7 @@ struct ReelsImagePage: View {
                 }
             }
             if !input.releasesHeavy, let overlay = reel.overlay { ReelsOverlayLayer(overlay: overlay, input: input, env: env) }
-            ReelsPlayButtonLayer(
+            ChromePlayButtonLayer(
                 spec: env.playButton, shown: gate.tapPaused && shown && !failed, insets: input.safeInsets,
                 onToggle: { gate.tap() })
         }
