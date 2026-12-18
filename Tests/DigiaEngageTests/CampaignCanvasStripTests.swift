@@ -213,7 +213,12 @@ struct CampaignCanvasStripTests {
                 "canvas": nestedCanvas(height: 732),
             ]
             if let rail { page["railPosterUrl"] = rail }
-            if own { page["thumbnailPoster"] = ["url": "https://x/own.jpg"] }
+            if own {
+                page["thumbnailPoster"] = [
+                    "url": "https://x/own.jpg",
+                    "placeholder": ["type": "blurhash", "blurHash": "LEHV6nWB2yk8pyo0adR*.7kCMdnj"],
+                ]
+            }
             return page
         }
         let parsed = try CampaignCanvasParser().parse(canvas(with: storyWidget(pages: [
@@ -230,7 +235,10 @@ struct CampaignCanvasStripTests {
         }
         let items = pages.map(canvasStoryItem)
         let rail = RailPosterProbe.image("https://x/rail.jpg", fit: .contain)
-        let own = RailPosterProbe.image("https://x/own.jpg", fit: .contain)
+        // The page's own poster carries a BlurHash; the override never borrows it (the tile's placeholder stays nil).
+        let own = StoryThumbnailConfig.image(
+            source: "https://x/own.jpg", fit: .contain,
+            placeholder: ImagePlaceholder(type: .blurhash, blurHash: "LEHV6nWB2yk8pyo0adR*.7kCMdnj"))
         let generated = RailPosterProbe.image("https://x/generated.jpg", fit: .contain)
         #expect(RailPosterProbe.tile(items[0], posters) == rail)
         #expect(RailPosterProbe.viewer(items[0], posters) == own)
