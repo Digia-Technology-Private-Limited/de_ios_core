@@ -30,13 +30,14 @@ struct VideoPoster: Equatable {
 }
 
 /// A video item's `railPosterUrl` (D20): the poster drawn on its rail card only, never in the full-screen player.
-/// Nil unless it is a non-blank `https` string (scheme lowercased: the image loader compares it case-sensitively),
-/// so a missing, non-string or unusable value just drops out of the rail card's poster chain. A plain URL: it has
-/// no BlurHash. Never throws.
+/// Nil unless it is a non-blank `https` string, so a missing, non-string or unusable value just drops out of the rail
+/// card's poster chain. The scheme is lowercased for one cache key and stable URLs in tests, and to match Android, whose
+/// image loader (Coil) compares it case-sensitively; iOS would load `HTTPS://` too. A plain URL: it has no BlurHash.
+/// Never throws.
 func railPosterUrlOf(_ value: Any?) -> String? {
     guard let trimmed = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-          trimmed.lowercased().hasPrefix("https://"),
-          trimmed.count > "https://".count
+          trimmed.prefix(8).lowercased() == "https://",
+          !trimmed.dropFirst(8).isEmpty
     else { return nil }
     return "https://" + trimmed.dropFirst("https://".count)
 }
