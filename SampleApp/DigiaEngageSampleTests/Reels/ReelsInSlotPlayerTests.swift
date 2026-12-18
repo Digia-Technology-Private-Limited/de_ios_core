@@ -224,6 +224,39 @@ struct ReelsInSlotPlayerTests {
         #expect(Double(position) / Double(duration) > 0.5, "the drag sought toward the right of the bar: \(position)/\(duration)")
     }
 
+    // Fails if the bar's fill stops following the finger between two seeks (`ReelsVideoPage.handle` ignoring `.move`): seeks go out
+    // at most every 100 ms and the first one is at the first move past the slop, so the second move 16 ms later has none, and the
+    // fill (read from the bar's own accessibility value) is the finger's, not the last seek's. The seeks while the finger is down
+    // are loose (`exact: last`), and the one at the release is exact.
+    @Test("the seek bar's fill follows the finger between two seeks")
+    func seekBarFillFollowsTheFinger() async throws {
+        let rig = try await start(.plain)
+        defer { rig.tearDown() }
+        try await playing(rig, past: 600)
+        try await wait(rig, "the seek bar shows") { rig.harness.element(id: "ReelSeekBar") != nil }
+        let bar = try #require(rig.harness.element(id: "ReelSeekBar"))
+        let frame = rig.window.convert(bar.accessibilityFrame, from: rig.window.screen.coordinateSpace)
+        func at(_ fraction: CGFloat) -> CGPoint { CGPoint(x: frame.minX + frame.width * fraction, y: frame.midY) }
+        func percent() -> Int? {
+            (rig.harness.element(id: "ReelSeekBar")?.accessibilityValue).flatMap { Int($0.split(separator: " ").first ?? "") }
+        }
+
+        let player = try #require(rig.player(0))
+        let finger = try TouchSynthesizer.Finger(window: rig.window, start: at(0.2))
+        try finger.move(to: at(0.8))
+        try finger.move(to: at(0.4))
+        let read = percent()
+        let whileDragging = player.lastSeekTolerance
+        try finger.release()
+        let onRelease = player.lastSeekTolerance
+
+        let value = try #require(read, "the bar reads a percent")
+        #expect((35 ... 45).contains(value), "the fill is at the finger (40 %), not at the last seek (80 %): \(value)")
+        // The drag's seeks may land on a nearby sync frame (`seek(toMillis:exact:)`, r1-11); the release lands on the frame.
+        #expect(whileDragging == DigiaVideoPlayer.looseSeekTolerance, "a drag seek is loose: \(whileDragging.seconds) s")
+        #expect(onRelease == .zero, "the release seeks exactly: \(onRelease.seconds) s")
+    }
+
     // MARK: Sound, start and overlay
 
     // Fails if a tap on a playing slot stops pausing and resuming it (`ReelsPlayerModel.slotTap`, D21), or starts changing the
