@@ -22,4 +22,14 @@ struct ChromeButtonTests {
     func storyKeepsItsLook() {
         #expect(CanvasStoryViewerState().sharedChromeButtons == false)
     }
+
+    // Fails if the shared canvas close/mute stops dividing its 48 pt touch by the stage scale: on a 320 pt box (scale 0.889) the
+    // target would be 42.7 pt on the screen.
+    @Test("the canvas button's touch side is 48 pt on the screen at any stage scale, and 48 for a scale that is no number", arguments: [
+        (CGFloat(1), CGFloat(48)), (CGFloat(0.5), CGFloat(96)), (CGFloat(2), CGFloat(24)),
+        (CGFloat(0), CGFloat(48)), (CGFloat.nan, CGFloat(48)), (CGFloat(-1), CGFloat(48)),
+    ])
+    func touchSide(scale: CGFloat, side: CGFloat) {
+        #expect(CanvasStoryChromeButton.touchSide(stageScale: scale) == side)
+    }
 }

@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// The SDK's own close and mute are the floater's button (white on black 55 %): a 32 pt disc with a 48 pt touch target.
-private let reelsChromeDisc: CGFloat = 32
-private let reelsChromeTouch: CGFloat = 48
+private let chromeButtonDisc: CGFloat = 32
+private let chromeButtonTouch: CGFloat = 48
 
 /// The chrome drawn once over every reel (reels plan I6, P9; port of Android `ReelsChromeLayer`): the marketer's chrome
 /// canvas, and the SDK's own close and mute for whatever it lacks. The canvas's `storyClose` and `storyMute` widgets
@@ -67,27 +67,28 @@ struct ReelsChromeLayer: View {
             .padding(.leading, insets.leading)
             // The SDK's own buttons sit at physical corners, and so does the canvas (its coordinates are physical).
             .environment(\.layoutDirection, .leftToRight)
+            .environment(
+                \.canvasStoryViewer,
+                CanvasStoryViewerState(
+                    index: session.index, pageCount: session.count, progress: 0, muted: session.muted,
+                    muteAvailable: !muteHidden, sharedChromeButtons: true,
+                    stageScale: chrome.map { $0.width > 0 ? width / $0.width : 1 } ?? 1)
+            )
+            .environment(\.canvasStoryClose, CanvasStoryCallback(run: { MainActor.assumeIsolated { onClose() } }))
+            .environment(\.canvasStoryToggleMute, CanvasStoryCallback(run: { MainActor.assumeIsolated { toggleMute() } }))
         }
-        .environment(
-            \.canvasStoryViewer,
-            CanvasStoryViewerState(
-                index: session.index, pageCount: session.count, progress: 0, muted: session.muted, muteAvailable: !muteHidden,
-                sharedChromeButtons: true)
-        )
-        .environment(\.canvasStoryClose, CanvasStoryCallback(run: { MainActor.assumeIsolated { onClose() } }))
-        .environment(\.canvasStoryToggleMute, CanvasStoryCallback(run: { MainActor.assumeIsolated { toggleMute() } }))
     }
 
     private var closeButton: some View {
         ChromeButton(
-            glyph: .close, size: reelsChromeDisc, label: "Close reels", minTouch: reelsChromeTouch,
+            glyph: .close, size: chromeButtonDisc, label: "Close reels", minTouch: chromeButtonTouch,
             action: { onClose() })
     }
 
     private func muteButton(_ toggle: @escaping @MainActor () -> Void) -> some View {
         ChromeButton(
-            glyph: session.muted ? .volumeOff : .volumeUp, size: reelsChromeDisc,
-            label: session.muted ? "Unmute reels" : "Mute reels", minTouch: reelsChromeTouch,
+            glyph: session.muted ? .volumeOff : .volumeUp, size: chromeButtonDisc,
+            label: session.muted ? "Unmute reels" : "Mute reels", minTouch: chromeButtonTouch,
             action: { toggle() })
     }
 }

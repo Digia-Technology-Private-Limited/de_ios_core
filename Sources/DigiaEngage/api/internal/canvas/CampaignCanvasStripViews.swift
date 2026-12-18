@@ -22,6 +22,9 @@ struct CanvasStoryViewerState: Equatable {
     /// Draw `storyClose` and `storyMute` as the floater/PiP button (``ChromeButton``), with the reels' labels and a 48 pt touch (D21).
     /// Additive: only the reels player sets it, so the story viewers keep their own look.
     var sharedChromeButtons = false
+    /// The scale the stage draws the canvas at (box width over canvas width): a button's 48 pt touch is 48 / this in canvas units.
+    /// Additive: 1 outside the reels chrome.
+    var stageScale: CGFloat = 1
 }
 
 private struct CanvasStoryViewerKey: EnvironmentKey {
@@ -983,6 +986,11 @@ struct CanvasStoryChromeButton: View {
         (kind == .close ? close : toggleMute)?.run()
     }
 
+    /// The touch side in canvas units: 48 pt on the screen however far the stage is scaled down (a narrow box) or up.
+    static func touchSide(stageScale: CGFloat) -> CGFloat {
+        stageScale.isFinite && stageScale > 0 ? 48 / stageScale : 48
+    }
+
     /// Whether the button draws at all: it is visible, and a mute button is not drawn where the page has no sound.
     static func isDrawn(kind: Kind, visible: Bool, viewer: CanvasStoryViewerState?) -> Bool {
         visible && !(kind == .mute && viewer?.muteAvailable == false)
@@ -996,7 +1004,7 @@ struct CanvasStoryChromeButton: View {
                 tint: canvasColor(iconColor, isDark, .white),
                 scrim: canvasColor(backgroundColor, isDark, chromeDefaultScrim),
                 label: kind == .close ? "Close reels" : (muted ? "Unmute reels" : "Mute reels"),
-                minTouch: 48,
+                minTouch: Self.touchSide(stageScale: viewer?.stageScale ?? 1),
                 action: { Self.performAction(kind: kind, close: close, toggleMute: toggleMute) })
         } else if Self.isDrawn(kind: kind, visible: visible, viewer: viewer) {
             GeometryReader { proxy in
