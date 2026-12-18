@@ -132,27 +132,22 @@ struct ReelsResumeHostedTests {
         #expect(highest < 2_500, "it starts again from 0, not at the end: \(highest)")
     }
 
-    // Fails if a `loop` reel left at its very end is sent back to 0 (`reelsLeave` with `loops: input.loop`, K9): a reel with no loop
-    // that was left 100 ms before its end starts again, one that loops keeps the place the loop had reached. The reel is paused, so
-    // the leave finds it inside the end tolerance (250 ms); the swipe back would wrap it within 100 ms of playing, so the place is
-    // read while it is away.
-    @Test("a reel under loop left just before its end keeps its place")
+    // Fails if a `loop` reel is sent back to 0 by a swipe away and back (a restart on the leave, or a start of 0 for its player), or
+    // its place is not kept. It does not pin the `loops` flag of the leave rule: that is `ReelsPageRulesTests.leaveHeldPlayer` and
+    // `ReelsSessionTests` (a player's seek to 0 on a paused loop reel at its end is not visible in its position, so the call site
+    // is not observable from here; r1-15).
+    @Test("a reel under loop keeps its place on a swipe back")
     func loopReelKeepsItsPlace() async throws {
         let rig = try ReelsHostedRig(count: 3, recordsPage: true)
         defer { rig.tearDown() }
         try await playPastThreeSeconds(rig)
         try #require(await rig.wait { rig.player(1) != nil })
         let held = try #require(rig.player(0))
-        let duration = try #require(held.durationMs)
-        try TouchSynthesizer.tap(at: CGPoint(x: rig.size.width / 2, y: rig.size.height / 2), in: rig.window)
-        try #require(await rig.wait { !held.isPlaying }, "the tap paused reel 0")
-        held.seek(toMillis: duration - 100)
-        await rig.pause(0.4)
-        try #require(held.positionMs >= duration - 250, "reel 0 is paused inside the end tolerance: \(held.positionMs) of \(duration)")
-
+        let leftAt = held.positionMs
         try await go(rig, to: 1, up: true)
-        await rig.pause(0.5)
-        #expect(held.positionMs >= duration - 400, "it is where the loop left it, not at 0: \(held.positionMs) of \(duration)")
+        try await go(rig, to: 0, up: false)
+        await rig.pause(0.4)
+        #expect(held.positionMs >= leftAt - 300, "it is where it was left (\(leftAt)): \(held.positionMs)")
     }
 }
 }
