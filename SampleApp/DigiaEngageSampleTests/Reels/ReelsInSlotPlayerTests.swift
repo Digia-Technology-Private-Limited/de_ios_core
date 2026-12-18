@@ -398,9 +398,11 @@ struct ReelsInSlotPlayerTests {
 
         try TouchSynthesizer.tap(at: slotCentre(rig, a), in: rig.window)
         var first: Int64 = -1
+        // Past 0: the pool hands A a player at `borrow`, which reads 0 until the item is ready and `seekToStartIfReady` jumps
+        // it to the resume point, so a first read of 0 is the moment before the seek, not a restart.
         try await wait(rig, "A plays again") {
             first = rig.player(0, second: aIsSecond)?.positionMs ?? -1
-            return first >= 0
+            return first > 0
         }
         #expect(first >= before - 400, "A resumed where it was: before \(before), first seen after \(first)")
     }
