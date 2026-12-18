@@ -392,5 +392,34 @@ struct ReelsPlayerModelTests {
         #expect(remembered(1, in: model) == nil, "left at the end of an advance reel: it starts again")
         #expect(remembered(1, in: advanceModel()) == nil, "a new showing starts every reel at 0")
     }
+
+    private func slotModel(memory: ReelsSlotMemory?) -> ReelsPlayerModel {
+        let reels = (0 ..< 4).map { Reel(id: "r\($0)", videoUrl: "https://cdn.test/\($0).mp4", posterUrl: nil, overlay: nil) }
+        return ReelsPlayerModel(
+            reels: reels, startIndex: 0, config: ReelsPlayerConfig(endBehavior: .advance), lowClass: false, host: ReelsPlayerHost(),
+            embedded: memory != nil, memory: memory)
+    }
+
+    // Fails if an `inSlot` player's place dies with its view (r1-04: a host that releases the slot when it scrolls out, a reused
+    // cell, an unmounted row): the entry's memory must give the next player the reel that was on screen (`slotMemory?.index`), the
+    // settled reel's playhead (`session.remember` on its progress, which is otherwise only written at a leave) and the playhead of
+    // a reel that was left. A full-screen player keeps nothing across opens.
+    @Test("a new inSlot player resumes the page and every reel's playhead its entry's memory holds; a full-screen one starts over")
+    func slotMemoryOutlivesThePlayer() {
+        let memory = ReelsSlotMemory()
+        let first = slotModel(memory: memory)
+        first.callbacks(for: 0).onLeaving(6_000, 10_000)
+        first.pagerSettled(2)
+        first.callbacks(for: 2).onProgress(4_000, 10_000)
+
+        let second = slotModel(memory: memory)
+        #expect(second.session.index == 2, "back on the reel that was on screen")
+        #expect(second.input(for: 2, namespace: Self.namespace)?.rememberedMs == 4_000, "its playhead")
+        #expect(second.input(for: 0, namespace: Self.namespace)?.rememberedMs == 6_000, "and the one of the reel that was left")
+
+        let fullScreen = slotModel(memory: nil)
+        #expect(fullScreen.session.index == 0)
+        #expect(fullScreen.input(for: 0, namespace: Self.namespace)?.rememberedMs == nil)
+    }
 }
 }
