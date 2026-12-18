@@ -55,12 +55,13 @@ struct ReelsPlayer: View {
     init(
         reels: [Reel], startIndex: Int, config: ReelsPlayerConfig, chrome: CampaignCanvas? = nil,
         videoPosters: VideoPosters? = nil, host: ReelsPlayerHost = ReelsPlayerHost(),
-        content: ReelsPageContent? = nil, handedOverIndex: Int? = nil, embedded: ReelsEmbedded? = nil
+        content: ReelsPageContent? = nil, handedOverIndex: Int? = nil, embedded: ReelsEmbedded? = nil,
+        memory: ReelsSlotMemory? = nil
     ) {
         _model = StateObject(
             wrappedValue: ReelsPlayerModel(
                 reels: reels, startIndex: startIndex, config: config, host: host, handedOverIndex: handedOverIndex,
-                embedded: embedded != nil))
+                embedded: embedded != nil, memory: memory))
         self.embedded = embedded
         self.chrome = chrome
         self.videoPosters = videoPosters

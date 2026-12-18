@@ -48,6 +48,8 @@ final class ReelsPlayerModel: ObservableObject {
     private var plan: ReelsPlan?
     private var lastDriven: DriveKey?
     private let host: ReelsPlayerHost
+    /// The `inSlot` entry's memory of the playheads and the reel on screen, which outlives this model (nil for a full-screen player).
+    private let slotMemory: ReelsSlotMemory?
     /// The reel whose player a rail tile handed over (P11): its page mounts in the first frame
     /// instead of waiting for the plan, and reports when it has joined the player. Nil for every other open.
     private let handedOver: Int?
@@ -73,16 +75,20 @@ final class ReelsPlayerModel: ObservableObject {
 
     init(
         reels: [Reel], startIndex: Int, config: ReelsPlayerConfig, lowClass: Bool = ReelsWindow.isLowClass,
-        host: ReelsPlayerHost = ReelsPlayerHost(), handedOverIndex: Int? = nil, embedded: Bool = false
+        host: ReelsPlayerHost = ReelsPlayerHost(), handedOverIndex: Int? = nil, embedded: Bool = false,
+        memory: ReelsSlotMemory? = nil
     ) {
         self.embedded = embedded
+        slotMemory = memory
         self.reels = reels
         self.lowClass = lowClass
         self.host = host
         observer = host.observer
         showSeekBar = config.showSeekBar
         playButton = config.playButton
-        session = ReelsSession(count: reels.count, startIndex: startIndex, config: config)
+        session = ReelsSession(
+            count: reels.count, startIndex: memory?.index ?? startIndex, config: config,
+            positions: memory?.positions ?? ReelsPositionMemory())
         state = ReelsPlayerState(anchor: session.index)
         readiness = ReelsNeighbourReadyTracker(startPage: session.index)
         // Only the page the open starts at can be a handover; it is mounted from the start, so it takes the held player
@@ -230,6 +236,7 @@ final class ReelsPlayerModel: ObservableObject {
         let changed = session.settle(page)
         setAnchor(session.index)
         if changed {
+            slotMemory?.index = session.index
             observer?.onVisit(session.index)
             // The remount rule belongs to the settled page alone. The reel that is left resumes where it was left the next
             // time it is moved to (D21b: its position is in ``ReelsSession/positions``, a held player keeps its own).
@@ -286,7 +293,12 @@ final class ReelsPlayerModel: ObservableObject {
             onMutedByOther: { [weak self] in self?.session.mutedByOther(page) },
             onProgress: { [weak self] position, duration in
                 guard let self else { return }
-                if embedded, page == session.index { playhead = position }
+                if embedded, page == session.index {
+                    playhead = position
+                    // The slot's view may go (a reused cell, an unmounted row) and come back as a new player: the settled reel's place
+                    // is kept with the others' (they are written at their leave), which the entry owns.
+                    if slotMemory != nil { session.remember(page, positionMs: position, durationMs: duration) }
+                }
                 host.onProgress(page, position, duration)
                 observer?.onProgress(page, positionMs: position, durationMs: duration)
             },
@@ -295,7 +307,7 @@ final class ReelsPlayerModel: ObservableObject {
             onSeek: { [weak self] in self?.observer?.onSeek(page) },
             onLeaving: { [weak self] position, duration in
                 guard let self, reels.indices.contains(page) else { return }
-                session.remember(page, positionMs: position, durationMs: duration, isImage: reels[page].isImage)
+                session.remember(page, positionMs: position, durationMs: duration)
             })
     }
 
