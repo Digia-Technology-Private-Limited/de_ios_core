@@ -45,7 +45,7 @@ final class ReelsPlayerModel: ObservableObject {
     private var embeddedStarted = true
     private var embeddedTap: () -> Bool = { false }
     private let lowClass: Bool
-    private var plan: ReelsPlan?
+    private(set) var plan: ReelsPlan?
     private var lastDriven: DriveKey?
     private let host: ReelsPlayerHost
     /// The `inSlot` entry's memory of the playheads and the reel on screen, which outlives this model (nil for a full-screen player).
@@ -122,6 +122,7 @@ final class ReelsPlayerModel: ObservableObject {
         plan = ReelsPlan(
             reels: reels, namespace: namespace, services: services, slow: slow, lowClass: lowClass,
             published: state.mounted,
+            startOf: { [weak self] page in self?.session.positions.positionMs(for: page) },
             publish: { [weak self] pages in self?.state.mounted = pages })
         lastDriven = nil
         drive()

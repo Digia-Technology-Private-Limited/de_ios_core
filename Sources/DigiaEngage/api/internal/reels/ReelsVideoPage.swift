@@ -114,6 +114,15 @@ struct ReelsVideoPage: View {
     // MARK: Video
 
     private func video(url: String, playingNow: Bool) -> some View {
+        mediaVideo(url: url, playingNow: playingNow)
+            .onDisappear {
+                firstFrame = false
+                callbacks.onFirstFrame(false)
+            }
+    }
+
+    /// The page's video as the engine is asked to show it. Not private, so a test reads the spec it makes.
+    func mediaVideo(url: String, playingNow: Bool) -> MediaVideo {
         MediaVideo(
             url: url,
             fit: input.reel.fit.toMediaFit,
@@ -149,16 +158,15 @@ struct ReelsVideoPage: View {
                 if input.resumeHandedOver { callbacks.onHandedOverJoined() }
             },
             usesNegativeCache: true,
+            // A player borrowed anew is put at its start (``startMs``) by a seek that lands a moment after the layer is ready: the
+            // poster stays until it has, or frame 0 would show first and the reel jump.
+            holdsFirstFrameForStartSeek: true,
             // The failure is this page's own look: the poster and the label.
             showFailedBox: false,
             // The poster is drawn by this page, not by MediaVideo: a reel shows its spinner after 400 ms with or without one.
             spinnerOverStill: true,
             onMutedByOther: callbacks.onMutedByOther
         )
-        .onDisappear {
-            firstFrame = false
-            callbacks.onFirstFrame(false)
-        }
     }
 
     /// Where a player this page borrows anew starts: nil keeps the playhead a parked player of the key last had (the handed-over start
@@ -245,7 +253,8 @@ struct ReelsVideoPage: View {
                 let target = seekTargetMs(fraction: fraction, durationMs: durationMs ?? 0)
                 // Before the player's own seek, so it is no loop and no watch jump (I9).
                 callbacks.onSeek()
-                services.videoPool.heldPlayer(for: input.playerKey)?.seek(toMillis: target)
+                // A drag's moves land on a nearby sync frame (cheap to decode while the finger moves); the release lands exactly.
+                services.videoPool.heldPlayer(for: input.playerKey)?.seek(toMillis: target, exact: last)
                 // The bar shows the target until the playhead catches up: no snap-back, no run-ahead while the seek lands.
                 progress.sought(to: target)
                 callbacks.onProgress(target, durationMs)

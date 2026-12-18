@@ -18,7 +18,8 @@ final class ReelsPlan {
     private let services: MediaServices
     private let slow: any SlowNetworkSource
     private let lowClass: Bool
-    private let driver: StoryPlanDriver
+    /// The engine's driver (read by the tests).
+    let driver: StoryPlanDriver
     private let publish: (Set<Int>) -> Void
     private var task: Task<Void, Never>?
     private var plannedSlow: Bool?
@@ -33,7 +34,7 @@ final class ReelsPlan {
 
     init(
         reels: [Reel], namespace: String?, services: MediaServices, slow: any SlowNetworkSource, lowClass: Bool,
-        published: Set<Int> = [], publish: @escaping (Set<Int>) -> Void
+        published: Set<Int> = [], startOf: ((Int) -> Int64?)? = nil, publish: @escaping (Set<Int>) -> Void
     ) {
         self.reels = reels
         self.namespace = namespace
@@ -55,6 +56,8 @@ final class ReelsPlan {
             onWarm: { [slow] bytes, elapsed in slow.noteWarm(bytes: bytes, elapsed: elapsed) }
         )
         driver.usesNegativeCache = true
+        // A reel that lost its player and is taken back as a neighbour is prepared where it was left, not at 0 (D21b).
+        driver.startOf = startOf
     }
 
     /// The pages of the image reels: they hold no player, the plan only warms them (D17).

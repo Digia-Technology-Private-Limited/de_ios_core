@@ -168,6 +168,10 @@ struct MediaVideo: View {
     /// failed with a 4xx (not 408, 429 or 416) or as an invalid URL fails at once, with no borrow and
     /// no request. Only the reels surfaces ask for it; off, the link is tried as always.
     var usesNegativeCache: Bool = false
+    /// Opts the video in to the engine holding its first-frame report while the start seek (`startMs`) is pending or in flight, so the
+    /// still stays until the video is at its start: a player that opens at 0 and is sought a moment later would otherwise show frame 0
+    /// and then jump (reels plan D21b). Only the reels page asks for it; off, the report is immediate as always.
+    var holdsFirstFrameForStartSeek: Bool = false
     /// False draws nothing where the "Video couldn't be loaded." box would go, so the caller draws the failure itself
     /// (the reels page: its poster and "Video unavailable"). The failure is reported all the same.
     var showFailedBox: Bool = true
@@ -200,6 +204,7 @@ struct MediaVideo: View {
             hasStill: !spinnerOverStill
                 && (bare || cover != nil || MediaVideoStill.canShow(thumbnailUrl: thumbnailUrl, blurHash: blurHash)))
         spec.usesNegativeCache = usesNegativeCache
+        spec.holdsFirstFrameForStartSeek = holdsFirstFrameForStartSeek
         return spec
     }
 

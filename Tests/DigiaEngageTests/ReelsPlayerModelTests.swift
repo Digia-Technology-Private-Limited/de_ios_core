@@ -161,6 +161,21 @@ struct ReelsPlayerModelTests {
         }
     }
 
+    // Fails if the plan driver is not given the session's memory as the start of the players it takes (`ReelsPlayerModel.start`'s
+    // `startOf`, r1-22): a reel that lost its player and comes back as a neighbour would be prepared at 0 and sought later by the page,
+    // one wasted preroll per evicted return.
+    @Test("the plan prepares a reel it takes back where the session remembers it was left")
+    func planStartsWhereTheReelWasLeft() async throws {
+        let (model, _) = make(count: 4, start: 1)
+        defer { model.stop(); MediaOrigin.end() }
+        let driver = try #require(model.plan?.driver)
+        #expect(driver.startOf?(2) == nil, "a reel never left has no start of its own")
+        model.callbacks(for: 2).onLeaving(4_200, 10_000)
+        #expect(driver.startOf?(2) == 4_200)
+        model.callbacks(for: 2).onLeaving(0, 10_000)
+        #expect(driver.startOf?(2) == nil, "one left at its start has nothing to resume")
+    }
+
     // Fails if the pages a fling passes mount a player (each would open a connection and a decoder for a page the person
     // never stopped on, P3r1-09), or the page it lands on waits behind them.
     @Test("a fling from page 3 to page 6 mounts nothing on pages 4 and 5")

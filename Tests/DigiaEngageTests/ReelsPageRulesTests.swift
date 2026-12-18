@@ -2,6 +2,7 @@ import Foundation
 import Testing
 
 @testable import DigiaEngage
+@testable import DigiaVideoEngine
 
 /// The rules of one reels page that carry real logic (reels plan I6): poster order and hold, the close rule of the
 /// chrome, the seek bar's visibility, the play gate, and the scrub. Port of Android `ReelsPageRulesTest`.
@@ -349,5 +350,21 @@ struct ReelsPageRulesTests {
         #expect(start(remount: true, remembered: 2_000) == nil)
         #expect(start(remembered: 2_000) == 2_000)
         #expect(start() == 0)
+    }
+
+    // Fails if the reels page's video stops opting in to the engine's first-frame hold (`holdsFirstFrameForStartSeek`, r1-01): a reel
+    // whose player the pool took would drop its poster at frame 0 and then jump to the place it was left at. Also pins that the
+    // remembered place reaches the engine as the start.
+    @Test("the reels page asks the engine to hold the first frame for the start seek, and starts where the reel was left")
+    func pageHoldsTheFirstFrameForItsStart() {
+        let reel = Reel(id: "r", videoUrl: "https://cdn.test/r.mp4", posterUrl: nil, overlay: nil)
+        let input = ReelsPageInput(
+            reel: reel, index: 1, count: 3, mountsPlayer: true, rank: .viewerPage, isSettled: true, playing: true, muted: true,
+            loop: false, playerKey: "k/reel-1", releasesHeavy: false, rememberedMs: 3_000)
+        let callbacks = ReelsPageCallbacks(onFirstFrame: { _ in }, onEnded: {}, onFailed: { _ in }, onMutedByOther: {})
+        let page = ReelsVideoPage(input: input, callbacks: callbacks, env: ReelsPageEnv(showSeekBar: true, onAction: { _, _ in }))
+        let spec = page.mediaVideo(url: "https://cdn.test/r.mp4", playingNow: true).spec(url: "https://cdn.test/r.mp4", key: "k/reel-1")
+        #expect(spec.holdsFirstFrameForStartSeek)
+        #expect(spec.startMs == 3_000)
     }
 }
