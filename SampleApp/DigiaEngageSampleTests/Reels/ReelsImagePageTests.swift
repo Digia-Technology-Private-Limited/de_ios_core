@@ -99,26 +99,48 @@ struct ReelsImagePageTests {
         #expect(await rig.wait(6) { settledPage(rig) == 1 }, "and runs on after the second tap")
     }
 
-    // Fails if a swipe away and back leaves the timer where it was: the image would advance after the rest of the old run
-    // (O36, D16a-r3-01).
-    @Test("a swipe starts the image at 0")
-    func swipeStartsAtZero() async throws {
+    // Fails if a swipe away and back starts the timer over (D21b rule 4: a reel resumes where the person left it): the first
+    // report of the return must be the 1.3 s the run had reached (`ReelsImagePage` `onLeaving` and the settle's `rememberedMs`),
+    // and the timer must not have run while the page was away.
+    @Test("a swipe away and back resumes the image's timer where it stopped")
+    func swipeBackResumes() async throws {
         var config = ReelsPlayerConfig()
         config.endBehavior = .advance
         let rig = try ReelsHostedRig(
-            count: 0, config: config, recordsPage: true, reels: [image("a", sec: 2), image("b", sec: 20), image("c", sec: 20)])
+            count: 0, config: config, recordsPage: true, reels: [image("a", sec: 3), image("b", sec: 20), image("c", sec: 20)])
         defer { rig.tearDown() }
         try #require(await waitDrawn(rig))
         await rig.pause(1.3)
         try swipe(rig, up: true)
         try #require(await rig.wait { settledPage(rig) == 1 })
+        await rig.pause(2.5)
         // Nothing of page 0 is reported while it is away: the first report after this mark is the one of its return.
         let mark = rig.progress.count
         try swipe(rig, up: false)
         try #require(await rig.wait { settledPage(rig) == 0 })
         try #require(await rig.wait { rig.progress[mark...].contains { $0.page == 0 } })
         let first = try #require(rig.progress[mark...].first { $0.page == 0 })
-        #expect(first.position < 300, "it starts again at 0, not where the 1.3 s run left it: \(first.position)")
+        #expect(first.position >= 1_000 && first.position < 2_200, "it resumes where the 1.3 s run left it, not at 0 and not run on: \(first.position)")
+    }
+
+    // Fails if a completed image resumes at its end instead of starting again (D21b rule 4: `reelsResumeMs` reads a finished
+    // timer as ended): a swipe back to an image that moved on by itself would sit at 100 % and advance at once.
+    @Test("an image that completed starts again at 0 on a swipe back")
+    func completedImageStartsAgain() async throws {
+        var config = ReelsPlayerConfig()
+        config.endBehavior = .advance
+        let rig = try ReelsHostedRig(
+            count: 0, config: config, recordsPage: true, reels: [image("a", sec: 1), image("b", sec: 20), image("c", sec: 20)])
+        defer { rig.tearDown() }
+        try #require(await waitDrawn(rig))
+        try #require(await rig.wait(6) { settledPage(rig) == 1 }, "the first image moved on by itself")
+        try #require(await waitDrawn(rig, page: 1))
+        let mark = rig.progress.count
+        try swipe(rig, up: false)
+        try #require(await rig.wait { settledPage(rig) == 0 })
+        try #require(await rig.wait { rig.progress[mark...].contains { $0.page == 0 } })
+        let first = try #require(rig.progress[mark...].first { $0.page == 0 })
+        #expect(first.position < 300, "it starts again at 0: \(first.position)")
     }
 
     // Fails if a page that was covered by a `.fullScreen` screen and is back stays unreported (`onAppear` must say a page that is

@@ -66,7 +66,8 @@ final class ReelsHostedRig {
                         self?.failures.append(kind)
                         callbacks.onFailed(kind)
                     },
-                    onMutedByOther: callbacks.onMutedByOther, onProgress: callbacks.onProgress)
+                    onMutedByOther: callbacks.onMutedByOther, onProgress: callbacks.onProgress,
+                    onLeaving: callbacks.onLeaving)
                 let env = ReelsPageEnv(showSeekBar: config.showSeekBar, onAction: { [weak self] page, _ in self?.actions.append(page) })
                 return input.reel.isImage
                     ? AnyView(ReelsImagePage(input: input, callbacks: recorded, env: env))

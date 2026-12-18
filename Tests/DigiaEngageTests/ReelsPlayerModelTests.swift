@@ -157,7 +157,7 @@ struct ReelsPlayerModelTests {
 
     // Fails if `started` is filled for a page that is not the settled one, or not cleared when the pager leaves the page
     // (`ReelsPlayerModel.callbacks`, `pagerSettled`): a neighbour that drew while parked, or a reel moved back to, would
-    // resume a stale playhead instead of starting at 0 (P4i-r2-01, P4i-r1-01).
+    // resume a stale remount playhead (P4i-r2-01, P4i-r1-01). A left page's own place is the session's memory (D21b), not `started`.
     @Test("only the settled page that drew its first frame resumes on a remount, until it is left")
     func remountResumesOnlyTheStartedSettledPage() {
         let model = handoverModel(start: 1, handedOver: nil)
@@ -171,7 +171,7 @@ struct ReelsPlayerModelTests {
         #expect(resumes(1) == true, "its view leaving the window (onDisappear) does not forget it")
         model.pagerSettled(2)
         model.pagerSettled(1)
-        #expect(resumes(1) == false, "a page that was left starts at 0 when moved back to")
+        #expect(resumes(1) == false, "a page that was left owes no remount resume: its place is the session's memory (D21b)")
     }
 
     // Fails if a tap on a slot that was not playing toggles the sound (`ReelsPlayerModel.slotTap`, D16i-r1-02): a tap on a
@@ -242,7 +242,7 @@ struct ReelsPlayerModelTests {
             m.callbacks(for: 1).onProgress(900, 10_000)
             #expect(at(1) == (embedded ? 900 : nil))
             m.pagerSettled(0)
-            #expect(at(0) == nil && at(1) == nil, "the page that was left starts at 0")
+            #expect(at(0) == nil && at(1) == nil, "the page that was left drops the slot's remount playhead (its own place is the session's memory, D21b)")
         }
     }
 
@@ -274,6 +274,28 @@ struct ReelsPlayerModelTests {
         #expect(resumes(2) == true, "the page swiped to, which drew while parked, keeps its playhead on a remount")
         model.pagerSettled(0)
         #expect(resumes(0) == false, "a page that never drew starts at 0")
+    }
+
+    // Fails if a page's leave report does not reach the session (`ReelsPlayerModel.callbacks` `onLeaving`), is stored under
+    // another reel, or the page input does not carry it (`rememberedMs`): a swipe back to a reel the pool took would start its new
+    // player at 0 (D21b rule 1). A reel never left, and every reel of a new showing, carry none.
+    @Test("a page that is left hands its place to the session and its input carries it; a new showing carries none")
+    func leftPageCarriesItsPlace() {
+        func advanceModel() -> ReelsPlayerModel {
+            let reels = (0 ..< 4).map { Reel(id: "r\($0)", videoUrl: "https://cdn.test/\($0).mp4", posterUrl: nil, overlay: nil) }
+            return ReelsPlayerModel(
+                reels: reels, startIndex: 1, config: ReelsPlayerConfig(endBehavior: .advance), lowClass: false, host: ReelsPlayerHost())
+        }
+        let model = advanceModel()
+        func remembered(_ page: Int, in m: ReelsPlayerModel) -> Int64? { m.input(for: page, namespace: Self.namespace)?.rememberedMs }
+        #expect(remembered(1, in: model) == nil, "a reel never left starts at 0")
+        model.callbacks(for: 1).onLeaving(4_200, 10_000)
+        model.pagerSettled(2)
+        #expect(remembered(1, in: model) == 4_200)
+        #expect(remembered(2, in: model) == nil && remembered(0, in: model) == nil, "the place is per reel")
+        model.callbacks(for: 1).onLeaving(9_900, 10_000)
+        #expect(remembered(1, in: model) == nil, "left at the end of an advance reel: it starts again")
+        #expect(remembered(1, in: advanceModel()) == nil, "a new showing starts every reel at 0")
     }
 }
 }

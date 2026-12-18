@@ -99,6 +99,26 @@ final class ReelsShowingStatsTests {
         #expect(dismissals.first?.loops == 0)
     }
 
+    // Fails if a visit's loop or max percent carry over from the reel's earlier visit (`Visit` is per visit, D21b rule 5): a reel
+    // left at its end under `loop` and come back to, or one resumed mid-reel, must count its own visit, with no loop from the
+    // jump between the two visits' reads.
+    @Test("a resumed visit is its own: no loop from the earlier visit's last read, and its own max percent")
+    func resumedVisitIsItsOwn() {
+        let s = stats()
+        play(s, 0)
+        s.onProgress(0, positionMs: 9_950, durationMs: 10_000)  // left at the very end of a loop
+        s.onVisit(1)
+        s.onProgress(1, positionMs: 1_000, durationMs: 10_000)
+        play(s, 0)
+        s.onProgress(0, positionMs: 3_000, durationMs: 10_000)  // the second visit's first read: mid-reel, not a wrap
+        s.onProgress(0, positionMs: 4_000, durationMs: 10_000)
+        s.onVisit(1)
+
+        #expect(dismissals[0].loops == 0 && dismissals[0].maxPercent == 99)
+        #expect(dismissals[2].loops == 0, "the resumed visit counts no loop")
+        #expect(dismissals[2].maxPercent == 40, "its max percent is its own, not the first visit's 99")
+    }
+
     // Fails if a looping reel watched to its end does not read 100: the poll never reads the last 100 ms before the wrap.
     @Test("a wrap makes the max percent 100")
     func wrapIsAFullWatch() {
