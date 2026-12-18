@@ -204,7 +204,8 @@ final class ReelsPlayerModel: ObservableObject {
         setAnchor(session.index)
         if changed {
             observer?.onVisit(session.index)
-            // The reel that is left goes back to its start the next time it is moved to.
+            // The remount rule belongs to the settled page alone. The reel that is left resumes where it was left the next
+            // time it is moved to (D21b: its position is in ``ReelsSession/positions``, a held player keeps its own).
             state.started.removeAll()
             playhead = nil
             // A page swiped to that already drew its first frame while parked will not fire it again: it resumes on a remount.
@@ -262,7 +263,11 @@ final class ReelsPlayerModel: ObservableObject {
             },
             onHandedOverJoined: { [weak self] in self?.handoverJoined() },
             onPlayingChanged: { [weak self] playing in self?.observer?.onPlayingChanged(page, playing: playing) },
-            onSeek: { [weak self] in self?.observer?.onSeek(page) })
+            onSeek: { [weak self] in self?.observer?.onSeek(page) },
+            onLeaving: { [weak self] position, duration in
+                guard let self, reels.indices.contains(page) else { return }
+                session.remember(page, positionMs: position, durationMs: duration, isImage: reels[page].isImage)
+            })
     }
 
     /// The handed-over page joined its player: told once to the host (the surface lets the tile's hold go).
@@ -289,6 +294,7 @@ final class ReelsPlayerModel: ObservableObject {
             safeInsets: state.safeInsets, resumeHandedOver: page == handedOver && !handoverReported && host.handoverHeld(),
             resumesRemount: page == settled && state.started.contains(page),
             resumeAtMs: page == settled && state.started.contains(page) ? playhead : nil,
+            rememberedMs: session.positions.positionMs(for: page),
             slotActive: !embedded || state.playbackAllowed)
     }
 }

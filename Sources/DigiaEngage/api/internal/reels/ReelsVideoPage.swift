@@ -78,13 +78,21 @@ struct ReelsVideoPage: View {
         .onChange(of: playingNow) { callbacks.onPlayingChanged($0) }
         .onDisappear { callbacks.onPlayingChanged(false) }
         .onChange(of: input.isSettled) { settled in
-            // A reel starts from 0 each time it is moved to: when a page stops being the settled one its held
-            // player (the neighbour hold keeps the playhead) goes back to 0 while it is paused, so a swipe back
-            // lands on frame 0 with nothing to jump.
+            // A reel resumes where it was left (D21b): the held player (the neighbour hold keeps the playhead) stays paused
+            // where it is, with its first frame on, so a swipe back shows no poster and no jump. Only a reel that ended and
+            // does not loop goes back to 0, paused, so its swipe back starts again.
             guard !settled else { return }
             gate.reset()
-            guard let player = services.videoPool.heldPlayer(for: input.playerKey), player.positionMs > 0 else { return }
-            player.seek(toMillis: 0)
+            if let player = services.videoPool.heldPlayer(for: input.playerKey) {
+                let position = player.positionMs
+                callbacks.onLeaving(position, player.durationMs)
+                if position > 0, reelsResumeMs(positionMs: position, durationMs: player.durationMs, loops: input.loop) == nil {
+                    player.seek(toMillis: 0)
+                }
+            } else if progress.positionMs > 0 {
+                // The player was taken while the page was on screen: the last position it polled is what there is.
+                callbacks.onLeaving(progress.positionMs, durationMs)
+            }
         }
         .task(id: PollKey(mounts: mounts, settled: input.isSettled, playing: playingNow, firstFrame: shownFrame)) {
             await poll(playingNow: playingNow)
@@ -107,10 +115,11 @@ struct ReelsVideoPage: View {
             playerKey: input.playerKey,
             poolPriority: input.rank,
             showAgain: showAgain,
-            // A reel starts from 0 each time it opens. Nil keeps the playhead a parked player of this key last had: only
-            // the handed-over start page until it joins, and a remount of the settled page that already drew its first
-            // frame in this open (a cover took the view out of the window and back).
-            startMs: input.resumeHandedOver ? nil : (input.resumeAtMs ?? (input.resumesRemount ? nil : 0)),
+            // A player this page borrows anew starts at 0, or where the person left the reel in this showing (D21b: the seek
+            // lands before the first frame, so frame 0 is never drawn). Nil keeps the playhead a parked player of this key last
+            // had: only the handed-over start page until it joins, and a remount of the settled page that already drew its
+            // first frame (a cover took the view out of the window and back).
+            startMs: input.resumeHandedOver ? nil : (input.resumeAtMs ?? (input.resumesRemount ? nil : (input.rememberedMs ?? 0))),
             onFirstFrame: {
                 firstFrame = true
                 failed = false

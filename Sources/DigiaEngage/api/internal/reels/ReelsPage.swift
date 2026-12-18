@@ -38,6 +38,10 @@ struct ReelsPageInput {
     /// there, so it seeks the parked player or another one the pool re-pointed to the key (a lost slot turn) alike; "keep the
     /// parked player's playhead" (a nil start) holds only while that same player is still parked.
     var resumeAtMs: Int64?
+    /// Where the person left this reel earlier in the showing (D21b), nil for a reel never left (or one that ended and does not
+    /// loop): a player the page borrows anew starts there instead of 0, so a swipe back to a reel the pool took shows its poster
+    /// until the first frame and then plays on from where it was. A player the page still holds is not seeked at all.
+    var rememberedMs: Int64?
     /// The player may play now: always, in the full-screen player (which keeps its frames while covered); the `inSlot` player only
     /// while the slot is active. An image page has no player to give back, so it counts as shown only while this holds (D17).
     var slotActive = true
@@ -69,6 +73,9 @@ struct ReelsPageCallbacks {
     /// The person moved the playhead (a scrub move, its release, VoiceOver's adjust): sent before the player's own seek, so
     /// the accumulators can tell it from a loop and from watch time (I9).
     var onSeek: () -> Void = {}
+    /// The page stopped being the settled one at this playhead and length (D21b); the session remembers it for the next visit.
+    /// Not sent when the page has no playhead to report.
+    var onLeaving: (_ positionMs: Int64, _ durationMs: Int64?) -> Void = { _, _ in }
 }
 
 /// Draws one reel page. The player's default is ``ReelsVideoPage``; ``DefaultReelsPage`` is the minimal page the pager tests use.
@@ -123,12 +130,14 @@ struct DefaultReelsPage: View {
             if !input.releasesHeavy, let overlay { overlay(input.reel) }
         }
         .onChange(of: input.isSettled) { settled in
-            // A reel starts from 0 each time it is moved to: when a page stops being the settled one its held
-            // player (the neighbour hold keeps the playhead) goes back to 0 while it is paused, so a swipe back
-            // lands on frame 0 with nothing to jump.
-            guard !settled, let player = services.videoPool.heldPlayer(for: input.playerKey),
-                  player.positionMs > 0 else { return }
-            player.seek(toMillis: 0)
+            // A reel resumes where it was left (D21b): the held player (the neighbour hold keeps the playhead) stays paused where
+            // it is. Only a reel that ended and does not loop goes back to 0, paused, so its swipe back starts again.
+            guard !settled, let player = services.videoPool.heldPlayer(for: input.playerKey) else { return }
+            let position = player.positionMs
+            callbacks.onLeaving(position, player.durationMs)
+            if position > 0, reelsResumeMs(positionMs: position, durationMs: player.durationMs, loops: input.loop) == nil {
+                player.seek(toMillis: 0)
+            }
         }
     }
 }
