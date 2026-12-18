@@ -1,0 +1,103 @@
+import CoreGraphics
+import Foundation
+import Testing
+
+@testable import DigiaEngage
+
+/// The shared resolver table of the chrome elements (`testkit/contracts/chrome-element-cases.json`, D21 plan §2.6): the same 73
+/// cases run on Android and in the dashboard. Every stack must place the play button and the seek bar within the case's tolerance.
+@Suite(
+    "Chrome element resolver: the shared table", .tags(.unit, .contract),
+    .enabled(if: testkitAvailable, testkitSkipReason)
+)
+struct ChromeElementResolverTests {
+    /// `{"$nonFinite": "NaN"}` markers stand for the double JSON cannot carry.
+    private static func decode(_ value: Any?) -> Any? {
+        if let marker = (value as? [String: Any])?["$nonFinite"] as? String {
+            switch marker {
+            case "NaN": return NSNumber(value: Double.nan)
+            case "Infinity": return NSNumber(value: Double.infinity)
+            default: return NSNumber(value: -Double.infinity)
+            }
+        }
+        if let dict = value as? [String: Any] { return dict.mapValues { decode($0) as Any } }
+        return value
+    }
+
+    private static func size(_ raw: Any?) -> CGSize {
+        let dict = raw as? [String: Any] ?? [:]
+        return CGSize(width: (dict["width"] as? NSNumber)?.doubleValue ?? 0, height: (dict["height"] as? NSNumber)?.doubleValue ?? 0)
+    }
+
+    private static func rect(_ raw: Any?) -> CGRect {
+        let dict = raw as? [String: Any] ?? [:]
+        func n(_ key: String) -> Double { (dict[key] as? NSNumber)?.doubleValue ?? .nan }
+        return CGRect(x: n("x"), y: n("y"), width: n("width"), height: n("height"))
+    }
+
+    private static func cases() throws -> [[String: Any]] {
+        let root = try #require(FixtureLoader.workspaceURL())
+        let data = try Data(contentsOf: root.appendingPathComponent("testkit/contracts/chrome-element-cases.json"))
+        let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        return try #require(json["cases"] as? [[String: Any]])
+    }
+
+    // Fails if any placement rule of `resolveChromeElement` changes (scale, the two anchors, the size clamps, the shift inside the
+    // box, the touch box, the default rect, the legacy strip): each of the 73 cases pins one of them.
+    @Test("every case of chrome-element-cases.json resolves to its expected rect and touch box")
+    func tableCases() throws {
+        let cases = try Self.cases()
+        #expect(cases.count >= 73)
+        for entry in cases {
+            let id = entry["id"] as? String ?? "?"
+            let kind: ChromeElementKind = entry["kind"] as? String == "seekBar" ? .seekBar : .playButton
+            let present = entry["element"] as? String == "present"
+            let resolved = resolveChromeElement(
+                kind: kind, present: present, rect: chromeValidRect(Self.decode(entry["rect"])),
+                canvas: Self.size(entry["canvas"]), box: Self.size(entry["box"]),
+                minTouch: CGFloat((entry["minTouch"] as? NSNumber)?.doubleValue ?? 0))
+            let tolerance = (entry["toleranceDp"] as? NSNumber)?.doubleValue ?? 0.01
+            for (name, got, want) in [("rect", resolved.rect, Self.rect(entry["expected"])), ("touch", resolved.touch, Self.rect(entry["expectedTouch"]))] {
+                let ok = abs(got.minX - want.minX) <= tolerance && abs(got.minY - want.minY) <= tolerance
+                    && abs(got.width - want.width) <= tolerance && abs(got.height - want.height) <= tolerance
+                #expect(ok, "\(id) \(name): got \(got), expected \(want)")
+            }
+        }
+    }
+
+    // Fails if a bad rect is repaired part by part instead of becoming the whole default, or a wire member that is a boolean or a
+    // string is read as a number.
+    @Test("a rect that is not four finite numbers in range is invalid as a whole")
+    func invalidRects() {
+        #expect(chromeValidRect(["x": 0.1, "y": 0.1, "width": 0.2, "height": 0.1]) != nil)
+        #expect(chromeValidRect(["x": 0.1, "y": 0.1, "width": 0.2]) == nil)
+        #expect(chromeValidRect(["x": true, "y": 0.1, "width": 0.2, "height": 0.1]) == nil)
+        #expect(chromeValidRect(["x": "0.1", "y": 0.1, "width": 0.2, "height": 0.1]) == nil)
+        #expect(chromeValidRect(["x": 0.1, "y": 0.1, "width": 0, "height": 0.1]) == nil)
+        #expect(chromeValidRect(nil) == nil)
+    }
+
+    private func chrome(_ sample: String) throws -> [String: Any]? {
+        let root = try #require(FixtureLoader.workspaceURL())
+        let data = try Data(contentsOf: root.appendingPathComponent("testkit/contracts/samples/\(sample).json"))
+        let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        return (json["templateConfig"] as? [String: Any] ?? json)["chrome"] as? [String: Any]
+    }
+
+    // Fails if a chrome with no play button child stops meaning "on at the default", `visible: false` stops meaning "off", or a bad
+    // rect or prop stops falling back to the default (the samples are the contract's own).
+    @Test("the play button: absent is on, visible false is off, a moved one keeps its rect and colours, a bad one is the default")
+    func playButtonParse() throws {
+        let tokens = DesignTokenCatalog.empty
+        #expect(CampaignCanvasPlayButton.parse(chrome: nil, designTokens: tokens) == .standard)
+        let old = CampaignCanvasPlayButton.parse(chrome: try chrome("reels-chrome-old"), designTokens: tokens)
+        #expect(old.visible && old.rect == nil, "no child: on at the default")
+        let off = CampaignCanvasPlayButton.parse(chrome: try chrome("reels-chrome-playbutton-off"), designTokens: tokens)
+        #expect(!off.visible, "visible false: off")
+        let moved = CampaignCanvasPlayButton.parse(chrome: try chrome("reels-chrome-moved"), designTokens: tokens)
+        #expect(moved.visible && moved.rect == ChromeFractions(x: 0.7, y: 0.2, width: 0.2, height: 0.1125))
+        #expect(moved.iconColor != nil && moved.backgroundColor != nil)
+        let bad = CampaignCanvasPlayButton.parse(chrome: try chrome("reels-chrome-invalid"), designTokens: tokens)
+        #expect(bad.visible && bad.rect == nil && bad.iconColor == nil && bad.backgroundColor == nil, "bad rect and props: the defaults")
+    }
+}

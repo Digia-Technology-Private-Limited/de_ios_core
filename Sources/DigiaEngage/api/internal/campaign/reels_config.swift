@@ -51,6 +51,9 @@ struct ReelsPlayerConfig: Equatable {
     var startMuted = true
     var endBehavior = ReelsEndBehavior.loop
     var showSeekBar = true
+    /// The chrome's `digia/playButton` (D21): on at its default when the chrome has none. Read from the raw chrome, so a chrome
+    /// the canvas parser rejects still leaves the button on.
+    var playButton = CampaignCanvasPlayButton.standard
 }
 
 struct Reel: Equatable {
@@ -142,9 +145,11 @@ struct ReelsConfig: Equatable {
                 CampaignCanvasParser(designTokens: designTokens, ignoreEntryActions: true),
                 $0, campaignKey: campaignKey, what: "chrome")
         }
+        var player = parsePlayer(json["player"] as? [String: Any], campaignKey: campaignKey)
+        player.playButton = CampaignCanvasPlayButton.parse(chrome: json["chrome"] as? [String: Any], designTokens: designTokens)
         return .ok(ReelsConfig(
             entry: entry,
-            player: parsePlayer(json["player"] as? [String: Any], campaignKey: campaignKey),
+            player: player,
             chrome: chrome,
             reels: reels))
     }
