@@ -51,6 +51,7 @@ struct ReelsPlayer: View {
     @Environment(\.digiaCampaignKey) private var campaignKey
     @Environment(\.digiaVariables) private var variables
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.volumeObserver) private var volume
     @ObservedObject private var theme = CampaignCanvasTheme.shared
     @Environment(\.storySlowNetwork) private var slowOverride
     @Environment(\.storyPlaybackAllowed) private var layerPlaybackAllowed
@@ -109,9 +110,13 @@ struct ReelsPlayer: View {
                 if embedded?.active == true { model.slotActivated() }
                 if embedded?.active ?? true {
                     model.start(services: services, namespace: campaignKey, slow: reelsSlowSource(override: slowOverride))
+                    model.startVolumeWatch(volume)
                 }
             }
-            .onDisappear { model.stop() }
+            .onDisappear {
+                model.stop()
+                model.stopVolumeWatch()
+            }
             .keepsScreenAwake(embedded == nil, awake: awake)
             .onChange(of: layerPlaybackAllowed) { _ in model.setPlaybackAllowed(playbackAllowed) }
             .onChange(of: applicationActive) { _ in model.setPlaybackAllowed(playbackAllowed) }
@@ -121,8 +126,10 @@ struct ReelsPlayer: View {
                 if active {
                     model.slotActivated()
                     model.start(services: services, namespace: campaignKey, slow: reelsSlowSource(override: slowOverride))
+                    model.startVolumeWatch(volume)
                 } else {
                     model.releasePlayers()
+                    model.stopVolumeWatch()
                 }
             }
             .onChange(of: embedded?.started) { started in

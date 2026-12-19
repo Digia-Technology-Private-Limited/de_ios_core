@@ -52,7 +52,7 @@ final class ReelsInlineHostedRig {
     init(
         style: String, count: Int = 3, poster: Bool = false, host: Host = .plain, metered: Bool? = nil,
         startMuted: Bool = true, overlay: CampaignCanvas? = nil, imageAt: Set<Int> = [],
-        slotEntry: [String: Any] = [:], chrome: [String: Any]? = nil
+        slotEntry: [String: Any] = [:], chrome: [String: Any]? = nil, volume: (any VolumeObserving)? = nil
     ) async throws {
         self.style = style
         // The simulator of the automation runs with Reduce Motion on, which makes a requested move jump (D22b): the hosted tests pin the
@@ -72,7 +72,7 @@ final class ReelsInlineHostedRig {
         harness = try await SdkHarness.start(campaigns: [])
         let network = metered.map { FixedNetwork(metered: $0) }
         func slot(_ key: String) -> AnyView {
-            let view = DigiaSlot(key)
+            let view = DigiaSlot(key).environment(\.volumeObserver, volume ?? SystemVolumeObserver())
             return network.map { AnyView(view.environment(\.storySlowNetwork, $0)) } ?? AnyView(view)
         }
         switch host {

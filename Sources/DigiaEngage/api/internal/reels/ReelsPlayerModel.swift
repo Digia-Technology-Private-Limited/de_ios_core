@@ -64,6 +64,8 @@ final class ReelsPlayerModel: ObservableObject {
     /// What the accumulators hear (I9), nil for a player with no entry (the pager's tests).
     private let observer: ReelsPlayerObserver?
     private var muteWatch: AnyCancellable?
+    /// The hardware volume keys (D24 7): observed while a surface that can unmute is shown.
+    private var volumeWatch: AnyObject?
     /// D21 telemetry: one `neighbour_ready_at_swipe` line per swipe the person dragged that changes page (video landings, playback allowed).
     private let readiness: ReelsNeighbourReadyTracker
     /// D23: the pages that play now (what each page reports), the settled page's playhead wrap and what the pager says and shows.
@@ -202,6 +204,36 @@ final class ReelsPlayerModel: ObservableObject {
             onAction: { [weak self] page, request in self?.runPageAction(page, request, fromChrome: false) },
             embedded: embedded, onTap: { [weak self] in self?.slotTap() ?? false },
             playButton: playButton, seekBar: seekBar)
+    }
+
+    /// Starts hearing the volume keys: the full-screen player while it is shown, the `inSlot` player while it is active (it has the
+    /// turn). Idempotent.
+    func startVolumeWatch(_ volume: any VolumeObserving) {
+        guard volumeWatch == nil else { return }
+        volumeWatch = volume.observe { [weak self] old, new in self?.volumeChanged(old: old, new: new) }
+        log.d("reels_volume_watch (start, embedded=\(embedded))")
+    }
+
+    /// Stops hearing them (the player disappeared, or the slot went idle).
+    func stopVolumeWatch() {
+        guard volumeWatch != nil else { return }
+        volumeWatch = nil
+        log.d("reels_volume_watch (stop, embedded=\(embedded))")
+    }
+
+    /// The system volume changed (D24 7). Volume UP unmutes a playing, muted reel exactly as the SDK's mute button does (the sticky
+    /// session mute flips and the page claims the sound); DOWN, a reel that is not muted, one that is paused by the person, covered,
+    /// not the one on screen or has no sound (an image) changes nothing. The volume itself is the system's: only observed here.
+    func volumeChanged(old: Float, new: Float) {
+        let page = session.index
+        let up = new > old
+        let isImage = reels.indices.contains(page) && reels[page].isImage
+        let playing = playingPages.contains(page)
+        let unmute = up && session.muted && playing && !isImage && !closed
+        log.d(
+            "reels_volume (old=\(old), new=\(new), direction=\(up ? "up" : "down"), page=\(page), muted=\(session.muted), "
+                + "playing=\(playing), image=\(isImage), embedded=\(embedded), decision=\(unmute ? "unmute" : "ignore"))")
+        if unmute { session.chooseMuted(false) }
     }
 
     /// Gives every hold back (the player closed).

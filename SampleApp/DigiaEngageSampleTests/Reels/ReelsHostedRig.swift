@@ -34,7 +34,7 @@ final class ReelsHostedRig {
         overlay: CampaignCanvas? = nil, urls override: [String]? = nil, posterUrl: String? = nil,
         recordsPage: Bool = false, rightToLeft: Bool = false, overlayOnEveryReel: Bool = false,
         reels reelsOverride: [Reel]? = nil, imageTuning: ReelsImageLoadTuning? = nil, observer: ReelsPlayerObserver? = nil,
-        startIndex: Int = 0
+        startIndex: Int = 0, volume: (any VolumeObserving)? = nil
     ) throws {
         // The simulator of the automation runs with Reduce Motion on, which makes a requested move jump (D22b): the hosted tests pin the
         // sliding move, as it is on a phone with the setting off (the one test of the jump sets its own).
@@ -88,6 +88,7 @@ final class ReelsHostedRig {
         let controller = UIHostingController(
             rootView: AnyView(
                 player.environment(\.layoutDirection, rightToLeft ? .rightToLeft : .leftToRight)
+                    .environment(\.volumeObserver, volume ?? SystemVolumeObserver())
                     .environment(\.reelsImageLoadTuning, imageTuning ?? ReelsImageLoadTuning())))
         controller.view.backgroundColor = .black
         window.rootViewController = controller
