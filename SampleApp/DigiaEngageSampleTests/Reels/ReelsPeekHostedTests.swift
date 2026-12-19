@@ -107,16 +107,25 @@ struct ReelsPeekHostedTests {
         let controller = try #require(pagerController(rig))
         let height = pager.bounds.height
         try #require(abs(pager.contentOffset.y - 2 * height) < 1, "the pager rests on reel 2: \(pager.contentOffset.y)")
+        // What the person sees: where reel 2's cell is drawn in the window, not only the scroll view's offset.
+        func cellTop() -> CGFloat? {
+            (pager as? UICollectionView ?? pagerController(rig)!.collectionView).visibleCells.first { $0.convert($0.bounds, to: rig.window).midY > 0 && abs($0.convert($0.bounds, to: rig.window).minY) < height * 0.5 }
+                .map { $0.convert($0.bounds, to: rig.window).minY }
+        }
+        let restTop = try #require(cellTop())
+        var drawnShift: CGFloat = 0
         var peak: CGFloat = 0
         let end = Date().addingTimeInterval(5)
         while Date() < end {
             let drawn = drawnOffset(pager) - 2 * height
             peak = max(peak, drawn)
+            if let top = cellTop() { drawnShift = max(drawnShift, restTop - top) }
             if peak > 5, drawn < 0.5 { break }
             try? await Task.sleep(nanoseconds: 16_000_000)
         }
         #expect(peak > height * 0.10 && peak < height * 0.16, "peeked about 13 % from reel 2: \(peak / height)")
         #expect(abs(pager.contentOffset.y - 2 * height) < 0.5, "back on reel 2")
+        #expect(drawnShift > height * 0.10, "the page itself is drawn higher by the peek: \(drawnShift / height)")
         #expect(controller.model.session.index == 2)
     }
 

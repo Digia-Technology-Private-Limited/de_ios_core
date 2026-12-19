@@ -16,6 +16,9 @@ final class ReelsPeekPlayer {
     private var peak: CGFloat = 0
     private var showsChevron = false
     private let log = DigiaLogger()
+    private var frames = 0
+    private var lastSet: CGFloat?
+    private var writes: NSKeyValueObservation?
 
     private final class FrameTarget: NSObject {
         let fire: () -> Void
@@ -61,9 +64,19 @@ final class ReelsPeekPlayer {
         let state = "rest=\(rest), peak=\(peak), offset=\(collection.contentOffset.y), content=\(collection.contentSize), bounds=\(collection.bounds)"
         let flags = "scrollEnabled=\(collection.isScrollEnabled), animations=\(UIView.areAnimationsEnabled), layerSpeed=\(collection.layer.speed)"
         log.d("reels_peek_start (kind=\(peek), \(state), \(flags))")
-        let frames = CADisplayLink(target: FrameTarget { [weak self] in self?.frame() }, selector: #selector(FrameTarget.tick))
-        frames.add(to: .main, forMode: .common)
-        link = frames
+        frames = 0
+        lastSet = nil
+        // DEBUG evidence of who else moves the offset while the hint runs: any write that is not ours, with the caller.
+        writes = collection.observe(\.contentOffset, options: [.new]) { [weak self] scroll, change in
+            guard let self, let new = change.newValue?.y, let set = lastSet, abs(new - set) > 0.5 else { return }
+            let caller = Thread.callStackSymbols.dropFirst(2).prefix(6).joined(separator: " | ")
+            log.d("reels_peek_foreign_write (offset=\(new), ourLast=\(set), caller=\(caller))")
+        }
+        let chain = ReelsPeekPlayer.chain(of: collection)
+        log.d("reels_peek_view (scroll=\(ObjectIdentifier(collection).hashValue), window=\(collection.window == nil ? "nil" : "yes"), chain=\(chain), \(ReelsPeekPlayer.pageFrames(collection)))")
+        let link = CADisplayLink(target: FrameTarget { [weak self] in self?.frame() }, selector: #selector(FrameTarget.tick))
+        link.add(to: .main, forMode: .common)
+        self.link = link
     }
 
     private func frame() {
@@ -90,10 +103,39 @@ final class ReelsPeekPlayer {
             collection.contentOffset = CGPoint(x: 0, y: rest)
             return end()
         }
+        let before = collection.contentOffset.y
+        lastSet = offset
         collection.contentOffset = CGPoint(x: 0, y: offset)
+        frames += 1
+        if frames % 4 == 1 {
+            log.d("reels_peek_frame (n=\(frames), set=\(offset), readBackAfterSet=\(collection.contentOffset.y), beforeSet=\(before), \(ReelsPeekPlayer.pageFrames(collection)))")
+        }
+    }
+
+    /// The class names from `view` up to its window.
+    private static func chain(of view: UIView) -> String {
+        var names: [String] = []
+        var current: UIView? = view
+        while let node = current {
+            names.append(String(describing: type(of: node)))
+            current = node.superview
+        }
+        return names.joined(separator: " > ")
+    }
+
+    /// Where the visible page cells are drawn, in window coordinates (what the person sees, not the scroll view's own offset).
+    private static func pageFrames(_ collection: UICollectionView) -> String {
+        let frames = collection.visibleCells.compactMap { cell -> String? in
+            guard let window = collection.window else { return nil }
+            let box = cell.convert(cell.bounds, to: window)
+            return "cell y=\(Int(box.minY)) h=\(Int(box.height)) hidden=\(cell.isHidden) alpha=\(cell.alpha)"
+        }
+        return "pages=[\(frames.joined(separator: "; "))]"
     }
 
     private func end() {
+        writes?.invalidate()
+        writes = nil
         link?.invalidate()
         link = nil
         chevron.alpha = 0
