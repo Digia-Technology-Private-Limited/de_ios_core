@@ -271,7 +271,9 @@ final class ReelsSurface: ObservableObject, CampaignSurface {
                 ReelsShowingStats(
                     displayStyle: style, itemTotal: config.reels.count,
                     reelIdOf: { config.reels.indices.contains($0) ? config.reels[$0].id : nil },
-                    startMuted: config.player.startMuted, clock: reelsUptimeMs,
+                    startMuted: config.player.startMuted,
+                    // The SDK's own clock seam (a test moves it by hand, as for waits); in an app it is the monotonic clock.
+                    clock: { [weak sdk] in sdk.map { Int64($0.waitClock()) } ?? reelsUptimeMs() },
                     send: { [weak sdk] event in sdk?.events.toDigia(event, payload: payload) },
                     // "Stop after completed" (D19): the same call stories and guides feed.
                     onCompleted: { [weak sdk] in
