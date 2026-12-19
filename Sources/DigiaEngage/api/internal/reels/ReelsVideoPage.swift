@@ -44,10 +44,6 @@ struct ReelsVideoPage: View {
     @State private var durationMs: Int64?
     /// Bumped to borrow again and play when the page's player was taken (the engine's tap-to-play).
     @State private var showAgain = 0
-    /// Where the settled reel's player was when the page lost it (the pool took it, a decoder failed): the playhead its last poll
-    /// read. The borrow that follows starts there, not at the start this page mounted with (a restart at 0 otherwise). Cleared
-    /// when the page is left.
-    @State private var lostAtMs: Int64?
 
     var body: some View {
         let poster = reelPoster(input.reel)
@@ -92,24 +88,15 @@ struct ReelsVideoPage: View {
         .onChange(of: playingNow) { callbacks.onPlayingChanged($0) }
         .onDisappear { callbacks.onPlayingChanged(false) }
         .onChange(of: input.isSettled) { settled in
-            // A reel resumes where it was left (D21b): the held player (the neighbour hold keeps the playhead) stays paused
-            // where it is, with its first frame on, so a swipe back shows no poster and no jump. Only a reel with no place to
-            // resume (it ended and does not loop, or was left within the end tolerance of its end) goes back to 0, paused, so
-            // its swipe back starts again.
+            // A reel starts from 0 each time it is moved to (D24-1, as stories): when a page stops being the settled one its held
+            // player (the neighbour hold keeps the playhead) goes back to 0 while it is paused, so a swipe back lands on frame 0
+            // with nothing to jump and no frame of the old place ever shows. The page is off screen when it stops being settled.
             guard !settled else { return }
             gate.reset()
-            let held = services.videoPool.heldPlayer(for: input.playerKey)
-            let leave = reelsLeave(
-                heldPositionMs: held?.positionMs, drewFrame: firstFrame, durationMs: held?.durationMs ?? durationMs, loops: input.loop,
-                lostAtMs: lostAtMs, visitPositionMs: progress.visitPositionMs)
-            if let report = leave.reportMs { callbacks.onLeaving(report, held?.durationMs ?? durationMs) }
-            if leave.restartsHeldPlayer {
-                held?.seek(toMillis: 0)
-                // The bar and VoiceOver read the held player's place, not the end it was left at, until the next poll.
-                progress.sought(to: 0)
-            }
-            lostAtMs = nil
-            progress.visitPositionMs = nil
+            guard let player = services.videoPool.heldPlayer(for: input.playerKey), player.positionMs > 0 else { return }
+            player.seek(toMillis: 0)
+            // The bar and VoiceOver read the held player's place, not the one it was left at, until the next poll.
+            progress.sought(to: 0)
         }
         .task(id: PollKey(mounts: mounts, settled: input.isSettled, playing: playingNow, firstFrame: shownFrame)) {
             await poll(playingNow: playingNow)
@@ -141,8 +128,10 @@ struct ReelsVideoPage: View {
             playerKey: input.playerKey,
             poolPriority: input.rank,
             showAgain: showAgain,
-            // A player this page borrows anew starts at 0, or where the person left the reel in this showing (D21b; ``startMs``).
-            startMs: startMs,
+            // A reel starts from 0 each time it opens. Nil keeps the playhead a parked player of this key last had: only the
+            // handed-over start page until it joins, and a remount of the settled page that already drew its first frame in this
+            // open (a cover took the view out of the window and back).
+            startMs: input.resumeHandedOver ? nil : (input.resumeAtMs ?? (input.resumesRemount ? nil : 0)),
             onFirstFrame: {
                 firstFrame = true
                 failed = false
@@ -151,9 +140,6 @@ struct ReelsVideoPage: View {
             },
             onLost: {
                 firstFrame = false
-                // A settled reel that lost its player starts again where its last poll saw it (the engine would start it at the
-                // page's own start, where it mounted); one not polled past 0 in this visit has nothing better.
-                if input.isSettled, let last = progress.visitPositionMs, last > 0 { lostAtMs = last }
                 callbacks.onFirstFrame(false)
             },
             onEnded: callbacks.onEnded,
@@ -163,8 +149,8 @@ struct ReelsVideoPage: View {
                 if input.resumeHandedOver { callbacks.onHandedOverJoined() }
             },
             usesNegativeCache: true,
-            // A player borrowed anew is put at its start (``startMs``) by a seek that lands a moment after the layer is ready: the
-            // poster stays until it has, or frame 0 would show first and the reel jump.
+            // A player borrowed anew is put at its start by a seek that lands a moment after the layer is ready (a parked player of
+            // the key still carries the place it was left at): the poster stays until it has, so no frame of the old place shows (D24-1).
             holdsFirstFrameForStartSeek: true,
             // The failure is this page's own look: the poster and the label.
             showFailedBox: false,
@@ -172,15 +158,6 @@ struct ReelsVideoPage: View {
             spinnerOverStill: true,
             onMutedByOther: callbacks.onMutedByOther
         )
-    }
-
-    /// Where a player this page borrows anew starts: nil keeps the playhead a parked player of the key last had (the handed-over start
-    /// page until it joins, and a remount of the settled page that already drew its first frame: a cover took the view out of the
-    /// window and back); else where the page lost its player in this visit, the `inSlot` player's saved place, or where the reel was left.
-    private var startMs: Int64? {
-        reelsPageStartMs(
-            resumeHandedOver: input.resumeHandedOver, isSettled: input.isSettled, lostAtMs: lostAtMs, durationMs: durationMs,
-            loops: input.loop, resumeAtMs: input.resumeAtMs, resumesRemount: input.resumesRemount, rememberedMs: input.rememberedMs)
     }
 
     private var failureLabel: some View {

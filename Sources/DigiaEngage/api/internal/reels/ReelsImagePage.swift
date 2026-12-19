@@ -9,10 +9,7 @@ import SwiftUI
 /// The timer runs only while the picture has drawn and the page plays (the settled page, on screen, allowed, not held or
 /// tap-paused): ``ReelsPageInput/playing`` through ``ReelsPlayGate``. At the duration it reports 100 % and asks to advance
 /// (`onEnded`); the session ignores that for a reel that loops (the loop setting, or the last reel), so a looping image stays.
-/// A reel that is no longer the settled one reports its elapsed time (``ReelsPageCallbacks/onLeaving``), and its timer resumes
-/// there when it is the page again (``ReelsPageInput/rememberedMs``, D21b). The session decides what is remembered (``ReelsSession/remember(_:positionMs:durationMs:)``): a reel
-/// that does not loop and was left within ``reelsResumeEndToleranceMs`` of its end starts again at 0, one that loops stays where it was,
-/// at its end too. A slot that comes
+/// A reel that is no longer the settled one starts again at 0, so a swipe starts the new reel's timer there (D24-1); a slot that comes
 /// back from idle resumes at the elapsed time it saved (``ReelsPageInput/resumeAtMs``).
 ///
 /// While it loads, a spinner comes after 400 ms over the dark ground, as a video's. A transport failure (`network`) is not a
@@ -99,11 +96,9 @@ struct ReelsImagePage: View {
         .onChange(of: input.isSettled) { settled in
             if settled {
                 load.settledAgain()
-                // The timer resumes where the person left it (D21b); a reel never left, or one the session counts as ended, starts at 0.
-                clock.elapsedMs = min(input.rememberedMs ?? 0, Int64(input.reel.imageDurationMs))
             } else {
-                // The elapsed time stays (the session remembers it); only the timer stops, with the page.
-                callbacks.onLeaving(clock.elapsedMs, Int64(input.reel.imageDurationMs))
+                // A swipe starts the reel's timer at 0.
+                clock.elapsedMs = 0
                 gate.reset()
             }
         }
@@ -153,10 +148,9 @@ struct ReelsImagePage: View {
         .allowsHitTesting(false)
     }
 
-    /// A slot's settled reel that comes back from idle starts where it was (the saved playhead is tied to its reel); a page built
-    /// anew starts where the person left its reel (D21b).
+    /// A slot's settled reel that comes back from idle starts where it was (the saved playhead is tied to its reel).
     private func resume() {
-        guard input.isSettled, let at = input.resumeAtMs ?? input.rememberedMs, at > clock.elapsedMs else { return }
+        guard input.isSettled, let at = input.resumeAtMs, at > clock.elapsedMs else { return }
         clock.elapsedMs = min(at, Int64(input.reel.imageDurationMs))
     }
 

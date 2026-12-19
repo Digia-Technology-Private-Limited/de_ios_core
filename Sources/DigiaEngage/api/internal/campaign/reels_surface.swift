@@ -145,8 +145,6 @@ final class ReelsSurface: ObservableObject, CampaignSurface {
         /// The numbers of the entry's showing (I9) and its `display_style`; nil when the campaign has no reels config.
         let stats: ReelsShowingStats?
         let displayStyle: String?
-        /// What an `inSlot` entry's player keeps while the host's view of the slot comes and goes (``ReelsSlotMemory``).
-        let slotMemory = ReelsSlotMemory()
     }
 
     private var entries: [String: Entry] = [:]
@@ -205,11 +203,9 @@ final class ReelsSurface: ObservableObject, CampaignSurface {
         var heightPerWidth: CGFloat?
         if case .inSlot(_, let ratio) = config.entry { heightPerWidth = ratio }
         let variables = buildVariableContext(schemas: campaign.variableSchemas, cepVars: payload.variables)
-        let entry = entryOf(payload)
-        let stats = entry?.stats
+        let stats = entryOf(payload)?.stats
         return ReelsSlotShowing(
             reels: config.reels, player: config.player, variables: variables, heightPerWidth: heightPerWidth, stats: stats,
-            memory: entry?.slotMemory ?? ReelsSlotMemory(),
             onAction: { [weak self] page, request in
                 self?.reportClick(stats, variables: variables, payload: payload, page: page, request: request)
             })

@@ -290,82 +290,22 @@ struct ReelsPageRulesTests {
         progress.sought(to: 9_000)
         #expect(progress.positionMs == 9_000)
         #expect(!progress.advancing)
-        #expect(progress.visitPositionMs == 9_000)
     }
 
-    private func leave(
-        held: Int64? = nil, drew: Bool = true, duration: Int64? = 10_000, loops: Bool = false, lostAt: Int64? = nil, visit: Int64? = nil
-    ) -> ReelsLeave {
-        reelsLeave(heldPositionMs: held, drewFrame: drew, durationMs: duration, loops: loops, lostAtMs: lostAt, visitPositionMs: visit)
-    }
-
-    // Fails if a held player that drew a frame stops reporting its own playhead, or one left at its end (no loop) is not sent back to
-    // 0 while a loop reel keeps its place (D21b rules 1, 3).
-    @Test("a held player that drew reports its playhead; a reel with no place to resume goes back to 0")
-    func leaveHeldPlayer() {
-        #expect(leave(held: 4_000) == ReelsLeave(reportMs: 4_000, restartsHeldPlayer: false))
-        #expect(leave(held: 9_900) == ReelsLeave(reportMs: 9_900, restartsHeldPlayer: true), "ended, no loop: starts again")
-        #expect(leave(held: 9_900, loops: true) == ReelsLeave(reportMs: 9_900, restartsHeldPlayer: false), "a loop keeps its place")
-        #expect(leave(held: 0) == ReelsLeave(reportMs: 0, restartsHeldPlayer: false), "at its start there is nothing to send back")
-    }
-
-    // Fails if a still-loading player (it drew no frame in this visit: after the pool took the earlier one and the page borrowed
-    // anew, on a slow link) wipes the place the reel was left at, by reporting its playhead 0 (r1-02), or loses the place the page lost
-    // its earlier player at.
-    @Test("a held player that drew no frame in this visit leaves the memory alone, or reports where the page lost the earlier one")
-    func leaveBeforeTheFirstFrame() {
-        #expect(leave(held: 0, drew: false) == ReelsLeave(reportMs: nil, restartsHeldPlayer: false))
-        #expect(leave(held: 0, drew: false, lostAt: 7_000) == ReelsLeave(reportMs: 7_000, restartsHeldPlayer: false))
-    }
-
-    // Fails if a page whose player was taken while it was on screen reports nothing (its place would be lost: the next visit starts
-    // at 0), or reports a position the visit never polled.
-    @Test("a page whose player was taken reports the last position it polled in this visit")
-    func leaveWithoutPlayer() {
-        #expect(leave(visit: 6_500) == ReelsLeave(reportMs: 6_500, restartsHeldPlayer: false))
-        #expect(leave(visit: nil) == ReelsLeave(reportMs: nil, restartsHeldPlayer: false))
-        #expect(leave(visit: 0) == ReelsLeave(reportMs: nil, restartsHeldPlayer: false))
-    }
-
-    private func start(
-        handedOver: Bool = false, settled: Bool = true, lostAt: Int64? = nil, duration: Int64? = 10_000, loops: Bool = false,
-        resumeAt: Int64? = nil, remount: Bool = false, remembered: Int64? = nil
-    ) -> Int64? {
-        reelsPageStartMs(
-            resumeHandedOver: handedOver, isSettled: settled, lostAtMs: lostAt, durationMs: duration, loops: loops, resumeAtMs: resumeAt,
-            resumesRemount: remount, rememberedMs: remembered)
-    }
-
-    // Fails if a settled page that lost its player stops starting the next one where its last poll saw it (it would restart at the
-    // start it mounted with, 0 for a reel never left: r1-03), or the order of the other starts changes (a handover keeps the player's
-    // playhead, the slot's saved place beats the remembered one, a remount keeps the parked playhead).
-    @Test("a settled page that lost its player starts where it was; the other starts keep their order")
-    func pageStart() {
-        #expect(start(lostAt: 7_000, remembered: 2_000) == 7_000)
-        #expect(start(lostAt: 9_900) == 0, "it had ended: starts again")
-        #expect(start(lostAt: 9_900, loops: true) == 9_900)
-        #expect(start(settled: false, lostAt: 7_000, remembered: 2_000) == 2_000, "a page that is not the settled one ignores it")
-        #expect(start(handedOver: true, lostAt: 7_000) == nil)
-        #expect(start(resumeAt: 3_000, remembered: 2_000) == 3_000)
-        #expect(start(remount: true, remembered: 2_000) == nil)
-        #expect(start(remembered: 2_000) == 2_000)
-        #expect(start() == 0)
-    }
-
-    // Fails if the reels page's video stops opting in to the engine's first-frame hold (`holdsFirstFrameForStartSeek`, r1-01): a reel
-    // whose player the pool took would drop its poster at frame 0 and then jump to the place it was left at. Also pins that the
-    // remembered place reaches the engine as the start.
-    @Test("the reels page asks the engine to hold the first frame for the start seek, and starts where the reel was left")
+    // Fails if the reels page's video stops opting in to the engine's first-frame hold (`holdsFirstFrameForStartSeek`), or stops asking
+    // for a start of 0: a reel whose player the pool took and gave back still carries the place it was left at, so without the hold
+    // its poster would drop at that old frame and then jump to 0 (D24-1: no frame of the old position may flash on a return).
+    @Test("a page that borrows a player anew asks for the start at 0 and the engine to hold the first frame for that seek")
     func pageHoldsTheFirstFrameForItsStart() {
         let reel = Reel(id: "r", videoUrl: "https://cdn.test/r.mp4", posterUrl: nil, overlay: nil)
         let input = ReelsPageInput(
             reel: reel, index: 1, count: 3, mountsPlayer: true, rank: .viewerPage, isSettled: true, playing: true, muted: true,
-            loop: false, playerKey: "k/reel-1", releasesHeavy: false, rememberedMs: 3_000)
+            loop: false, playerKey: "k/reel-1", releasesHeavy: false)
         let callbacks = ReelsPageCallbacks(onFirstFrame: { _ in }, onEnded: {}, onFailed: { _ in }, onMutedByOther: {})
         let page = ReelsVideoPage(input: input, callbacks: callbacks, env: ReelsPageEnv(showSeekBar: true, onAction: { _, _ in }))
         let spec = page.mediaVideo(url: "https://cdn.test/r.mp4", playingNow: true).spec(url: "https://cdn.test/r.mp4", key: "k/reel-1")
         #expect(spec.holdsFirstFrameForStartSeek)
-        #expect(spec.startMs == 3_000)
+        #expect(spec.startMs == 0)
     }
 
     // Fails if the button's condition gains a `playing`/`active` term (a system pause or a slot losing its turn would hide the

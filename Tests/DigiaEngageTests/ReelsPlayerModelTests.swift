@@ -161,21 +161,6 @@ struct ReelsPlayerModelTests {
         }
     }
 
-    // Fails if the plan driver is not given the session's memory as the start of the players it takes (`ReelsPlayerModel.start`'s
-    // `startOf`, r1-22): a reel that lost its player and comes back as a neighbour would be prepared at 0 and sought later by the page,
-    // one wasted preroll per evicted return.
-    @Test("the plan prepares a reel it takes back where the session remembers it was left")
-    func planStartsWhereTheReelWasLeft() async throws {
-        let (model, _) = make(count: 4, start: 1)
-        defer { model.stop(); MediaOrigin.end() }
-        let driver = try #require(model.plan?.driver)
-        #expect(driver.startOf?(2) == nil, "a reel never left has no start of its own")
-        model.callbacks(for: 2).onLeaving(4_200, 10_000)
-        #expect(driver.startOf?(2) == 4_200)
-        model.callbacks(for: 2).onLeaving(0, 10_000)
-        #expect(driver.startOf?(2) == nil, "one left at its start has nothing to resume")
-    }
-
     // Fails if the pages a fling passes mount a player (each would open a connection and a decoder for a page the person
     // never stopped on, P3r1-09), or the page it lands on waits behind them.
     @Test("a fling from page 3 to page 6 mounts nothing on pages 4 and 5")
@@ -369,57 +354,6 @@ struct ReelsPlayerModelTests {
         #expect(resumes(2) == true, "the page swiped to, which drew while parked, keeps its playhead on a remount")
         model.pagerSettled(0)
         #expect(resumes(0) == false, "a page that never drew starts at 0")
-    }
-
-    // Fails if a page's leave report does not reach the session (`ReelsPlayerModel.callbacks` `onLeaving`), is stored under
-    // another reel, or the page input does not carry it (`rememberedMs`): a swipe back to a reel the pool took would start its new
-    // player at 0 (D21b rule 1). A reel never left, and every reel of a new showing, carry none.
-    @Test("a page that is left hands its place to the session and its input carries it; a new showing carries none")
-    func leftPageCarriesItsPlace() {
-        func advanceModel() -> ReelsPlayerModel {
-            let reels = (0 ..< 4).map { Reel(id: "r\($0)", videoUrl: "https://cdn.test/\($0).mp4", posterUrl: nil, overlay: nil) }
-            return ReelsPlayerModel(
-                reels: reels, startIndex: 1, config: ReelsPlayerConfig(endBehavior: .advance), lowClass: false, host: ReelsPlayerHost())
-        }
-        let model = advanceModel()
-        func remembered(_ page: Int, in m: ReelsPlayerModel) -> Int64? { m.input(for: page, namespace: Self.namespace)?.rememberedMs }
-        #expect(remembered(1, in: model) == nil, "a reel never left starts at 0")
-        model.callbacks(for: 1).onLeaving(4_200, 10_000)
-        model.pagerSettled(2)
-        #expect(remembered(1, in: model) == 4_200)
-        #expect(remembered(2, in: model) == nil && remembered(0, in: model) == nil, "the place is per reel")
-        model.callbacks(for: 1).onLeaving(9_900, 10_000)
-        #expect(remembered(1, in: model) == nil, "left at the end of an advance reel: it starts again")
-        #expect(remembered(1, in: advanceModel()) == nil, "a new showing starts every reel at 0")
-    }
-
-    private func slotModel(memory: ReelsSlotMemory?) -> ReelsPlayerModel {
-        let reels = (0 ..< 4).map { Reel(id: "r\($0)", videoUrl: "https://cdn.test/\($0).mp4", posterUrl: nil, overlay: nil) }
-        return ReelsPlayerModel(
-            reels: reels, startIndex: 0, config: ReelsPlayerConfig(endBehavior: .advance), lowClass: false, host: ReelsPlayerHost(),
-            embedded: memory != nil, memory: memory)
-    }
-
-    // Fails if an `inSlot` player's place dies with its view (r1-04: a host that releases the slot when it scrolls out, a reused
-    // cell, an unmounted row): the entry's memory must give the next player the reel that was on screen (`slotMemory?.index`), the
-    // settled reel's playhead (`session.remember` on its progress, which is otherwise only written at a leave) and the playhead of
-    // a reel that was left. A full-screen player keeps nothing across opens.
-    @Test("a new inSlot player resumes the page and every reel's playhead its entry's memory holds; a full-screen one starts over")
-    func slotMemoryOutlivesThePlayer() {
-        let memory = ReelsSlotMemory()
-        let first = slotModel(memory: memory)
-        first.callbacks(for: 0).onLeaving(6_000, 10_000)
-        first.pagerSettled(2)
-        first.callbacks(for: 2).onProgress(4_000, 10_000)
-
-        let second = slotModel(memory: memory)
-        #expect(second.session.index == 2, "back on the reel that was on screen")
-        #expect(second.input(for: 2, namespace: Self.namespace)?.rememberedMs == 4_000, "its playhead")
-        #expect(second.input(for: 0, namespace: Self.namespace)?.rememberedMs == 6_000, "and the one of the reel that was left")
-
-        let fullScreen = slotModel(memory: nil)
-        #expect(fullScreen.session.index == 0)
-        #expect(fullScreen.input(for: 0, namespace: Self.namespace)?.rememberedMs == nil)
     }
 }
 }
