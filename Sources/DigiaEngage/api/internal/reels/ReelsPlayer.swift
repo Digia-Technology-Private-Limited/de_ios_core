@@ -35,6 +35,8 @@ struct ReelsEmbedded {
 struct ReelsPlayer: View {
     @StateObject private var model: ReelsPlayerModel
     private let embedded: ReelsEmbedded?
+    /// Keeps the screen awake while the FULL-SCREEN player is shown (D24 6); the `inSlot` player does not.
+    private let awake: ScreenAwake
     private let content: ReelsPageContent?
     private let chrome: CampaignCanvas?
     /// The campaign's authored `storyMute` for the `inSlot` player (D22a).
@@ -57,8 +59,10 @@ struct ReelsPlayer: View {
     init(
         reels: [Reel], startIndex: Int, config: ReelsPlayerConfig, chrome: CampaignCanvas? = nil,
         videoPosters: VideoPosters? = nil, host: ReelsPlayerHost = ReelsPlayerHost(),
-        content: ReelsPageContent? = nil, handedOverIndex: Int? = nil, embedded: ReelsEmbedded? = nil
+        content: ReelsPageContent? = nil, handedOverIndex: Int? = nil, embedded: ReelsEmbedded? = nil,
+        awake: ScreenAwake = .shared
     ) {
+        self.awake = awake
         _model = StateObject(
             wrappedValue: ReelsPlayerModel(
                 reels: reels, startIndex: startIndex, config: config, host: host, handedOverIndex: handedOverIndex,
@@ -108,6 +112,7 @@ struct ReelsPlayer: View {
                 }
             }
             .onDisappear { model.stop() }
+            .keepsScreenAwake(embedded == nil, awake: awake)
             .onChange(of: layerPlaybackAllowed) { _ in model.setPlaybackAllowed(playbackAllowed) }
             .onChange(of: applicationActive) { _ in model.setPlaybackAllowed(playbackAllowed) }
             .onChange(of: embedded?.active) { active in
