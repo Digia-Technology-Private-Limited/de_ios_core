@@ -192,6 +192,18 @@ private enum PagerPage: Equatable {
     }) != nil
 }
 
+/// The first element under `root` with one of `labels` whose centre is inside `box` (window coordinates; an empty box takes any).
+/// The slot's controls are views of the slot player, a sibling of its pager: a slot is searched from the window and held to its box.
+@MainActor private func labelled(in root: UIView, _ labels: Set<String>, inside box: CGRect) -> NSObject? {
+    let window = root.window ?? (root as? UIWindow)
+    return YamlWorld.find(in: root, where: { object in
+        guard let label = object.accessibilityLabel, labels.contains(label), !object.accessibilityFrame.isEmpty else { return false }
+        guard !box.isEmpty, let window else { return true }
+        let frame = window.convert(object.accessibilityFrame, from: window.screen.coordinateSpace)
+        return box.contains(CGPoint(x: frame.midX, y: frame.midY))
+    })
+}
+
 /// The ids of the widgets of `canvas` whose type is `digia/storyMute`: the chrome's own mute toggle has no label of its own,
 /// only the id the author gave its element.
 private func storyMuteIds(_ canvas: CampaignCanvas?) -> Set<String> {
@@ -296,7 +308,7 @@ private func elementIds(_ canvas: CampaignCanvas?) -> Set<String> {
         if image != want { return failure("the page \(image ? "shows" : "shows no") image", "image: \(want)", "image: \(image)") }
     }
     if let want = args["muteControl"] as? Bool {
-        let sdk = hasLabel(in: muteLabelRoot, ["Mute reels", "Unmute reels"])
+        let sdk = labelled(in: muteLabelRoot, ["Mute reels", "Unmute reels"], inside: box) != nil
         let own = storyMuteIds(chrome).contains { hasElement(in: chromeRoot, id: $0) }
         let control = sdk || own
         if control != want {
@@ -304,15 +316,12 @@ private func elementIds(_ canvas: CampaignCanvas?) -> Set<String> {
         }
     }
     if let want = args["closeControl"] as? Bool {
-        let close = hasLabel(in: muteLabelRoot, ["Close reels"])
+        let close = labelled(in: muteLabelRoot, ["Close reels"], inside: box) != nil
         if close != want { return failure("the player \(close ? "shows" : "shows no") close control", "closeControl: \(want)", "closeControl: \(close)") }
     }
     if let at = args["muteControlAt"] as? [String: Any] {
         // The mute's touch frame is centred on its disc: its centre is where the control sits.
-        guard let mute = YamlWorld.find(in: muteLabelRoot, where: { object in
-            guard let label = object.accessibilityLabel else { return false }
-            return ["Mute reels", "Unmute reels"].contains(label) && !object.accessibilityFrame.isEmpty
-        }), !box.isEmpty, let window = cell.window
+        guard let mute = labelled(in: muteLabelRoot, ["Mute reels", "Unmute reels"], inside: box), !box.isEmpty, let window = cell.window
         else { return failure("the player draws no mute control", "muteControlAt: \(at)", "no mute control") }
         let frame = window.convert(mute.accessibilityFrame, from: window.screen.coordinateSpace)
         let x = Double((frame.midX - box.minX) / box.width * 100), y = Double((frame.midY - box.minY) / box.height * 100)
@@ -569,7 +578,7 @@ private let slotPlayerKeys: Set<String> = [
         // The slot's own mute control sits in the slot's container, beside the pager.
         let container: UIView = pager.superview?.superview ?? pager
         if let failure = pageShows(
-            args, reel: reel, cell: pageCell, chromeRoot: container, chrome: nil, muteLabelRoot: container,
+            args, reel: reel, cell: pageCell, chromeRoot: container, chrome: nil, muteLabelRoot: window,
             box: pager.convert(pager.bounds, to: world.window),
             seekBar: { if case let .reels(config)? = SDKInstance.shared.reelsSurface.entryCampaign(payload)?.config { config.player.seekBar } else { nil } }(),
             playerHeld: playerOf(campaignKey: payload.campaignKey, index: page) != nil,
