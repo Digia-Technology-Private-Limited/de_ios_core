@@ -143,6 +143,11 @@ struct ReelsPeekHostedTests {
         #expect(peakOffset < 0.5, "the pager did not move: \(peakOffset)")
         #expect(label == "Swipe up for the next reel")
         #expect(chevron(rig)?.isUserInteractionEnabled == false)
+        // It is laid out: a real size, near the bottom centre of the pager (a chevron never laid out sits at the origin, invisible).
+        let drawn = try #require(chevron(rig))
+        let box = drawn.convert(drawn.bounds, to: rig.window)
+        #expect(box.width > 10 && box.height > 5, "the chevron has a size: \(box)")
+        #expect(abs(box.midX - rig.window.bounds.midX) < 2 && box.midY > rig.window.bounds.height * 0.7, "near the bottom centre: \(box)")
     }
 }
 }

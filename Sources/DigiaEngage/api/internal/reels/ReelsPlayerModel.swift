@@ -71,6 +71,7 @@ final class ReelsPlayerModel: ObservableObject {
     private var playingPages: Set<Int> = []
     private var loopWatch = ReelsLoopWatch()
     private var loopWatchPage: Int?
+    private var loopWatchLast: Int64?
     /// The pager's side of the swipe hint: whether it rests and moves for Reduce Motion (read when a loop ends), and how it shows.
     var peekSurface: () -> (atRest: Bool, reduceMotion: Bool) = { (true, false) }
     var showPeek: (ReelsPeek) -> Void = { _ in }
@@ -341,21 +342,39 @@ final class ReelsPlayerModel: ObservableObject {
     private func watchLoop(_ page: Int, _ position: Int64, _ duration: Int64?) {
         if loopWatchPage != page {
             loopWatch.reset()
+            loopWatchLast = nil
             loopWatchPage = page
         }
-        if loopWatch.wrapped(positionMs: position, durationMs: duration) { loopEnded(page) }
+        let last = loopWatchLast
+        loopWatchLast = position
+        if loopWatch.wrapped(positionMs: position, durationMs: duration) {
+            // DEBUG: a host sees it with `logLevel: .debug` (``DigiaConfig``): the unified log, subsystem and category of ``DigiaLogger``.
+            log.d("reels_loop_wrap (page=\(page), last=\(last.map(String.init) ?? "nil"), position=\(position), length=\(duration.map(String.init) ?? "nil"), embedded=\(embedded))")
+            loopEnded(page)
+        }
     }
 
     /// The reel at `page` finished a loop. The swipe hint (D23) is decided here and now: the first loop of the showing, never
     /// queued for a later one. It is not a page change: nothing of the session, the plan or the analytics is touched.
     private func loopEnded(_ page: Int) {
-        guard page == session.index, session.loopsAtEnd, session.loopEnded() else { return }
+        guard page == session.index, session.loopsAtEnd else {
+            log.d("reels_peek (page=\(page), due=false, why=\(page == session.index ? "advance" : "not the settled page"), embedded=\(embedded))")
+            return
+        }
+        let first = session.loopEnded()
         let next = page + 1
         let surface = peekSurface()
-        guard let peek = reelsPeekDue(
-            loopsAtEnd: true, hasNext: session.hasNext, nextReady: state.firstFrames.contains(next), firstLoop: true,
+        let nextFirstFrame = state.firstFrames.contains(next)
+        let nextPoster = reels.indices.contains(next) && reelPoster(reels[next]).url != nil
+        let peek = reelsPeekDue(
+            loopsAtEnd: true, hasNext: session.hasNext, nextReady: nextFirstFrame || nextPoster, firstLoop: first,
             moved: session.moved, playing: playingPages.contains(page), atRest: surface.atRest, reduceMotion: surface.reduceMotion)
-        else { return }
+        log.d(
+            "reels_peek (page=\(page), due=\(peek.map { "\($0)" } ?? "false"), embedded=\(embedded), endBehavior=loop, count=\(reels.count), "
+                + "firstLoop=\(first), moved=\(session.moved), playing=\(playingPages.contains(page)), appActive=\(state.playbackAllowed), "
+                + "atRest=\(surface.atRest), nextReady=\(nextFirstFrame || nextPoster), nextFirstFrame=\(nextFirstFrame), nextPoster=\(nextPoster), "
+                + "reduceMotion=\(surface.reduceMotion))")
+        guard let peek else { return }
         showPeek(peek)
     }
 

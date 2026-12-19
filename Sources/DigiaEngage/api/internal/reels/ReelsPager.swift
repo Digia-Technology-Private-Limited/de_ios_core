@@ -235,6 +235,7 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         publishSafeArea()
+        peeker?.layout(in: view.bounds)
         let size = collectionView.bounds.size
         guard size.width > 0, size.height > 0, size != pinnedSize,
               let layout = collectionView.collectionViewLayout as? UICollectionViewFlowLayout else { return }
