@@ -587,5 +587,29 @@ struct ReelsInSlotPlayerTests {
         let tapped = try #require(rig.player(0, second: idleIndex == 1))
         #expect(tapped.avPlayer.isMuted, "the tap took the turn and did not unmute the slot")
     }
+
+    // Fails if a slot that stopped wanting to play keeps the slot turn while something still holds its state (Android releases in
+    // `ReelsInline.kt` `onDispose` and `LaunchedEffect(wantsToPlay)`): an accessibility client keeps the removed showing's view tree,
+    // and with it the `ReelsSlotState`, alive, so the `deinit` release never runs; the turn comes back only if the exposure view
+    // reports "left" although it is released at once (break line: `DispatchQueue.main.async { report?(next) }` in
+    // `SlotExposureView.check`, as `{ [weak self] in self?.onChange?(next) }` it fails: B never plays).
+    @Test("a slot that stops wanting to play gives the turn up although its state is still held, and the other slot plays")
+    func idleSlotReleasesTheTurnWhileItsStateIsHeld() async throws {
+        let rig = try await ReelsInlineHostedRig(style: "inSlot", host: .twoSlots)
+        defer { rig.tearDown() }
+        let showingA = try rig.deliver()
+        try await playing(rig)
+        // Held to the end of the test, as an accessibility client holds the element it last read.
+        let held = try #require(rig.harness.element(text: "Unmute reels"))
+        _ = try rig.deliverSecond()
+        try await rig.harness.settle(1.0)
+        #expect((0 ..< 3).allSatisfy { rig.player($0, second: true) == nil }, "B waits: A holds the turn")
+
+        rig.sdk.inlineSurface.dismiss(showingA.trigger)
+        try await wait(rig, "A holds no player") { (0 ..< 3).allSatisfy { rig.player($0) == nil } }
+        try await wait(rig, "B takes the turn and plays") { (rig.player(0, second: true)?.positionMs ?? 0) > 500 }
+        print("[slot-turn] A players \((0 ..< 3).map { rig.player($0) != nil }), B players \((0 ..< 3).map { rig.player($0, second: true) != nil }), B pos \(rig.player(0, second: true)?.positionMs ?? -1) ms, turn holder set \(ReelsSlotTurn.shared.holder != nil), held \(type(of: held))")
+        withExtendedLifetime(held) {}
+    }
 }
 }
