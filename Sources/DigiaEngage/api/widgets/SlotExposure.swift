@@ -122,7 +122,10 @@ final class SlotExposureView: UIView {
         let next = UIApplication.shared.applicationState == .active && isHalfVisible()
         guard next != exposed else { return }
         exposed = next
-        DispatchQueue.main.async { [weak self] in self?.onChange?(next) }
+        // The callback is held, not the view: a view released with the slot (the host keeps the old tree alive, or tears it down at
+        // once) must still report that it left, or its owner keeps a turn the view no longer deserves.
+        let report = onChange
+        DispatchQueue.main.async { report?(next) }
     }
 
     private func isHalfVisible() -> Bool {
