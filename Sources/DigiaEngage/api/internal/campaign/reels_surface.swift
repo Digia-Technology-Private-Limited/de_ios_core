@@ -98,7 +98,7 @@ struct ReelsHandedOver {
 ///   controller's slot, so the slot's occupancy, supersede, cancel and removal are the inline surface's own): the reels
 ///   player inside the slot for `inSlot` (D16: it never opens a full-screen player), the card with its reels rail for
 ///   `canvas`. A rail tile's tap opens the player through ``openPlayer(_:requestedIndex:handedOver:)``; when the slot
-///   clears, its snapshot and open player end with it (``onInlineEnded(_:)``). The campaign model's `inlineSlotKey` stays nil for reels, so the O17 gates are unchanged.
+///   clears, its snapshot and open player end with it (``onInlineEnded(_:)``). The campaign model's `inlineSlotKey` is the entry's slot key, so the rule picker routes an inline reels entry per slot, as every inline campaign.
 ///
 /// **The entry snapshot.** ``start(_:)`` stores the campaign it started with under ``entryKey(_:)``;
 /// ``openPlayer(_:requestedIndex:)`` reads it first, so the clamp and the player use the list the entry started

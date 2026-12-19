@@ -31,8 +31,8 @@ enum ReelsEntry: Equatable {
 
 /// The slot content of a reels `inSlot` entry (reels plan I8, D16): the SDK draws the reels player in the slot. It carries
 /// nothing else: the reels come from the entry's snapshot (``ReelsSurface``), so the slot and the
-/// player read one list. A `canvas` entry is an ordinary ``InlineCanvasConfig`` instead. It is not a campaign model
-/// case, so `CampaignModel.inlineSlotKey` (and with it the rule picker's slot grouping) stays as it was.
+/// player read one list. A `canvas` entry is an ordinary ``InlineCanvasConfig`` instead. `CampaignModel.inlineSlotKey` reads the slot key
+/// of the entry (the rule picker's slot grouping).
 struct InlineReelsSlotConfig: Equatable {
     let slotKey: String
 }

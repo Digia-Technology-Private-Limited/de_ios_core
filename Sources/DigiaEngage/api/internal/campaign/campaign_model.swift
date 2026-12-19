@@ -204,6 +204,14 @@ struct CampaignModel: Equatable {
         case .gamification(let value):
             if case .inline(let entry)? = value.entryCanvas { return entry.slotKey }
             return nil
+        // An inline reels entry (inSlot or canvas) fills its slot like any inline campaign;
+        // direct and floating reels stay overlay competitors.
+        case .reels(let value):
+            switch value.entry {
+            case .inSlot(let slotKey, _): return slotKey
+            case .inlineCanvas(let card): return card.slotKey
+            case .direct, .floating: return nil
+            }
         default: return nil
         }
     }
