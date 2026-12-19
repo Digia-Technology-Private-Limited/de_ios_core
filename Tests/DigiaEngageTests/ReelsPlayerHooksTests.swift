@@ -55,6 +55,25 @@ struct ReelsPlayerHooksTests {
         #expect(recorder.log.filter { $0.hasPrefix("frame") || $0.hasPrefix("lost") } == ["frame:1", "lost:1"])
     }
 
+    // Fails if the model's wrap watch keeps the old player's last read across a lost frame (`onFirstFrame(false)`): a looping reel lost in
+    // its last tenth and borrowed again would read the new player's first read (0, before its start seek lands) as a wrap, count a
+    // loop, and fire the swipe hint (D24-r1-06). A real wrap after it still counts.
+    @Test("a lost player is no wrap and no swipe hint; the next real wrap still counts")
+    func lostPlayerIsNoWrap() {
+        var config = ReelsPlayerConfig()
+        config.endBehavior = .loop
+        let reels = (0 ..< 3).map { Reel(id: "r\($0)", videoUrl: "https://media.test/r\($0).mp4", posterUrl: nil, overlay: nil) }
+        let model = ReelsPlayerModel(reels: reels, startIndex: 0, config: config, lowClass: false, host: ReelsPlayerHost())
+        let page = model.callbacks(for: 0)
+        page.onProgress(9_950, 10_000)
+        page.onFirstFrame(false)
+        page.onProgress(0, 10_000)
+        #expect(model.session.loopEnds == 0, "no wrap, no hint")
+        page.onProgress(9_950, 10_000)
+        page.onProgress(0, 10_000)
+        #expect(model.session.loopEnds == 1, "a real wrap still counts")
+    }
+
     // Fails if the mute is not handed to the observer, or its first report is missing: the accumulator needs the value the
     // showing starts from.
     @Test("the mute reaches the observer")

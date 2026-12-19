@@ -327,4 +327,38 @@ struct ReelsPageRulesTests {
         #expect(reelsVideoDrawn(mounts: false, firstFrame: false, settled: true), "the slot lost its turn: the poster, the pause holds")
         #expect(!reelsVideoDrawn(mounts: false, firstFrame: false, settled: false), "a page that is not the settled one")
     }
+    private func start(
+        handedOver: Bool = false, settled: Bool = true, lostAt: Int64? = nil, duration: Int64? = 10_000, loops: Bool = false,
+        resumeAt: Int64? = nil, remount: Bool = false
+    ) -> Int64? {
+        reelsPageStartMs(
+            resumeHandedOver: handedOver, isSettled: settled, lostAtMs: lostAt, durationMs: duration, loops: loops, resumeAtMs: resumeAt,
+            resumesRemount: remount)
+    }
+
+    // Fails if a settled page that lost its player stops starting the next one where its last poll saw it (it would restart at the
+    // start it mounted with, 0 for a reel never left: D24 decision a), or the rest of the start order changes (a handover keeps the
+    // player's playhead, the slot's saved place comes next, a remount keeps the parked playhead, a page that is not the settled one,
+    // a swipe return, starts at 0).
+    @Test("a settled page that lost its player starts where it was; a page that is not the settled one starts at 0")
+    func pageStart() {
+        #expect(start(lostAt: 7_000) == 7_000)
+        #expect(start(lostAt: 9_900) == 0, "it had ended: starts again")
+        #expect(start(lostAt: 9_900, loops: true) == 9_900, "a loop has no end, so the place is kept")
+        #expect(start(lostAt: 5_000, duration: nil) == 5_000, "an unknown length has no end to be at")
+        #expect(start(settled: false, lostAt: 7_000) == 0, "a page that is not the settled one ignores it: a return restarts at 0")
+        #expect(start(handedOver: true, lostAt: 7_000) == nil)
+        #expect(start(resumeAt: 3_000) == 3_000)
+        #expect(start(remount: true) == nil)
+        #expect(start() == 0)
+    }
+
+    // Fails if the ended tolerance moves (250 ms: Android's) or a reel lost at its very start (nothing to resume) reports anything but 0.
+    @Test("a reel lost within 250 ms of its end, no loop, starts again; one lost at 0 stays at 0")
+    func resumeAfterLoss() {
+        #expect(reelsResumeAfterLossMs(positionMs: 9_749, durationMs: 10_000, loops: false) == 9_749)
+        #expect(reelsResumeAfterLossMs(positionMs: 9_750, durationMs: 10_000, loops: false) == 0)
+        #expect(reelsResumeAfterLossMs(positionMs: 9_990, durationMs: 10_000, loops: true) == 9_990)
+        #expect(reelsResumeAfterLossMs(positionMs: 0, durationMs: 10_000, loops: false) == 0)
+    }
 }

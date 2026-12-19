@@ -267,6 +267,8 @@ final class ReelsShowingStats: ReelsPlayerObserver {
         framesOn.remove(page)
         if let current = visit, current.page == page {
             current.frameOn = false
+            // The next player's first read is no continuation of the last one: a reel lost in its last stretch is no loop.
+            current.lastPositionMs = nil
             refreshWatching(current, now: clock())
         }
     }

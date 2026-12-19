@@ -348,6 +348,12 @@ final class ReelsPlayerModel: ObservableObject {
                     readiness.onFrameLost(page)
                     state.firstFrames.remove(page)
                     observer?.onFrameLost(page)
+                    // The player is gone: the playhead of the next one is not the continuation of the last read, so a settled reel
+                    // lost in its last tenth and borrowed again is no wrap (and no swipe-hint peek) (D24-r1-06).
+                    if loopWatchPage == page {
+                        loopWatch.reset()
+                        loopWatchLast = nil
+                    }
                 }
                 if page == session.index { drive() }
             },

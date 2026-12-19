@@ -32,7 +32,7 @@ final class ReelsSession: ObservableObject {
     let count: Int
     private let config: ReelsPlayerConfig
     private let last: Int
-    private var loopEnds = 0
+    private(set) var loopEnds = 0
     /// The person swiped or the player advanced in this showing: the swipe hint (D23) is over (``reelsPeekDue``).
     private(set) var moved = false
 

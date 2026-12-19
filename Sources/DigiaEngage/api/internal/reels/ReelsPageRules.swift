@@ -24,6 +24,33 @@ func reelPoster(_ reel: Reel) -> ReelPoster {
     return ReelPoster(url: url, blurHash: reel.poster?.blurHash)
 }
 
+/// How close to the end of a reel that does not loop counts as having ended: a settled reel that lost its player there starts again
+/// at 0 (the same 250 ms as Android's `REELS_ENDED_TOLERANCE_MS`; the playhead is read every 100 ms).
+let reelsEndedToleranceMs: Int64 = 250
+
+/// Where a settled reel that lost its player (decoder busy, evicted while settled, a network-stall replacement) starts again: where its
+/// last poll saw it (D24 decision a), so the reel the person is watching goes on instead of restarting. Nothing to resume (it never
+/// moved) or ended (it does not loop and was within ``reelsEndedToleranceMs`` of its end) starts at 0. A looping reel has no end, so
+/// its playhead is kept wherever the loop is. Not a return: a swipe away and back restarts at 0 whatever this says (D24-1).
+func reelsResumeAfterLossMs(positionMs: Int64, durationMs: Int64?, loops: Bool) -> Int64 {
+    guard positionMs > 0 else { return 0 }
+    if !loops, let durationMs, durationMs > 0, positionMs >= durationMs - reelsEndedToleranceMs { return 0 }
+    return positionMs
+}
+
+/// Where a player a video page borrows anew is put (nil keeps the playhead a parked player of the key last had). The handed-over start
+/// page keeps the player it joins; a settled page that lost its player starts where its last poll saw it (the engine starts a settled
+/// page at the start the page mounted with, ``reelsResumeAfterLossMs``); else the `inSlot` player's saved place; a remount of the settled
+/// page that already drew its first frame (a cover took the view out of the window and back) keeps the parked playhead; else 0.
+func reelsPageStartMs(
+    resumeHandedOver: Bool, isSettled: Bool, lostAtMs: Int64?, durationMs: Int64?, loops: Bool, resumeAtMs: Int64?,
+    resumesRemount: Bool
+) -> Int64? {
+    if resumeHandedOver { return nil }
+    if isSettled, let lostAtMs { return reelsResumeAfterLossMs(positionMs: lostAtMs, durationMs: durationMs, loops: loops) }
+    return resumeAtMs ?? (resumesRemount ? nil : 0)
+}
+
 /// The poster stays until the video draws its first frame (O5: no dark or blank frame when a reel becomes the page),
 /// and comes back when the reel fails.
 func reelPosterVisible(firstFrame: Bool, failed: Bool) -> Bool { !firstFrame || failed }

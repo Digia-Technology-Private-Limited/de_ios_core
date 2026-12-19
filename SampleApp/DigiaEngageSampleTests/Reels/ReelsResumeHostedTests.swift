@@ -141,6 +141,86 @@ struct ReelsResumeHostedTests {
         #expect(highest < 2_500, "it starts again from 0, not at the end: \(highest)")
     }
 
+    /// The pool takes every player back (memory pressure, a decoder reclaimed): the settled page is told, shows its poster and holds no player.
+    private func losePlayers(_ rig: ReelsHostedRig, page: Int = 0) async throws {
+        MediaServices.current.videoPool.debugEvictAll()
+        try #require(await rig.wait { rig.player(page) == nil }, "reel \(page) lost its player")
+    }
+
+    /// The playhead page 0's poll last reported.
+    private func lastPolled(_ rig: ReelsHostedRig) -> Int64 { rig.progress.last { $0.page == 0 }?.position ?? 0 }
+
+    // Fails if the settled page stops starting its new player where its last poll saw the old one (`ReelsVideoPage` `lostAtMs` into
+    // `reelsPageStartMs`): a reel that lost its player while the person watched it would restart at 0 when it plays again (D24
+    // decision a). The tap borrows again, as on a phone; the highest and lowest places seen after it say it carried on.
+    @Test("a settled reel that loses its player starts again where it was, not at 0")
+    func settledLossResumes() async throws {
+        let rig = try ReelsHostedRig(count: 3, posterUrl: try poster(), recordsPage: true)
+        defer { rig.tearDown() }
+        try await playPastThreeSeconds(rig)
+        try await losePlayers(rig)
+        let leftAt = lastPolled(rig)
+        try #require(leftAt > 2_800)
+
+        try TouchSynthesizer.tap(at: CGPoint(x: rig.size.width / 2, y: rig.size.height / 2), in: rig.window)
+        try #require(await rig.wait { rig.player(0)?.isPlaying == true }, "the tap borrows a player again and plays")
+        var lowest = Int64.max
+        let end = Date().addingTimeInterval(1.0)
+        while Date() < end {
+            if let position = rig.player(0)?.positionMs, position > 0 { lowest = min(lowest, position) }
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        #expect(lowest >= leftAt - 400, "it carries on from where it was (\(leftAt)): the lowest place seen was \(lowest)")
+    }
+
+    // Fails if the place a loss saved outlives the visit (`ReelsVideoPage` clears `lostAtMs` when the page stops being the settled one): a
+    // swipe away and back would resume at the old place after a loss instead of restarting at 0 (D24-1: a return restarts, the loss rule
+    // is for the reel the person stays on).
+    @Test("a reel that lost its player and is swiped away from and back to restarts at 0")
+    func returnAfterLossRestarts() async throws {
+        let rig = try ReelsHostedRig(count: 3, posterUrl: try poster(), recordsPage: true)
+        defer { rig.tearDown() }
+        try await playPastThreeSeconds(rig)
+        try await losePlayers(rig)
+        try #require(lastPolled(rig) > 2_800)
+
+        try await go(rig, to: 1, up: true)
+        await rig.pause(0.5)
+        try swipe(rig, up: false)
+        var lowest = Int64.max
+        let end = Date().addingTimeInterval(2.5)
+        while Date() < end {
+            if let position = rig.player(0)?.positionMs, position > 0 { lowest = min(lowest, position) }
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        try #require(await settled(rig, at: 0))
+        #expect(rig.player(0) != nil, "reel 0 has a player again")
+        #expect(lowest < 1_000, "it restarted at 0 and never began at the place it lost its player at: the first place seen was \(lowest)")
+    }
+
+    // Fails if a reel the person paused loses the place it was paused at when its player is taken (the poll reads once on a pause):
+    // the next play would start at 0.
+    @Test("a tap-paused reel that loses its player plays on from the place it was paused at")
+    func tapPausedLossResumes() async throws {
+        let rig = try ReelsHostedRig(count: 3, posterUrl: try poster(), recordsPage: true)
+        defer { rig.tearDown() }
+        try await playPastThreeSeconds(rig)
+        let centre = CGPoint(x: rig.size.width / 2, y: rig.size.height / 2)
+        try TouchSynthesizer.tap(at: centre, in: rig.window)
+        let held = try #require(rig.player(0))
+        try #require(await rig.wait { !held.isPlaying }, "the tap paused it")
+        await rig.pause(0.4)
+        let pausedAt = lastPolled(rig)
+        try #require(pausedAt > 2_800)
+        try await losePlayers(rig)
+
+        try TouchSynthesizer.tap(at: centre, in: rig.window)
+        try #require(await rig.wait { rig.player(0) != nil }, "the tap borrows a player again")
+        try TouchSynthesizer.tap(at: centre, in: rig.window)
+        try #require(await rig.wait { rig.player(0)?.isPlaying == true }, "and the next tap plays it")
+        #expect((rig.player(0)?.positionMs ?? 0) >= pausedAt - 400, "from where it was paused (\(pausedAt)), not at 0: \(rig.player(0)?.positionMs ?? -1)")
+    }
+
     // Fails if a tap pause and its resume restart the reel (the leave seek must run for a swipe away only, not for a pause): the same
     // reel resumes where the tap stopped it, it was never left.
     @Test("a tap pause and a second tap resume the same reel where it stopped")

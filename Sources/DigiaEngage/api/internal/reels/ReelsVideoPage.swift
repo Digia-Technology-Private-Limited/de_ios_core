@@ -44,6 +44,10 @@ struct ReelsVideoPage: View {
     @State private var durationMs: Int64?
     /// Bumped to borrow again and play when the page's player was taken (the engine's tap-to-play).
     @State private var showAgain = 0
+    /// Where the settled reel's player was when the page lost it (the pool took it, a decoder failed): the playhead its last poll
+    /// read in this visit. The borrow that follows starts there, not at the start this page mounted with (a restart at 0 otherwise;
+    /// ``reelsPageStartMs``). Cleared when the page is left: a return restarts at 0 (D24-1).
+    @State private var lostAtMs: Int64?
 
     var body: some View {
         let poster = reelPoster(input.reel)
@@ -97,10 +101,11 @@ struct ReelsVideoPage: View {
             // with nothing to jump and no frame of the old place ever shows. The page is off screen when it stops being settled.
             guard !settled else { return }
             gate.reset()
+            // Nothing of this visit carries to the next: no place to resume after a loss, and the bar reads 0 whether or not a player is held.
+            lostAtMs = nil
+            progress.sought(to: 0)
             guard let player = services.videoPool.heldPlayer(for: input.playerKey), player.positionMs > 0 else { return }
             player.seek(toMillis: 0)
-            // The bar and VoiceOver read the held player's place, not the one it was left at, until the next poll.
-            progress.sought(to: 0)
         }
         .task(id: PollKey(mounts: mounts, settled: input.isSettled, playing: playingNow, firstFrame: shownFrame)) {
             await poll(playingNow: playingNow)
@@ -132,10 +137,12 @@ struct ReelsVideoPage: View {
             playerKey: input.playerKey,
             poolPriority: input.rank,
             showAgain: showAgain,
-            // A reel starts from 0 each time it opens. Nil keeps the playhead a parked player of this key last had: only the
-            // handed-over start page until it joins, and a remount of the settled page that already drew its first frame in this
-            // open (a cover took the view out of the window and back).
-            startMs: input.resumeHandedOver ? nil : (input.resumeAtMs ?? (input.resumesRemount ? nil : 0)),
+            // A reel starts from 0 each time it opens (``reelsPageStartMs``). Nil keeps the playhead a parked player of this key last
+            // had: only the handed-over start page until it joins, and a remount of the settled page that already drew its first frame
+            // in this open (a cover took the view out of the window and back). The settled page that lost its player starts where it was.
+            startMs: reelsPageStartMs(
+                resumeHandedOver: input.resumeHandedOver, isSettled: input.isSettled, lostAtMs: lostAtMs, durationMs: durationMs,
+                loops: input.loop, resumeAtMs: input.resumeAtMs, resumesRemount: input.resumesRemount),
             onFirstFrame: {
                 firstFrame = true
                 failed = false
@@ -144,6 +151,8 @@ struct ReelsVideoPage: View {
             },
             onLost: {
                 firstFrame = false
+                // The settled reel starts again where its last poll saw it; one not polled past 0 in this visit has nothing better.
+                if input.isSettled, progress.positionMs > 0 { lostAtMs = progress.positionMs }
                 callbacks.onFirstFrame(false)
             },
             onEnded: callbacks.onEnded,

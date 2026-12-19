@@ -119,6 +119,24 @@ final class ReelsShowingStatsTests {
         #expect(dismissals[2].maxPercent == 10, "its max percent is its own, not the first visit's 99")
     }
 
+    // Fails if the frame lost between two reads stops forgetting the last one (`onFrameLost`): a settled looping reel lost in its last
+    // tenth and borrowed again resumes at its place, and a read before the new player's start seek lands (0) must not pair with the
+    // old player's last read (9 950) as a wrap (D24-r1-06): a loop and a 100 % that never happened.
+    @Test("a reel whose player was lost in its last stretch reads no loop from the next player's first read")
+    func lostPlayerIsNoWrap() {
+        let s = stats()
+        play(s, 0)
+        s.onProgress(0, positionMs: 9_950, durationMs: 10_000)
+        s.onFrameLost(0)
+        s.onFirstFrame(0)
+        s.onProgress(0, positionMs: 40, durationMs: 10_000)
+        s.onProgress(0, positionMs: 9_900, durationMs: 10_000)
+        s.onVisit(1)
+
+        #expect(dismissals.first?.loops == 0)
+        #expect(dismissals.first?.maxPercent == 99)
+    }
+
     // Fails if a looping reel watched to its end does not read 100: the poll never reads the last 100 ms before the wrap.
     @Test("a wrap makes the max percent 100")
     func wrapIsAFullWatch() {
