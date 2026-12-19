@@ -113,6 +113,9 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
     private var moves: AnyCancellable?
     private var mounts: AnyCancellable?
     private var playbackWatch: AnyCancellable?
+    /// Waits for the offset to stop changing after a move nobody told the pager about (UIKit or the host writing the offset), then
+    /// settles on the page it landed on (``restWatch``).
+    private var restWatchTask: Task<Void, Never>?
     /// The swipe hint for loop reels (D23).
     private var peeker: ReelsPeekPlayer!
     /// Where a page's view waits, in the window under the collection view, until the collection view asks for its cell.
@@ -178,6 +181,9 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
         collection.backgroundColor = .black
         collection.isPagingEnabled = true
         collection.alwaysBounceVertical = !embedded
+        // A tap on the status bar must not scroll the pager to its first reel (D24-5). A scroll view that allows it also takes the tap
+        // from the host's own scroll view when it is the only one, and disables it for everyone when there are several.
+        collection.scrollsToTop = false
         collection.showsVerticalScrollIndicator = false
         // A page's own touches (the seek bar's, an overlay button's) reach it at once; the scroll view would hold them back
         // for 150 ms, and a drag that starts on the seek bar would reach the pager's pan first.
@@ -236,6 +242,7 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
         super.viewDidLayoutSubviews()
         publishSafeArea()
         peeker?.layout(in: view.bounds)
+        Self.disableScrollsToTop(in: view)
         let size = collectionView.bounds.size
         guard size.width > 0, size.height > 0, size != pinnedSize,
               let layout = collectionView.collectionViewLayout as? UICollectionViewFlowLayout else { return }
@@ -386,6 +393,8 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
     /// Tells the model the pager rested, unless the offset is not on a page of the current size: a layout change
     /// (rotation, a scene resize) passes through offsets that are nobody's page, and those are not a rest.
     private func settleIfAtRest() {
+        // A page's own scroll view (a strip in an overlay) is built after the pager, and is not the status bar's either.
+        Self.disableScrollsToTop(in: view)
         let offset = collectionView.contentOffset.y
         let page = page(atOffset: offset)
         guard collectionView.bounds.size == pinnedSize, abs(offset - CGFloat(page) * pinnedHeight) < 1 else { return }
@@ -415,7 +424,38 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
         guard pinnedSize.height > 0, advance == nil else { return }
         model.setAnchor(Self.anchor(
             offset: scrollView.contentOffset.y, height: pinnedHeight, current: model.state.anchor, count: model.reels.count))
+        watchForRest(scrollView)
     }
+
+    /// Whatever moves the offset on its own (a scroll to the top by UIKit or the host, a `setContentOffset` without animation, whose
+    /// end nothing reports) must still end in the settle of the page it lands on, as a swipe does (D24-5): once the offset has stood
+    /// still for ``restWatchDelay`` with no finger, no deceleration, no slide of ours and no swipe hint, the pager settles on the page
+    /// the offset is at. A move that reports its own end settles first and this finds the session already there (a settle on the
+    /// page the session is on changes nothing).
+    private func watchForRest(_ scrollView: UIScrollView) {
+        restWatchTask?.cancel()
+        restWatchTask = nil
+        guard !scrollView.isTracking, !scrollView.isDragging, !scrollView.isDecelerating, !peeker.isActive else { return }
+        restWatchTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: Self.restWatchDelay)
+            guard let self, !Task.isCancelled, advance == nil, !peeker.isActive else { return }
+            let scrollView = collectionView!
+            guard !scrollView.isTracking, !scrollView.isDragging, !scrollView.isDecelerating else { return }
+            settleIfAtRest()
+        }
+    }
+
+    /// How long the offset stands still before ``watchForRest(_:)`` settles on it: longer than a frame, so a move that is still going
+    /// (every frame writes the offset) never settles half way, shorter than a person notices.
+    static let restWatchDelay: UInt64 = 150_000_000
+
+    /// A page's own scroll views (a strip in an overlay) answer the status bar like the pager would; none of the player's does.
+    static func disableScrollsToTop(in view: UIView) {
+        if let scrollView = view as? UIScrollView, scrollView.scrollsToTop { scrollView.scrollsToTop = false }
+        for sub in view.subviews { disableScrollsToTop(in: sub) }
+    }
+
+    func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool { false }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         settleIfAtRest()
