@@ -1,3 +1,4 @@
+import AVFoundation
 import Testing
 
 @testable import DigiaEngage
@@ -113,5 +114,33 @@ struct VolumeUnmuteTests {
         #expect(volume.observations == 1 && volume.live == 1)
         model.stopVolumeWatch()
         #expect(volume.live == 0)
+    }
+
+    // D24-r1-11. Fails if the activation waits for nothing (the old one-shot check at the start: nothing activates when the engine sets
+    // `.ambient` after the watch began), activates a category that is not `.ambient` (a host's `.playback` would be activated), or
+    // ignores the route and category change notification.
+    @Test("the session is activated when its category becomes ambient after the watch began, and never before or for another category")
+    func activatesWhenTheCategoryBecomesAmbient() {
+        let center = NotificationCenter()
+        var category = AVAudioSession.Category.soloAmbient
+        var activations = 0
+        let activation = AmbientSessionActivation(center: center, category: { category }, activate: { activations += 1 })
+        #expect(activations == 0, "a default category is not activated")
+        category = .playback
+        center.post(name: AVAudioSession.routeChangeNotification, object: nil)
+        #expect(activations == 0, "a host's own category is never activated")
+        category = .ambient
+        center.post(name: AVAudioSession.routeChangeNotification, object: nil)
+        #expect(activations == 1, "the engine's first borrow set .ambient: activate")
+        withExtendedLifetime(activation) {}
+    }
+
+    // Fails if the watch no longer activates an `.ambient` session at once (the first showing after a launch whose engine already set it).
+    @Test("a session that is already ambient is activated when the watch starts")
+    func activatesAtOnceWhenAmbient() {
+        var activations = 0
+        let activation = AmbientSessionActivation(center: NotificationCenter(), category: { .ambient }, activate: { activations += 1 })
+        #expect(activations == 1)
+        withExtendedLifetime(activation) {}
     }
 }
