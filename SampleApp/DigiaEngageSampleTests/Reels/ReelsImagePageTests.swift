@@ -77,22 +77,53 @@ struct ReelsImagePageTests {
         func emit(_ record: TimelineRecord) { lock.withLock { seen.append(record.message) } }
     }
 
-    /// The pager's offsets from now on, one per change (KVO), until the returned token is dropped.
-    private func recordOffsets(_ pager: UIScrollView, into offsets: Box<[CGFloat]>) -> NSKeyValueObservation {
-        pager.observe(\.contentOffset, options: [.new]) { _, change in
-            if let value = change.newValue { offsets.value.append(value.y) }
+    /// What the pager draws, every few milliseconds, from the moment its offset property changes (a requested move's slide sets it once).
+    @MainActor
+    private final class SlideSampler: NSObject {
+        private let pager: UIScrollView
+        private let index: () -> Int
+        private var timer: Timer?
+        private var observation: NSKeyValueObservation?
+        /// Seconds since the slide began, the drawn offset and the session's page.
+        private(set) var samples: [(t: Double, y: CGFloat, page: Int)] = []
+        private(set) var startedAt: CFTimeInterval?
+
+        init(_ pager: UIScrollView, page: @escaping () -> Int) {
+            self.pager = pager
+            index = page
+            super.init()
+            observation = pager.observe(\.contentOffset, options: [.new]) { [weak self] _, change in
+                guard let self, startedAt == nil, let y = change.newValue?.y, y > 0 else { return }
+                MainActor.assumeIsolated { self.startedAt = CACurrentMediaTime() }
+            }
+            // A timer, not a display link: the system stops a display link when nothing is drawn, and the layer's presentation
+            // value is computed at the moment it is read.
+            let timer = Timer(timeInterval: 0.004, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
+            RunLoop.main.add(timer, forMode: .common)
+            self.timer = timer
+        }
+
+        private func tick() {
+            guard let startedAt else { return }
+            samples.append((CACurrentMediaTime() - startedAt, pager.layer.presentation()?.bounds.origin.y ?? pager.contentOffset.y, index()))
+        }
+
+        func stop() { timer?.invalidate(); observation?.invalidate() }
+
+        /// The drawn offset at `t` seconds, as a fraction of `height`, linearly between the two samples around it.
+        func fraction(at t: Double, height: CGFloat) -> CGFloat? {
+            guard let after = samples.firstIndex(where: { $0.t >= t }), after > 0 else { return nil }
+            let (a, b) = (samples[after - 1], samples[after])
+            let share = b.t > a.t ? (t - a.t) / (b.t - a.t) : 0
+            return (a.y + (b.y - a.y) * CGFloat(share)) / height
         }
     }
 
-    private final class Box<T> {
-        var value: T
-        init(_ value: T) { self.value = value }
-    }
-
-    // Fails if an image's advance goes back to an instant jump (`ReelsPagerViewController`'s `scroll(to:animated:)` for a requested
-    // move, D22b: the offset must pass between the two pages before it rests), ignores Reduce Motion, or if the advance becomes a swipe
-    // in the log (a `neighbour_ready_at_swipe` line for the video it lands on: only `scrollViewWillBeginDragging` starts a swipe).
-    @Test("an image's advance slides to the next reel and is still no swipe; under Reduce Motion it jumps")
+    // Fails if the requested move is not a FIXED 0.55 s ease-in-out slide (`ReelsPagerViewController.reelsAdvanceDuration`: a
+    // different duration, a linear curve, or UIKit's own ~0.3 s animated offset), if the session settles before the slide has
+    // arrived (the completion is the settle) or never, if the advance becomes a swipe in the log (a `neighbour_ready_at_swipe`
+    // line for the video it lands on: only `scrollViewWillBeginDragging` starts a swipe), or if Reduce Motion stops jumping.
+    @Test("an image's advance slides 0.55 s ease-in-out, settles when it arrives and is still no swipe; under Reduce Motion it jumps")
     func advanceSlidesAndReduceMotionJumps() async throws {
         let lines = ReadinessLines()
         let level = DigiaLogger.level
@@ -111,19 +142,58 @@ struct ReelsImagePageTests {
             try #require(await waitDrawn(rig))
             let pager = try #require(rig.pager)
             let height = pager.bounds.height
-            let offsets = Box<[CGFloat]>([])
-            let token = recordOffsets(pager, into: offsets)
-            defer { token.invalidate() }
+            let sampler = SlideSampler(pager) { rig.sessionPage }
+            defer { sampler.stop() }
             try #require(await rig.wait(6) { settledPage(rig) == 1 }, "the image moved on")
             await rig.pause(0.5) // a video landing's readiness line (a swipe's) is written at the settle
-            let between = offsets.value.filter { $0 > 1 && $0 < height - 1 }
+            let between = sampler.samples.filter { $0.y > 1 && $0.y < height - 1 }
             if reduceMotion {
-                #expect(between.isEmpty, "Reduce Motion: an instant jump, no offset between the pages: \(between)")
+                #expect(between.isEmpty, "Reduce Motion: an instant jump, no drawn offset between the pages: \(between)")
             } else {
-                #expect(between.count >= 3, "the advance slides: offsets between the pages \(between)")
+                let ys = sampler.samples.map(\.y)
+                #expect(zip(ys, ys.dropFirst()).allSatisfy { $0 <= $1 + 0.5 }, "the slide only moves forward: \(ys)")
+                let arrived = try #require(sampler.samples.first { $0.y >= height - 1 }, "the slide arrived").t
+                #expect(arrived > 0.5 && arrived < 0.55 + 0.15, "it takes the fixed 0.55 s (+ a frame or two): \(arrived)")
+                // The ease-in-out curve (0.42, 0, 0.58, 1) at 0.1 s, the middle and 0.45 s of 0.55 s; linear would be 0.18, 0.5, 0.82.
+                let early = try #require(sampler.fraction(at: 0.1, height: height))
+                let middle = try #require(sampler.fraction(at: 0.275, height: height))
+                let late = try #require(sampler.fraction(at: 0.45, height: height))
+                #expect(early < 0.12, "slow at the start: \(early)")
+                #expect(abs(middle - 0.5) < 0.1, "half way at the middle: \(middle)")
+                #expect(late > 0.88, "slow at the end: \(late)")
+                #expect(
+                    sampler.samples.filter { $0.y < height - 1 }.allSatisfy { $0.page == 0 },
+                    "the session settles only when the slide has arrived: \(between)")
+                #expect(sampler.samples.last?.page == 1, "and it does settle")
             }
             #expect(lines.lines.isEmpty, "an advance is no swipe: \(lines.lines)")
         }
+    }
+
+    // Fails if a touch during an advance does not stop it where it is (the slide would run on to the next page under the finger,
+    // or the content would jump to the target as the drag takes over).
+    @Test("a touch during the slide stops it where it is, without a jump")
+    func touchTakesOverTheSlide() async throws {
+        var config = ReelsPlayerConfig()
+        config.endBehavior = .advance
+        let rig = try ReelsHostedRig(count: 0, config: config, recordsPage: true, reels: [image("a", sec: 1), try image("b", sec: 5)])
+        defer { rig.tearDown() }
+        try #require(await waitDrawn(rig))
+        let pager = try #require(rig.pager)
+        let height = pager.bounds.height
+        let sampler = SlideSampler(pager) { rig.sessionPage }
+        defer { sampler.stop() }
+        try #require(await rig.wait(6) { sampler.startedAt != nil }, "the slide began")
+        await rig.pause(0.12)
+        try TouchSynthesizer.drag(
+            from: CGPoint(x: rig.size.width / 2, y: rig.size.height * 0.5), by: CGVector(dx: 0, dy: 40), in: rig.window, duration: 0.3)
+        try #require(await rig.wait(6) { !rig.pagerIsMoving }, "the pager came to rest")
+        await rig.pause(0.8)
+        let ys = sampler.samples.map(\.y)
+        #expect((ys.max() ?? height) < height - 1, "the slide did not run on to the next page: \(ys)")
+        let steps = zip(ys, ys.dropFirst()).map { abs($1 - $0) }
+        #expect((steps.max() ?? 0) < height * 0.12, "no frame jumps as the touch takes over: \(steps)")
+        #expect(rig.sessionPage == 0, "the drag's own settle ran: back on the first page")
     }
 
     // Fails if a looping image moves on, which is `loop`'s whole meaning for a picture.

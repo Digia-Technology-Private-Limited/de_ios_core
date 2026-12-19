@@ -21,6 +21,13 @@ final class ReelsHostedRig {
     var pageEvents: [(page: Int, shown: Bool, moving: Bool)] = []
     let urls: [String]
     let folder: URL
+    /// The page the session is on (the last `onVisit`; the first reel before any), for a test that has no observer of its own.
+    private final class VisitLog: ReelsPlayerObserver {
+        var page = 0
+        func onVisit(_ page: Int) { self.page = page }
+    }
+    private let visitLog = VisitLog()
+    var sessionPage: Int { visitLog.page }
 
     init(
         count: Int = 3, config: ReelsPlayerConfig = ReelsPlayerConfig(), chrome: CampaignCanvas? = nil,
@@ -52,7 +59,7 @@ final class ReelsHostedRig {
         host.onProgress = { [weak self] page, position, duration in self?.progress.append((page, position, duration)) }
         host.onAction = { [weak self] page, _ in self?.actions.append(page) }
         host.onDismiss = { [weak self] reason in self?.dismissals.append(reason) }
-        host.observer = observer
+        host.observer = observer ?? visitLog
         host.runActions = { actions, executor, _, _ in actions.forEach { _ = executor.execute($0) } }
         var content: ReelsPageContent?
         if recordsPage {
@@ -128,13 +135,16 @@ final class ReelsHostedRig {
     /// The safe area the player keeps to: the pager's own (the window's `safeAreaInsets` is not the hosted controller's).
     var insets: UIEdgeInsets { pager?.safeAreaInsets ?? window.safeAreaInsets }
 
-    var pagerOffset: CGFloat? { pager.map(\.contentOffset.y) }
+    /// Where the pager is DRAWN: a requested move slides with a view animation (D22b), whose end the offset property holds from its start.
+    var pagerOffset: CGFloat? { pager.map { $0.layer.presentation()?.bounds.origin.y ?? $0.contentOffset.y } }
 
     /// A finger is dragging the pager, it decelerates, or its offset is between two pages.
     var pagerIsMoving: Bool {
         guard let pager, pager.bounds.height > 0 else { return false }
-        let offset = pager.contentOffset.y
-        return pager.isDragging || pager.isDecelerating
+        let offset = pagerOffset ?? pager.contentOffset.y
+        // A requested move's slide (D22b) sets the offset at once and draws it over 0.55 s: until the two agree it is moving
+        // (the first frame of the slide still draws the old place).
+        return pager.isDragging || pager.isDecelerating || abs(pager.contentOffset.y - offset) > 0.5
             || abs(offset - (offset / pager.bounds.height).rounded() * pager.bounds.height) > 0.5
     }
 

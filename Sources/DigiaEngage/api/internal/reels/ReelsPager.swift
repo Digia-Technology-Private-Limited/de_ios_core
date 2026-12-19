@@ -67,6 +67,9 @@ final class ReelsPagerCollectionView: UICollectionView {
     var handsOffAtEnds = false
     /// The pager came back into a window: a move that was animating when it left never reports its end (D16i-r2-01).
     var onEnteredWindow: (() -> Void)?
+    /// A drag is about to begin (D22b): a move the player asked for that is still sliding stops where it is, before UIKit
+    /// takes the offset the drag starts from.
+    var onDragWillBegin: (() -> Void)?
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
@@ -74,13 +77,15 @@ final class ReelsPagerCollectionView: UICollectionView {
     }
 
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        guard handsOffAtEnds, gestureRecognizer === panGestureRecognizer else {
-            return super.gestureRecognizerShouldBegin(gestureRecognizer)
-        }
-        let move = panGestureRecognizer.translation(in: self)
-        return Self.pagerTakesDrag(
-            translation: move, offsetY: contentOffset.y,
-            maxOffsetY: max(contentSize.height - bounds.height, 0)) && super.gestureRecognizerShouldBegin(gestureRecognizer)
+        let begins = super.gestureRecognizerShouldBegin(gestureRecognizer)
+        guard gestureRecognizer === panGestureRecognizer else { return begins }
+        let takes = begins && (!handsOffAtEnds || pagerTakesDrag(translation: panGestureRecognizer.translation(in: self)))
+        if takes { onDragWillBegin?() }
+        return handsOffAtEnds ? takes : begins
+    }
+
+    private func pagerTakesDrag(translation: CGPoint) -> Bool {
+        Self.pagerTakesDrag(translation: translation, offsetY: contentOffset.y, maxOffsetY: max(contentSize.height - bounds.height, 0))
     }
 
     /// Whether the slot's pager takes a drag that moved by `translation` while resting at `offsetY` of `maxOffsetY`
@@ -114,6 +119,21 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
     /// Reduce Motion (D22b): a move the player asks for (an advance at the end of a reel, a `next`) jumps instead of sliding. A test
     /// replaces it.
     static var reduceMotion: () -> Bool = { UIAccessibility.isReduceMotionEnabled }
+    /// How long a move the player asks for slides (D22b), in seconds: an ease-in-out slide of the content offset. Shared by
+    /// contract with Android (`REELS_ADVANCE_MS = 550` there): the two stacks advance identically. A swipe's own settle is the
+    /// system's and does not use it.
+    static let reelsAdvanceDuration: TimeInterval = 0.55
+    /// The slide in flight, if any. Whatever else moves the pager stops it first (``stopAdvance(atCurrentOffset:)``).
+    private var advance: UIViewPropertyAnimator?
+    /// While a slide runs, the anchor follows the DRAWN offset, as it follows a swipe's (the offset property already holds the target).
+    private var advanceFrames: CADisplayLink?
+
+    /// A display link that does not keep the pager alive.
+    private final class FrameTarget: NSObject {
+        private let tick: () -> Void
+        init(_ tick: @escaping () -> Void) { self.tick = tick }
+        @objc func fire() { tick() }
+    }
 
     init(
         model: ReelsPlayerModel, namespace: String?, environment: StoryLayerEnvironment, content: @escaping ReelsPageContent,
@@ -147,6 +167,7 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
         let collection = ReelsPagerCollectionView(frame: view.bounds, collectionViewLayout: layout)
         collection.handsOffAtEnds = embedded
         collection.onEnteredWindow = { [weak self] in self?.restOnNearestPage() }
+        collection.onDragWillBegin = { [weak self] in self?.stopAdvance(atCurrentOffset: true) }
         collection.backgroundColor = .black
         collection.isPagingEnabled = true
         collection.alwaysBounceVertical = !embedded
@@ -168,11 +189,13 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
         moves = model.session.$moveRequest.compactMap { $0 }.receive(on: RunLoop.main).sink { [weak self] target in
             guard let self else { return }
             model.session.moveTaken()
-            // D22b: the page change slides as a swipe's settle does (UIKit's own animated offset change, which ends in
-            // `scrollViewDidEndScrollingAnimation`, the settle), and jumps under Reduce Motion.
-            let animated = animatesMoves && !Self.reduceMotion()
-            scroll(to: target, animated: animated)
-            if !animated { settleIfAtRest() }
+            // D22b: the page change slides for `reelsAdvanceDuration` (the completion is the settle), and jumps under Reduce Motion.
+            if animatesMoves && !Self.reduceMotion() {
+                slide(to: target)
+            } else {
+                scroll(to: target, animated: false)
+                settleIfAtRest()
+            }
         }
     }
 
@@ -229,8 +252,51 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
         return host
     }
 
+    /// Slides the offset to `page` in `reelsAdvanceDuration`, ease in and out, and settles when it arrives. A custom animation
+    /// never reaches `scrollViewDidEndScrollingAnimation`, so the completion settles. It does only if this slide is still the one
+    /// in flight: a drag, a later move or a layout that stopped it has settled (or will settle) the pager itself.
+    private func slide(to page: Int) {
+        guard model.reels.indices.contains(page) else { return }
+        stopAdvance(atCurrentOffset: true)
+        let collection = collectionView!
+        let target = CGPoint(x: 0, y: CGFloat(page) * pinnedHeight)
+        guard abs(collection.contentOffset.y - target.y) >= 1 else { return settleIfAtRest() }
+        let animator = UIViewPropertyAnimator(duration: Self.reelsAdvanceDuration, curve: .easeInOut) {
+            collection.contentOffset = target
+        }
+        animator.addCompletion { [weak self, weak animator] position in
+            guard let self, position == .end, let animator, advance === animator else { return }
+            advance = nil
+            advanceFrames?.invalidate()
+            settleIfAtRest()
+        }
+        advance = animator
+        let frames = CADisplayLink(target: FrameTarget { [weak self] in self?.followAdvance() }, selector: #selector(FrameTarget.fire))
+        frames.add(to: .main, forMode: .common)
+        advanceFrames = frames
+        animator.startAnimation()
+    }
+
+    private func followAdvance() {
+        guard advance != nil, let drawn = collectionView.layer.presentation()?.bounds.origin.y else { return }
+        model.setAnchor(Self.anchor(offset: drawn, height: pinnedHeight, current: model.state.anchor, count: model.reels.count))
+    }
+
+    /// Ends the slide in flight without settling. A touch takes over where the content is on screen (`atCurrentOffset`: the
+    /// offset is set to the one drawn now, so nothing jumps); a layout or a return to the window lets it arrive.
+    private func stopAdvance(atCurrentOffset: Bool) {
+        guard let animator = advance else { return }
+        advance = nil
+        advanceFrames?.invalidate()
+        let drawn = collectionView.layer.presentation()?.bounds.origin.y
+        animator.stopAnimation(false)
+        animator.finishAnimation(at: atCurrentOffset ? .current : .end)
+        if atCurrentOffset, let drawn { collectionView.contentOffset = CGPoint(x: 0, y: drawn) }
+    }
+
     private func scroll(to page: Int, animated: Bool) {
         guard model.reels.indices.contains(page) else { return }
+        if !animated { stopAdvance(atCurrentOffset: false) }
         collectionView.setContentOffset(CGPoint(x: 0, y: CGFloat(page) * pinnedHeight), animated: animated)
     }
 
@@ -294,6 +360,7 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
     /// two pages with no page playing. Rest on the nearest page, without animation, and settle there.
     private func restOnNearestPage() {
         guard pinnedSize.height > 0, collectionView.bounds.size == pinnedSize else { return }
+        stopAdvance(atCurrentOffset: false)
         let offset = collectionView.contentOffset.y
         let page = page(atOffset: offset)
         if abs(offset - CGFloat(page) * pinnedHeight) >= 1 { scroll(to: page, animated: false) }
@@ -301,11 +368,12 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        stopAdvance(atCurrentOffset: true)
         model.pagerMoveStarted()
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        guard pinnedSize.height > 0 else { return }
+        guard pinnedSize.height > 0, advance == nil else { return }
         model.setAnchor(Self.anchor(
             offset: scrollView.contentOffset.y, height: pinnedHeight, current: model.state.anchor, count: model.reels.count))
     }
