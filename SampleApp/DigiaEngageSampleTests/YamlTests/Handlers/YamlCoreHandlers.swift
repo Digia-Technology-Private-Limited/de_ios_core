@@ -1,3 +1,6 @@
+import SnapshotTesting
+import SwiftUI
+import UIKit
 import Foundation
 @testable import DigiaEngage
 
@@ -90,7 +93,24 @@ let yamlCoreHandlers: [String: YamlHandler] = [
 }
 
 /// What a CEP does when its campaign fires.
+/// A reels campaign with a floating entry is a floater too: its window reads the device box from the app's window, which on a
+/// larger simulator is not the 390 pt test window (the close misses the window's touches). `YamlWorld.mount` pins the geometry
+/// for pip and floaterStory campaigns only, so pin it here, the same way, before the entry is shown.
+@MainActor private func pinFloatingReelsGeometry(_ world: YamlWorld) {
+    guard activeFloaterWindowGeometryOverride == nil, let window = world.window else { return }
+    let floatingReels = world.campaigns.contains { campaign in
+        let config = campaign["templateConfig"] as? [String: Any]
+        return config?["templateType"] as? String == "reels"
+            && (config?["entry"] as? [String: Any])?["kind"] as? String == "floating"
+    }
+    guard floatingReels else { return }
+    let insets = world.onTablet ? UIEdgeInsets(top: 24, left: 0, bottom: 20, right: 0) : ViewImageConfig.engageGolden.safeArea
+    activeFloaterWindowGeometryOverride = (
+        window.bounds, EdgeInsets(top: insets.top, leading: insets.left, bottom: insets.bottom, trailing: insets.right))
+}
+
 @MainActor private func triggerCep(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    pinFloatingReelsGeometry(world)
     try fireTrigger(world, args)
     if SDKInstance.shared.floaterOrchestrator.awaitingMedia {
         let deadline = Date().addingTimeInterval(0.3)

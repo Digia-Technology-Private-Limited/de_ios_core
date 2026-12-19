@@ -392,6 +392,21 @@ private func matchesWanted(_ got: Any, _ want: Any?) -> Bool {
     }
     if case let .at(page) = pageOf(pager, count: showing.config.reels.count), page != driver.seenPage {
         driver.seenPage = page
+        // The SDK registers a page's first frame and its playing after the page settles, in real time (the fake player's
+        // play takes a quarter of a second to take effect, a real frame is later still); the visit's watch time counts from
+        // there on the test's clock. Wait for both, bounded, before the test's own clock moves: a clock that jumped first
+        // would pass over a page the SDK has not yet begun to watch (the same file then reads 0 ms on one run, 1200 on the next).
+        if let pageCell = cell(pager, page: page) {
+            let key = showing.payload.campaignKey
+            let deadline = Date().addingTimeInterval(3)
+            while Date() < deadline, !hasElement(in: pageCell, id: "ReelFailure") {
+                let layers = views(under: pageCell).compactMap { ($0 as? PlayerLayerView)?.layer as? AVPlayerLayer }
+                let framed = layers.isEmpty || layers.contains { $0.isReadyForDisplay }
+                let playing = playerOf(campaignKey: key, index: page).map { $0.isPlaying } ?? true
+                if framed, playing { break }
+                try? await Task.sleep(nanoseconds: 20_000_000)
+            }
+        }
         for _ in 0 ..< 3 { await world.reelsAdvance(ms: 100) }
     }
     // What the visit sent goes to the analytics queue off the main thread: let it land.
