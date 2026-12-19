@@ -61,8 +61,12 @@ struct ReelsVideoPage: View {
                 Color.clear
                     .overlay {
                         // The poster takes the reel's fit, as the video will: nothing jumps at the first frame (D17).
-                        MediaImage(url: url, fit: input.reel.fit.toMediaFit, blurHash: poster.blurHash)
-                            .accessibilityIdentifier("ReelPoster")
+                        MediaImage(
+                            url: url, fit: input.reel.fit.toMediaFit, blurHash: poster.blurHash,
+                            onSuccess: { callbacks.onPosterDrawn(true) }
+                        )
+                        .accessibilityIdentifier("ReelPoster")
+                        .onDisappear { callbacks.onPosterDrawn(false) }
                     }
                     .clipped()
             }

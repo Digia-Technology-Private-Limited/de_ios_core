@@ -69,6 +69,9 @@ struct ReelsPageCallbacks {
     /// The person moved the playhead (a scrub move, its release, VoiceOver's adjust): sent before the player's own seek, so
     /// the accumulators can tell it from a loop and from watch time (I9).
     var onSeek: () -> Void = {}
+    /// The page's poster drew (true), or left the page (false): with a first frame, what the swipe hint's slide needs of the next reel
+    /// (D23; Android `onPosterDrawn`). A poster that is only configured, not loaded, is no frame to slide to.
+    var onPosterDrawn: (_ drawn: Bool) -> Void = { _ in }
 }
 
 /// Draws one reel page. The player's default is ``ReelsVideoPage``; ``DefaultReelsPage`` is the minimal page the pager tests use.

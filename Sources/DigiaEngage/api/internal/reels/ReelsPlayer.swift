@@ -61,13 +61,13 @@ struct ReelsPlayer: View {
         reels: [Reel], startIndex: Int, config: ReelsPlayerConfig, chrome: CampaignCanvas? = nil,
         videoPosters: VideoPosters? = nil, host: ReelsPlayerHost = ReelsPlayerHost(),
         content: ReelsPageContent? = nil, handedOverIndex: Int? = nil, embedded: ReelsEmbedded? = nil,
-        awake: ScreenAwake = .shared
+        awake: ScreenAwake = .shared, memory: ReelsSlotMemory? = nil
     ) {
         self.awake = awake
         _model = StateObject(
             wrappedValue: ReelsPlayerModel(
                 reels: reels, startIndex: startIndex, config: config, host: host, handedOverIndex: handedOverIndex,
-                embedded: embedded != nil))
+                embedded: embedded != nil, memory: memory))
         self.embedded = embedded
         self.chrome = chrome
         slotMute = config.muteButton

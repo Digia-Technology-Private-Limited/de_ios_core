@@ -58,6 +58,8 @@ final class ReelsPlayerModel: ObservableObject {
     /// The settled page's last reported position, for the `inSlot` player's remount (``ReelsPageInput/resumeAtMs``). Dropped
     /// when the settled page changes, so it is always the settled reel's own.
     private var playhead: Int64?
+    /// What an `inSlot` entry keeps across the slot view's own life (D24-r1-03); nil for a full-screen player.
+    private let memory: ReelsSlotMemory?
     private var closed = false
     private var variables: VariableContext?
     private var campaignKey: String?
@@ -70,6 +72,8 @@ final class ReelsPlayerModel: ObservableObject {
     private let readiness: ReelsNeighbourReadyTracker
     /// D23: the pages that play now (what each page reports), the settled page's playhead wrap and what the pager says and shows.
     private var playingPages: Set<Int> = []
+    /// The pages whose poster has drawn: a configured poster that has not loaded is no frame for the swipe hint to slide to.
+    private var postersDrawn: Set<Int> = []
     private var loopWatch = ReelsLoopWatch()
     private var loopWatchPage: Int?
     private var loopWatchLast: Int64?
@@ -86,9 +90,11 @@ final class ReelsPlayerModel: ObservableObject {
 
     init(
         reels: [Reel], startIndex: Int, config: ReelsPlayerConfig, lowClass: Bool = ReelsWindow.isLowClass,
-        host: ReelsPlayerHost = ReelsPlayerHost(), handedOverIndex: Int? = nil, embedded: Bool = false
+        host: ReelsPlayerHost = ReelsPlayerHost(), handedOverIndex: Int? = nil, embedded: Bool = false,
+        memory: ReelsSlotMemory? = nil
     ) {
         self.embedded = embedded
+        self.memory = memory
         self.reels = reels
         self.lowClass = lowClass
         self.host = host
@@ -96,8 +102,16 @@ final class ReelsPlayerModel: ObservableObject {
         showSeekBar = config.showSeekBar
         playButton = config.playButton
         seekBar = config.seekBar
-        session = ReelsSession(count: reels.count, startIndex: startIndex, config: config)
+        session = ReelsSession(count: reels.count, startIndex: memory?.index ?? startIndex, config: config)
         state = ReelsPlayerState(anchor: session.index)
+        if let memory {
+            session.restore(moved: memory.moved, peeked: memory.peeked)
+            // The settled reel remounts like one the slot left idle: it re-borrows and resumes at the playhead the entry kept.
+            if let kept = memory.playheadMs, kept > 0, memory.index == session.index {
+                playhead = kept
+                state.started.insert(session.index)
+            }
+        }
         readiness = ReelsNeighbourReadyTracker(startPage: session.index)
         // Only the page the open starts at can be a handover; it is mounted from the start, so it takes the held player
         // before the tile lets go (and the plan then names it like any settled page).
@@ -269,6 +283,7 @@ final class ReelsPlayerModel: ObservableObject {
     /// The person's drag began: the clock of the swipe's drag start. A move the player asks for does not start it.
     func pagerMoveStarted() {
         session.noteDragged()
+        memory?.moved = true
         readiness.onMoveStart()
     }
 
@@ -291,6 +306,9 @@ final class ReelsPlayerModel: ObservableObject {
             // is moved to (D24-1).
             state.started.removeAll()
             playhead = nil
+            memory?.index = session.index
+            memory?.playheadMs = nil
+            memory?.moved = true
             // A page swiped to that already drew its first frame while parked will not fire it again: it resumes on a remount.
             if state.firstFrames.contains(session.index) { state.started.insert(session.index) }
             drive()
@@ -356,7 +374,10 @@ final class ReelsPlayerModel: ObservableObject {
             },
             onProgress: { [weak self] position, duration in
                 guard let self else { return }
-                if embedded, page == session.index { playhead = position }
+                if embedded, page == session.index {
+                    playhead = position
+                    memory?.playheadMs = position
+                }
                 if reels.indices.contains(page), !reels[page].isImage { watchLoop(page, position, duration) }
                 host.onProgress(page, position, duration)
                 observer?.onProgress(page, positionMs: position, durationMs: duration)
@@ -371,6 +392,9 @@ final class ReelsPlayerModel: ObservableObject {
                 guard let self else { return }
                 if loopWatchPage == page { loopWatch.seeked() }
                 observer?.onSeek(page)
+            },
+            onPosterDrawn: { [weak self] drawn in
+                if drawn { self?.postersDrawn.insert(page) } else { self?.postersDrawn.remove(page) }
             })
     }
 
@@ -398,10 +422,11 @@ final class ReelsPlayerModel: ObservableObject {
             return
         }
         let first = session.loopEnded()
+        memory?.peeked = true
         let next = page + 1
         let surface = peekSurface()
         let nextFirstFrame = state.firstFrames.contains(next)
-        let nextPoster = reels.indices.contains(next) && reelPoster(reels[next]).url != nil
+        let nextPoster = postersDrawn.contains(next)
         let peek = reelsPeekDue(
             loopsAtEnd: true, hasNext: session.hasNext, nextReady: nextFirstFrame || nextPoster, firstLoop: first,
             moved: session.moved, playing: playingPages.contains(page), atRest: surface.atRest, reduceMotion: surface.reduceMotion)

@@ -90,6 +90,8 @@ struct ReelsSlotShowing {
     var heightPerWidth: CGFloat?
     /// The numbers of the entry's showing (I9), nil when the entry has no snapshot.
     var stats: ReelsShowingStats?
+    /// What the entry keeps across the slot view's own life (D24-r1-03): the settled reel, its playhead and the D23 flags.
+    var memory = ReelsSlotMemory()
     /// A tap on an overlay or chrome element of reel `page` (the slot's one click path, ``ReelsSurface/reportClick``).
     var onAction: (_ page: Int, _ request: CampaignCanvasActionRequest) -> Void = { _, _ in }
 }
@@ -330,7 +332,8 @@ struct ReelsInSlotPlayer: View {
         return ReelsSlotFrame(heightPerWidth: showing.heightPerWidth) {
             ReelsPlayer(
                 reels: showing.reels, startIndex: 0, config: config, host: slotHost,
-                embedded: ReelsEmbedded(active: slot.active, started: slot.started, tap: { [slot] in slot.tap() }))
+                embedded: ReelsEmbedded(active: slot.active, started: slot.started, tap: { [slot] in slot.tap() }),
+                memory: showing.memory)
         }
         .background(SlotExposureReader(onChange: { slot.exposed = $0 }, staysThroughInactive: true))
         .background(MediaHostCoverProbe { underPresented = $0 })

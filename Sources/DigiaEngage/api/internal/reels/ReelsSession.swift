@@ -1,6 +1,22 @@
 import Combine
 import Foundation
 
+/// What an `inSlot` entry keeps for its player while the host's view of the slot comes and goes (a UIKit cell that is reused, a
+/// React Native list row that unmounts, a lazy SwiftUI list): the D16a exception to D24-1 and nothing else. The slot scrolled out
+/// and back is one showing, so it comes back on the reel it was on, at that reel's playhead, with the swipe hint (D23) as it was.
+/// Every other reel starts at 0 (a swipe return restarts it, D24-1), and a new showing (a new entry snapshot) has a new, empty memory.
+/// The entry owns it (``ReelsSlotShowing``); the player writes it as it changes. Android keeps the same through `rememberSaveable`.
+final class ReelsSlotMemory {
+    /// The settled reel.
+    var index = 0
+    /// The settled reel's last playhead (an image's elapsed time), nil when it has none to resume.
+    var playheadMs: Int64?
+    /// The person swiped or the player advanced in this showing (D23).
+    var moved = false
+    /// The showing's first loop has passed: its swipe hint was decided (D23).
+    var peeked = false
+}
+
 /// One showing of the reels player (reels plan I5, PRD §6; port of Android `ReelsSession`): which reel is on
 /// screen, the sticky mute, the move the pager is asked to make and what the end of a reel does. Pure state:
 /// no view, no player. The pager and the pages read it and report into it.
@@ -34,6 +50,12 @@ final class ReelsSession: ObservableObject {
         last = max(count - 1, 0)
         index = min(max(startIndex, 0), max(count - 1, 0))
         muted = config.startMuted
+    }
+
+    /// The D23 flags of the showing this session continues (a slot view rebuilt by the host, ``ReelsSlotMemory``).
+    func restore(moved: Bool, peeked: Bool) {
+        self.moved = moved
+        if peeked { loopEnds = max(loopEnds, 1) }
     }
 
     func failedAt(_ page: Int) -> Bool { failed.contains(page) }
