@@ -55,9 +55,14 @@ let mediaVideoBackdrop = Color(red: 0x1A / 255, green: 0x1A / 255, blue: 0x1A / 
 /// the video can't load (or the URL is unusable) it shows the "Video couldn't be loaded." box (the
 /// white warning triangle above the text on the dark ground), and reports health once:
 /// `invalid_url`, `http_4xx` or `decode`.
-/// A network failure, a timeout or a 5xx reports nothing and draws no box: the video keeps its
-/// still (or the dark ground) and its last frame, the engine raises the spinner over it after 1 s,
-/// and it plays when the network is back, before its first frame as after it. Never throws from
+/// What fails through the range cache: any HTTP status other than 2xx or 416 arrives as the
+/// engine's `.http(status)` (`videoCacheHTTPStatus`), and a showing that gets it fails and draws
+/// the box, a 5xx, 408 and 429 included; only a 4xx (408 and 429 too) is reported as `http_4xx`,
+/// a 5xx fails with no health report. A network failure or a timeout (the engine's `.network`)
+/// reports nothing and draws no box: the video keeps its still (or the dark ground) and its last
+/// frame, the engine raises the spinner over it after 1 s, and it plays when the network is back,
+/// before its first frame as after it. A stream has no range cache: only its 4xx (and a 404 from
+/// CoreMedia) is an `.http` failure; its other server faults stay `.network`. Never throws from
 /// the render path.
 ///
 /// The player always comes from the pool (`MediaServices.videoPool`, OD-15), at `poolPriority`.
