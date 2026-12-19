@@ -544,11 +544,27 @@ private func matchesWanted(_ got: Any, _ want: Any?) -> Bool {
         var samples: [CGFloat] = []
         var left = false
         var back = false
+        var calm = 0
+        var leftAt: CFTimeInterval = 0
         var read: () -> CGFloat = { 0 }
         @objc func frame() {
             let offset = read()
-            if offset > 0.5 { left = true }
-            if left { if offset <= 0.5 { back = true } else if !back { samples.append(offset) } }
+            if offset > 0.5, !left {
+                left = true
+                leftAt = CACurrentMediaTime()
+            }
+            // The way back is a bouncy spring that crosses rest more than once, and at the first reel it waits at rest through its
+            // overshoot: it is over once the page has stayed at rest for 12 frames, no sooner than the spring's longest run after the start.
+            if left {
+                if offset <= 0.5 {
+                    calm += 1
+                    let spring = reelsPeekOutDuration + reelsPeekBounceMaxDuration + 0.1
+                    if calm >= 12, CACurrentMediaTime() - leftAt >= spring { back = true }
+                } else {
+                    calm = 0
+                    if !back { samples.append(offset) }
+                }
+            }
         }
     }
     let watch = Watch()

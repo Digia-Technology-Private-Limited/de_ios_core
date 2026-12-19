@@ -40,13 +40,15 @@ struct ReelsPeekInSlotTests {
         // 1.5 s before the end: the player wraps by itself.
         player.seek(toMillis: length - 1_500)
         var peak: CGFloat = 0
+        var calm = 0
         var moves = 0
         let end = Date().addingTimeInterval(8)
         while Date() < end {
             let drawn = pager.layer.presentation()?.bounds.origin.y ?? pager.contentOffset.y
             if drawn > 2 { moves += 1 }
             peak = max(peak, drawn)
-            if peak > height * 0.05, drawn < 0.5 { break }
+            if peak > height * 0.05, abs(drawn) < 0.5 { calm += 1 } else { calm = 0 }
+            if calm >= 12 { break }
             try? await Task.sleep(nanoseconds: 16_000_000)
         }
         #expect(peak > height * 0.10 && peak < height * 0.16, "the slot's pager peeked about 13 % of its page: \(peak / max(height, 1))")

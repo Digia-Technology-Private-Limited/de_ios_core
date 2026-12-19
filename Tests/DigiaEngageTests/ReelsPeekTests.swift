@@ -131,4 +131,28 @@ struct ReelsPeekTests {
         let w7 = unknown.wrapped(positionMs: 0, durationMs: nil)
         #expect(!w7)
     }
+
+    // Fails if the way out stops reaching exactly the peak at `reelsPeekOutDuration`, or the way back stops being the damped spring: it must
+    // cross rest once to the opposite side by about e^(-pi z / sqrt(1 - z^2)) (a quarter of the distance at z = 0.4), settle on 0 and end.
+    @Test("the hint goes out to the peak, springs back past rest a little and settles on rest")
+    func peekCurve() {
+        #expect(reelsPeekFraction(elapsed: 0).fraction == 0)
+        #expect(abs(reelsPeekFraction(elapsed: reelsPeekOutDuration - 0.0001).fraction - 1) < 0.01)
+        var low = 0.0
+        var lowAt = 0.0
+        var step = 0.0
+        var done = false
+        var last = 1.0
+        while step < 2 {
+            step += 0.004
+            let value = reelsPeekFraction(elapsed: reelsPeekOutDuration + step)
+            if value.fraction < low { low = value.fraction; lowAt = step }
+            last = value.fraction
+            if value.done { done = true; break }
+        }
+        #expect(low < -0.2 && low > -0.3, "the first overshoot: \(low)")
+        #expect(abs(lowAt - 0.242) < 0.03, "at half the damped period: \(lowAt)")
+        #expect(done && abs(last) < 0.01, "it ends at rest: \(last), done \(done), after \(step)")
+        #expect(step <= reelsPeekBounceMaxDuration + 0.01)
+    }
 }

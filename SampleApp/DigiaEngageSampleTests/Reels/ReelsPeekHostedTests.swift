@@ -44,6 +44,15 @@ struct ReelsPeekHostedTests {
         pager.layer.presentation()?.bounds.origin.y ?? pager.contentOffset.y
     }
 
+    /// Counts consecutive frames at rest: the bouncy way back crosses rest more than once, so the hint is over when the page stays there.
+    private struct Calm {
+        var frames = 0
+        mutating func settled(_ atRest: Bool) -> Bool {
+            frames = atRest ? frames + 1 : 0
+            return frames >= 12
+        }
+    }
+
     private func chevron(_ rig: ReelsHostedRig) -> UIView? {
         func find(_ view: UIView) -> UIView? {
             if view.accessibilityIdentifier == "ReelsPeekChevron" { return view }
@@ -75,17 +84,20 @@ struct ReelsPeekHostedTests {
         let controller = try #require(pagerController(rig))
         let height = pager.bounds.height
         var samples: [CGFloat] = []
+        var calm = Calm()
         let end = Date().addingTimeInterval(5)
         while Date() < end {
             samples.append(drawnOffset(pager))
             try? await Task.sleep(nanoseconds: 16_000_000)
             // The peek is over once the offset came back after having left.
-            if (samples.max() ?? 0) > 5, samples.last.map({ $0 < 0.5 }) ?? false { break }
+            if (samples.max() ?? 0) > 5, calm.settled(abs(samples.last ?? 1) < 0.5) { break }
         }
         let peak = samples.max() ?? 0
         #expect(peak > height * 0.10 && peak < height * 0.16, "the peak is about 13 % of the page: \(peak / height)")
         #expect(samples.filter { $0 > 2 && $0 < peak - 2 }.count >= 4, "it passes through offsets between rest and peak")
         #expect(abs(pager.contentOffset.y) < 0.5, "back at offset 0")
+        #expect((samples.min() ?? 0) > -0.5, "the first reel is never drawn past its start")
+        #expect(samples.allSatisfy { $0 < height * 0.5 }, "never near a page change")
         #expect(controller.model.session.index == 0, "the same page")
         // No second peek on the next loops of the showing, and no swipe in the log.
         await rig.pause(1.5)
@@ -115,16 +127,20 @@ struct ReelsPeekHostedTests {
         let restTop = try #require(cellTop())
         var drawnShift: CGFloat = 0
         var peak: CGFloat = 0
+        var troughSeen: CGFloat = 0
+        var calm = Calm()
         let end = Date().addingTimeInterval(5)
         while Date() < end {
             let drawn = drawnOffset(pager) - 2 * height
             peak = max(peak, drawn)
             if let top = cellTop() { drawnShift = max(drawnShift, restTop - top) }
-            if peak > 5, drawn < 0.5 { break }
+            troughSeen = min(troughSeen, drawn)
+            if peak > 5, calm.settled(abs(drawn) < 0.5) { break }
             try? await Task.sleep(nanoseconds: 16_000_000)
         }
         #expect(peak > height * 0.10 && peak < height * 0.16, "peeked about 13 % from reel 2: \(peak / height)")
-        #expect(abs(pager.contentOffset.y - 2 * height) < 0.5, "back on reel 2")
+        #expect(abs(pager.contentOffset.y - 2 * height) < 0.5, "back on reel 2, exactly")
+        #expect(troughSeen < -height * 0.005 && troughSeen > -height * 0.12, "the spring overshoots past rest in the opposite direction: \(troughSeen / height)")
         #expect(drawnShift > height * 0.10, "the page itself is drawn higher by the peek: \(drawnShift / height)")
         #expect(controller.model.session.index == 2)
     }
@@ -146,16 +162,20 @@ struct ReelsPeekHostedTests {
         var videoShift: CGFloat = 0
         player.seek(toMillis: (player.durationMs ?? 0) - 1_500)
         var peak: CGFloat = 0
+        var troughSeen: CGFloat = 0
+        var calm = Calm()
         let end = Date().addingTimeInterval(8)
         while Date() < end {
             let drawn = drawnOffset(pager) - 2 * height
             peak = max(peak, drawn)
             if let top = videoTop() { videoShift = max(videoShift, restTop - top) }
-            if peak > 5, drawn < 0.5 { break }
+            troughSeen = min(troughSeen, drawn)
+            if peak > 5, calm.settled(abs(drawn) < 0.5) { break }
             try? await Task.sleep(nanoseconds: 16_000_000)
         }
         #expect(peak > height * 0.10 && peak < height * 0.16, "peeked about 13 % from reel 2: \(peak / height)")
-        #expect(abs(pager.contentOffset.y - 2 * height) < 0.5, "back on reel 2")
+        #expect(abs(pager.contentOffset.y - 2 * height) < 0.5, "back on reel 2, exactly")
+        #expect(troughSeen < -height * 0.005 && troughSeen > -height * 0.12, "the spring overshoots past rest in the opposite direction: \(troughSeen / height)")
         #expect(videoShift > height * 0.10, "the video layer is drawn higher by the peek: \(videoShift / height)")
         #expect(controller.model.session.index == 2)
     }
@@ -216,11 +236,12 @@ struct ReelsPeekHostedTests {
         let pager = try #require(rig.pager)
         let height = pager.bounds.height
         var samples: [CGFloat] = []
+        var calm = Calm()
         let end = Date().addingTimeInterval(5)
         while Date() < end {
             samples.append(drawnOffset(pager))
             try? await Task.sleep(nanoseconds: 16_000_000)
-            if (samples.max() ?? 0) > 5, samples.last.map({ $0 < 0.5 }) ?? false { break }
+            if (samples.max() ?? 0) > 5, calm.settled(abs(samples.last ?? 1) < 0.5) { break }
         }
         let peak = samples.max() ?? 0
         #expect(peak > height * 0.10 && peak < height * 0.16, "peeked: \(peak / height)")

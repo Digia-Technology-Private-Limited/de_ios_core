@@ -219,9 +219,16 @@ struct ReelsScrubTracker {
 
 /// How far the page peeks up, as a fraction of its height (the top of the next reel shows). Shared by contract with Android.
 let reelsPeekFraction: CGFloat = 0.13
-/// The peek slides out (ease-out) and back (ease-in-out) in these seconds: 600 ms in all. Shared by contract with Android.
+/// The peek slides out (ease-out) in these seconds, then springs back (``reelsPeekBounceDamping``). Shared by contract with Android.
 let reelsPeekOutDuration: TimeInterval = 0.3
-let reelsPeekBackDuration: TimeInterval = 0.3
+/// The way back is a damped spring (Android: `spring(dampingRatio = 0.4, stiffness = StiffnessLow)`, unit mass): it overshoots past rest a
+/// little, in the opposite direction, and settles. Shared by contract with Android.
+let reelsPeekBounceDamping: Double = 0.4
+let reelsPeekBounceStiffness: Double = 200
+/// The spring is cut here, if it has not settled by itself (it settles within about a second).
+let reelsPeekBounceMaxDuration: TimeInterval = 1.2
+/// The spring has settled when what is left of the distance is under this fraction of it.
+let reelsPeekSettleEpsilon: Double = 0.005
 /// The Reduce Motion chevron fades in and out over this long (seconds).
 let reelsPeekChevronDuration: TimeInterval = 0.6
 /// What the chevron says to a screen reader.
@@ -272,4 +279,24 @@ struct ReelsLoopWatch {
         guard !seekPending, let length = durationMs, length > 0, let last else { return false }
         return last - positionMs >= length / 2 && last >= min(length - reelsLoopEndToleranceMs, length * 9 / 10)
     }
+}
+
+/// Where the swipe hint is `elapsed` seconds after it started, as a fraction of the peek distance (0 at rest, 1 at the peak; below 0 is the
+/// spring's overshoot past rest), and whether it is over. The way out is a cubic ease-out of ``reelsPeekOutDuration``; the way back is the
+/// unit-mass damped spring `x(t) = 1 - e^(-ζωt) (cos(ωd t) + (ζω/ωd) sin(ωd t))` from the peak to 0, with ω = sqrt(stiffness).
+func reelsPeekFraction(elapsed: TimeInterval) -> (fraction: Double, done: Bool) {
+    guard elapsed > 0 else { return (0, false) }
+    if elapsed < reelsPeekOutDuration {
+        let t = elapsed / reelsPeekOutDuration
+        return (1 - (1 - t) * (1 - t) * (1 - t), false)
+    }
+    let t = elapsed - reelsPeekOutDuration
+    let zeta = reelsPeekBounceDamping
+    let omega = reelsPeekBounceStiffness.squareRoot()
+    let damped = omega * (1 - zeta * zeta).squareRoot()
+    let travelled = 1 - exp(-zeta * omega * t) * (cos(damped * t) + zeta * omega / damped * sin(damped * t))
+    let remaining = 1 - travelled
+    // Settled once the spring is within epsilon of rest and has slowed, or cut at its maximum.
+    let done = t >= reelsPeekBounceMaxDuration || (abs(remaining) < reelsPeekSettleEpsilon && exp(-zeta * omega * t) < reelsPeekSettleEpsilon)
+    return (remaining, done)
 }

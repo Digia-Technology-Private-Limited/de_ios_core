@@ -1,12 +1,12 @@
-import AVFoundation
 import UIKit
 
-/// The pager's swipe hint (D23): the page slides up ``reelsPeekFraction`` of its height and back (``reelsPeekOutDuration`` ease-out,
-/// ``reelsPeekBackDuration`` ease-in-out), or under Reduce Motion a chevron fades in and out. A display link sets the offset from the
-/// clock on every frame, so the hint does not depend on UIKit's animation machinery (a host that turns animations off, or runs a layer
-/// at another speed, would end an animator at once: no frame of the hint would ever be drawn). It sets the offset itself, never
-/// `setContentOffset(animated:)`, so no scroll-view delegate callback reads it as a swipe or a settle. A touch takes over where the content
-/// is (``cancel(restingAt:)`` with nil); anything else (rotation, the slot leaving the screen) snaps back to the page.
+/// The pager's swipe hint (D23): the page slides up ``reelsPeekFraction`` of its height (``reelsPeekOutDuration`` ease-out) and springs back
+/// on a damped spring that overshoots a little and settles (``reelsPeekFraction(elapsed:)``), or under Reduce Motion a chevron fades in and
+/// out. A display link sets the offset from the clock on every frame, so the hint does not depend on UIKit's animation machinery. It sets
+/// the offset itself, never `setContentOffset(animated:)`, so no scroll-view delegate callback reads it as a swipe or a settle. A touch takes
+/// over where the content is (``cancel(restingAt:)`` with nil); anything else (rotation, the slot leaving the screen) snaps back to the page.
+/// At the first reel the overshoot is not drawn (the offset never goes below 0), as on Android, where the pager cannot scroll back past its
+/// start; from the second reel on it is the page's own offset passing rest.
 @MainActor
 final class ReelsPeekPlayer {
     private weak var collection: UICollectionView?
@@ -14,12 +14,9 @@ final class ReelsPeekPlayer {
     private var link: CADisplayLink?
     private var startedAt: CFTimeInterval = 0
     private var rest: CGFloat = 0
-    private var peak: CGFloat = 0
+    private var distance: CGFloat = 0
     private var showsChevron = false
     private let log = DigiaLogger()
-    private var frames = 0
-    private var lastSet: CGFloat?
-    private var writes: NSKeyValueObservation?
 
     private final class FrameTarget: NSObject {
         let fire: () -> Void
@@ -55,26 +52,14 @@ final class ReelsPeekPlayer {
     func show(_ peek: ReelsPeek, rest: CGFloat, pageHeight: CGFloat) {
         guard !isActive, let collection else { return }
         self.rest = rest
-        peak = rest + pageHeight * reelsPeekFraction
+        distance = pageHeight * reelsPeekFraction
         showsChevron = peek == .chevron
         startedAt = CACurrentMediaTime()
         if showsChevron {
             chevron.isAccessibilityElement = true
             chevron.accessibilityLabel = reelsPeekChevronLabel
         }
-        let state = "rest=\(rest), peak=\(peak), offset=\(collection.contentOffset.y), content=\(collection.contentSize), bounds=\(collection.bounds)"
-        let flags = "scrollEnabled=\(collection.isScrollEnabled), animations=\(UIView.areAnimationsEnabled), layerSpeed=\(collection.layer.speed)"
-        log.d("reels_peek_start (kind=\(peek), \(state), \(flags))")
-        frames = 0
-        lastSet = nil
-        // DEBUG evidence of who else moves the offset while the hint runs: any write that is not ours, with the caller.
-        writes = collection.observe(\.contentOffset, options: [.new]) { [weak self] scroll, change in
-            guard let self, let new = change.newValue?.y, let set = lastSet, abs(new - set) > 0.5 else { return }
-            let caller = Thread.callStackSymbols.dropFirst(2).prefix(6).joined(separator: " | ")
-            log.d("reels_peek_foreign_write (offset=\(new), ourLast=\(set), caller=\(caller))")
-        }
-        let chain = ReelsPeekPlayer.chain(of: collection)
-        log.d("reels_peek_view (scroll=\(ObjectIdentifier(collection).hashValue), window=\(collection.window == nil ? "nil" : "yes"), chain=\(chain), \(ReelsPeekPlayer.pageFrames(collection)))")
+        log.d("reels_peek_start (kind=\(peek), rest=\(rest), peak=\(rest + distance), offset=\(collection.contentOffset.y))")
         let link = CADisplayLink(target: FrameTarget { [weak self] in self?.frame() }, selector: #selector(FrameTarget.tick))
         link.add(to: .main, forMode: .common)
         self.link = link
@@ -91,65 +76,15 @@ final class ReelsPeekPlayer {
             if elapsed >= reelsPeekChevronDuration { end() }
             return
         }
-        let offset: CGFloat
-        if elapsed < reelsPeekOutDuration {
-            let t = CGFloat(elapsed / reelsPeekOutDuration)
-            let eased = 1 - (1 - t) * (1 - t) * (1 - t) // ease-out
-            offset = rest + (peak - rest) * eased
-        } else if elapsed < reelsPeekOutDuration + reelsPeekBackDuration {
-            let t = CGFloat((elapsed - reelsPeekOutDuration) / reelsPeekBackDuration)
-            let eased = t * t * (3 - 2 * t) // ease-in-out
-            offset = peak + (rest - peak) * eased
-        } else {
-            collection.contentOffset = CGPoint(x: 0, y: rest)
-            return end()
-        }
-        let before = collection.contentOffset.y
-        lastSet = offset
-        collection.contentOffset = CGPoint(x: 0, y: offset)
-        frames += 1
-        if frames % 4 == 1 {
-            log.d("reels_peek_frame (n=\(frames), drawnOffset=\(collection.layer.presentation()?.bounds.origin.y ?? -1), set=\(offset), readBackAfterSet=\(collection.contentOffset.y), beforeSet=\(before), \(ReelsPeekPlayer.pageFrames(collection)))")
-        }
-    }
-
-    /// The class names from `view` up to its window.
-    private static func chain(of view: UIView) -> String {
-        var names: [String] = []
-        var current: UIView? = view
-        while let node = current {
-            names.append(String(describing: type(of: node)))
-            current = node.superview
-        }
-        return names.joined(separator: " > ")
-    }
-
-    /// The first video layer under `layer`: where it is in the window (model and as drawn), whether it shows a frame, its opacity and whether
-    /// something above it in the cell clips it. "none" when the cell has no video layer.
-    private static func videoState(in layer: CALayer, window: UIWindow) -> String {
-        func find(_ node: CALayer) -> AVPlayerLayer? {
-            if let found = node as? AVPlayerLayer { return found }
-            return node.sublayers?.lazy.compactMap(find).first
-        }
-        guard let video = find(layer) else { return "none" }
-        let model = video.convert(video.bounds, to: window.layer).minY
-        let drawn = video.presentation().map { $0.convert($0.bounds, to: window.layer).minY }
-        return "y=\(Int(model)) drawnY=\(drawn.map { String(Int($0)) } ?? "nil") ready=\(video.isReadyForDisplay) opacity=\(video.opacity) hidden=\(video.isHidden) hasPlayer=\(video.player != nil)"
-    }
-
-    /// Where the visible page cells are drawn, in window coordinates (what the person sees, not the scroll view's own offset).
-    private static func pageFrames(_ collection: UICollectionView) -> String {
-        let frames = collection.visibleCells.compactMap { cell -> String? in
-            guard let window = collection.window else { return nil }
-            let box = cell.convert(cell.bounds, to: window)
-            return "cell y=\(Int(box.minY)) h=\(Int(box.height)) hidden=\(cell.isHidden) alpha=\(cell.alpha) video=\(videoState(in: cell.layer, window: window))"
-        }
-        return "pages=[\(frames.joined(separator: "; "))]"
+        let step = reelsPeekFraction(elapsed: elapsed)
+        var offset = rest + distance * CGFloat(step.fraction)
+        // The first reel cannot go back past its start.
+        if rest <= 0.5 { offset = max(offset, rest) }
+        collection.contentOffset = CGPoint(x: 0, y: step.done ? rest : offset)
+        if step.done { end() }
     }
 
     private func end() {
-        writes?.invalidate()
-        writes = nil
         link?.invalidate()
         link = nil
         chevron.alpha = 0
