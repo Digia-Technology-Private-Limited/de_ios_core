@@ -55,14 +55,20 @@ struct ReelsImagePage: View {
             mediaVideoBackdrop
             if !input.releasesHeavy, let url = reel.imageUrl {
                 if !failed {
-                    MediaImage(
-                        url: url, fit: reel.fit.toMediaFit,
-                        onSuccess: { load.didDraw() },
-                        onFailureKind: { load.didFail(kind: $0, url: url, status: failureStatus.status) },
-                        onFailureStatus: { failureStatus.status = $0 }
-                    )
-                    .id(load.attempt)
-                    .accessibilityIdentifier("ReelImage")
+                    // A cover image reports the size of its crop, wider than the screen for a picture of another aspect: it is an
+                    // overlay of a clear page-sized view, so it can never grow the page and move the overlay and the play button.
+                    Color.clear
+                        .overlay {
+                            MediaImage(
+                                url: url, fit: reel.fit.toMediaFit,
+                                onSuccess: { load.didDraw() },
+                                onFailureKind: { load.didFail(kind: $0, url: url, status: failureStatus.status) },
+                                onFailureStatus: { failureStatus.status = $0 }
+                            )
+                            .id(load.attempt)
+                            .accessibilityIdentifier("ReelImage")
+                        }
+                        .clipped()
                 }
                 if spinnerDue, load.loading {
                     ProgressView().progressViewStyle(.circular).tint(.white).accessibilityIdentifier("ReelSpinner")
