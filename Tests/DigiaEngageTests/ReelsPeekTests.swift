@@ -36,6 +36,15 @@ struct ReelsPeekTests {
         #expect(due(nextReady: false) == nil)
     }
 
+    // D24-r1-18. Fails if the `nextReady` term guards the chevron too: under Reduce Motion the chevron draws over the page itself, as on
+    // Android, and only the slide needs a neighbour that has drawn.
+    @Test("Reduce Motion shows the chevron even when the next reel has not drawn; the slide still needs it")
+    func chevronIgnoresReadiness() {
+        #expect(due(nextReady: false, reduceMotion: true) == .chevron)
+        #expect(due(nextReady: false, reduceMotion: false) == nil)
+        #expect(due(hasNext: false, nextReady: false, reduceMotion: true) == nil)
+    }
+
     // Fails if the `firstLoop` term leaves the guard: every loop of the reel would peek.
     @Test("only the first loop of the showing")
     func firstLoopOnly() { #expect(due(firstLoop: false) == nil) }

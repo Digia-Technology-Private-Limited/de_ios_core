@@ -243,15 +243,18 @@ enum ReelsPeek: Equatable {
 /// Whether the swipe hint shows now (D23), checked at the moment a loop reel finishes a loop: never queued, so a loop interrupted by a
 /// pause or a hold gives no hint later. Pure, so every skip is a test.
 /// - `loopsAtEnd`: the campaign's `endBehavior` is `loop` (an `advance` campaign has no hint).
-/// - `hasNext`, `nextReady`: a reel follows, and it has a frame to show (a neighbour the pool took has none: no peek, never a blank).
+/// - `hasNext`, `nextReady`: a reel follows, and it has a frame to show (a neighbour the pool took has none: no slide, never a blank).
+///   Only the slide needs the neighbour: the Reduce Motion chevron draws over the page itself and shows whether or not the next reel has
+///   drawn (as Android's `reelsPeekDue`, D24-r1-18).
 /// - `firstLoop`: this is the showing's first loop end. `moved`: the person swiped or the player advanced in this showing.
 /// - `playing`: the page plays (it is the settled, uncovered page of an active slot, not paused, held or scrubbed, the app in front).
 /// - `atRest`: the pager rests on the page (no drag, fling, slide or layout in flight).
 func reelsPeekDue(
     loopsAtEnd: Bool, hasNext: Bool, nextReady: Bool, firstLoop: Bool, moved: Bool, playing: Bool, atRest: Bool, reduceMotion: Bool
 ) -> ReelsPeek? {
-    guard loopsAtEnd, hasNext, nextReady, firstLoop, !moved, playing, atRest else { return nil }
-    return reduceMotion ? .chevron : .slide
+    guard loopsAtEnd, hasNext, firstLoop, !moved, playing, atRest else { return nil }
+    if reduceMotion { return .chevron }
+    return nextReady ? .slide : nil
 }
 
 /// Reads a video's wrap from its polled playhead: the playhead leaves the end and restarts with no seek between (the rule of
