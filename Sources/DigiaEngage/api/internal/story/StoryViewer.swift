@@ -441,7 +441,7 @@ struct StoryViewer<Chrome: View>: View {
     /// Pages whose video last failed for good (it reported health).
     @State private var brokenPages: Set<Int> = []
     @State private var player: (index: Int, player: DigiaVideoPlayer)?
-    @State private var applicationActive = UIApplication.shared.applicationState == .active
+    @State private var applicationActive = UIApplication.shared.applicationState != .background
     @State private var held = false
     /// When the reader gesture's touch went down, so its end can tell a hold
     /// from a tap (`main`'s canvas viewer's classification).
@@ -557,7 +557,8 @@ struct StoryViewer<Chrome: View>: View {
                 tick()
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+        // Only the background pauses (D24-3): a shade or Control Center pull resigns active without leaving.
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
             applicationActive = false
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in

@@ -1,3 +1,4 @@
+import AVFoundation
 import Combine
 import Foundation
 import SwiftUI
@@ -210,7 +211,18 @@ final class ReelsPlayerModel: ObservableObject {
     }
 
     func setPlaybackAllowed(_ allowed: Bool) {
-        if state.playbackAllowed != allowed { state.playbackAllowed = allowed }
+        if state.playbackAllowed != allowed {
+            // D24-2/3: a shade, Control Center or PiP tap shows up here as an allowed -> not allowed -> allowed pair.
+            log.d("reels_playback_allowed (before=\(state.playbackAllowed), after=\(allowed), \(Self.audioFacts()))")
+            state.playbackAllowed = allowed
+        }
+    }
+
+    /// The facts that tell a shade pull from another app's audio, for the lines that report a mute (D24-2/3).
+    private static func audioFacts() -> String {
+        let audio = AVAudioSession.sharedInstance()
+        return "appState=\(UIApplication.shared.applicationState.rawValue), otherAudio=\(audio.isOtherAudioPlaying), "
+            + "silenceSecondary=\(audio.secondaryAudioShouldBeSilencedHint), category=\(audio.category.rawValue)"
     }
 
     func setSafeInsets(_ insets: EdgeInsets) {
@@ -300,7 +312,16 @@ final class ReelsPlayerModel: ObservableObject {
                 session.reelFailed(page)
                 if page == session.index { drive() }
             },
-            onMutedByOther: { [weak self] in self?.session.mutedByOther(page) },
+            onMutedByOther: { [weak self] in
+                guard let self else { return }
+                // D24-2: the engine silenced this page (another video took the sound, the claim was refused, another app's audio
+                // plays, or an audio interruption began). The session follows only the page on screen.
+                let before = session.muted
+                session.mutedByOther(page)
+                log.d(
+                    "reels_muted_by_other (page=\(page), onScreen=\(page == session.index), sessionMutedBefore=\(before), "
+                        + "sessionMutedAfter=\(session.muted), playbackAllowed=\(state.playbackAllowed), \(Self.audioFacts()))")
+            },
             onProgress: { [weak self] position, duration in
                 guard let self else { return }
                 if embedded, page == session.index { playhead = position }

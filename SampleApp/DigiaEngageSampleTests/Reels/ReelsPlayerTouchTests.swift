@@ -166,12 +166,13 @@ struct ReelsPlayerTouchTests {
         try #require(await rig.waitPlaying())
         let player = try #require(rig.player())
 
-        NotificationCenter.default.post(name: UIApplication.willResignActiveNotification, object: nil)
+        NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
         try #require(await rig.wait { !player.isPlaying })
         let held = player.positionMs
         await rig.pause(0.5)
         #expect(abs(player.positionMs - held) < 60, "paused where it is")
 
+        NotificationCenter.default.post(name: UIApplication.willEnterForegroundNotification, object: nil)
         NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
         #expect(await rig.wait { player.isPlaying }, "plays on when the app is back")
         #expect(player.positionMs >= held - 60, "from the same place")

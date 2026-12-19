@@ -332,7 +332,7 @@ struct ReelsInSlotPlayer: View {
                 reels: showing.reels, startIndex: 0, config: config, host: slotHost,
                 embedded: ReelsEmbedded(active: slot.active, started: slot.started, tap: { [slot] in slot.tap() }))
         }
-        .background(SlotExposureReader { slot.exposed = $0 })
+        .background(SlotExposureReader(onChange: { slot.exposed = $0 }, staysThroughInactive: true))
         .background(MediaHostCoverProbe { underPresented = $0 })
         .onChange(of: covered) { slot.covered = $0 }
         .onAppear {

@@ -52,7 +52,7 @@ struct ReelsPlayer: View {
     @ObservedObject private var theme = CampaignCanvasTheme.shared
     @Environment(\.storySlowNetwork) private var slowOverride
     @Environment(\.storyPlaybackAllowed) private var layerPlaybackAllowed
-    @State private var applicationActive = UIApplication.shared.applicationState == .active
+    @State private var applicationActive = UIApplication.shared.applicationState != .background
 
     init(
         reels: [Reel], startIndex: Int, config: ReelsPlayerConfig, chrome: CampaignCanvas? = nil,
@@ -123,7 +123,9 @@ struct ReelsPlayer: View {
             .onChange(of: embedded?.started) { started in
                 if let started, let embedded { model.setEmbedded(started: started, tap: embedded.tap) }
             }
-            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            // Only the background pauses (D24-3): a Control Center or notification shade pull, or another app's PiP, resigns active
+            // without leaving, and the reel plays on with its sound.
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
                 applicationActive = false
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in

@@ -52,7 +52,7 @@ struct StoryViewerForegroundHostedTests {
     // Fails if the viewer stops handing `foreground` to its session (`.onChange(of: foreground)`), or counts a hold as time
     // away (`foreground` reading `running`), or counts the app in the background or a cover over the viewer: a page's `watch_ms`
     // is the time the viewer was in front of the person, the finger held on it included.
-    @Test("a hold counts toward watch_ms; the app in the background and a cover over the viewer do not", arguments: ["hold", "background", "cover"])
+    @Test("a hold counts toward watch_ms; the app in the background and a cover over the viewer do not", arguments: ["hold", "background", "shade", "cover"])
     func foregroundTime(how: String) async throws {
         let clock = Clock()
         StoryPageTimer.uptimeForTesting = { clock.now }
@@ -70,6 +70,13 @@ struct StoryViewerForegroundHostedTests {
             let centre = CGPoint(x: window.bounds.midX, y: window.bounds.midY)
             try TouchSynthesizer.press(at: centre, in: window, for: 0.4, whileHeld: { clock.now = 4 })
         case "background":
+            NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+            TouchSynthesizer.drainRunLoop(for: 0.2)
+            clock.now = 8
+            NotificationCenter.default.post(name: UIApplication.willEnterForegroundNotification, object: nil)
+            NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        case "shade":
+            // A shade or Control Center pull resigns active and never leaves: the story goes on (D24-3).
             NotificationCenter.default.post(name: UIApplication.willResignActiveNotification, object: nil)
             TouchSynthesizer.drainRunLoop(for: 0.2)
             clock.now = 8
@@ -86,7 +93,7 @@ struct StoryViewerForegroundHostedTests {
         dismiss()
 
         // The hold is 0..5 s in front of the person; the away stretches are 1..8 s of 0..9.
-        #expect(reporter.watch == [how == "hold" ? 5_000 : 2_000], "\(how): \(reporter.watch)")
+        #expect(reporter.watch == [how == "hold" ? 5_000 : how == "shade" ? 9_000 : 2_000], "\(how): \(reporter.watch)")
     }
 }
 }

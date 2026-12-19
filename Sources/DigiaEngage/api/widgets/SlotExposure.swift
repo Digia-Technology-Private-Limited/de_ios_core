@@ -72,9 +72,13 @@ struct CarouselStepScope<Content: View>: View {
 /// ancestor, and at least half of it lies inside every clipping ancestor and the window.
 struct SlotExposureReader: UIViewRepresentable {
     let onChange: (Bool) -> Void
+    /// Playback readers (D24-3): the app counts as in front until it enters the background, so a Control Center or notification
+    /// shade pull (resign-active only) keeps the slot's turn. The carousel's Step Viewed gate keeps the default, which is the
+    /// analytics rule: exposed only while the app is active.
+    var staysThroughInactive = false
 
     func makeUIView(context _: Context) -> SlotExposureView {
-        let view = SlotExposureView()
+        let view = SlotExposureView(staysThroughInactive: staysThroughInactive)
         view.isUserInteractionEnabled = false
         view.onChange = onChange
         return view
@@ -91,10 +95,17 @@ final class SlotExposureView: UIView {
     private var exposed = false
     private var scrollObservations: [NSKeyValueObservation] = []
 
-    override init(frame: CGRect) {
-        super.init(frame: frame)
+    private let staysThroughInactive: Bool
+    /// The app's state, read here only; a test sets it to stand for a shade pull (`.inactive`) or the background.
+    static var applicationState: () -> UIApplication.State = { UIApplication.shared.applicationState }
+
+    init(staysThroughInactive: Bool = false) {
+        self.staysThroughInactive = staysThroughInactive
+        super.init(frame: .zero)
         let center = NotificationCenter.default
-        for name in [UIApplication.didBecomeActiveNotification, UIApplication.willResignActiveNotification] {
+        var names = [UIApplication.didBecomeActiveNotification, UIApplication.willResignActiveNotification]
+        if staysThroughInactive { names.append(UIApplication.didEnterBackgroundNotification) }
+        for name in names {
             center.addObserver(self, selector: #selector(applicationStateChanged), name: name, object: nil)
         }
     }
@@ -119,7 +130,8 @@ final class SlotExposureView: UIView {
     }
 
     func check() {
-        let next = UIApplication.shared.applicationState == .active && isHalfVisible()
+        let state = Self.applicationState()
+        let next = (staysThroughInactive ? state != .background : state == .active) && isHalfVisible()
         guard next != exposed else { return }
         exposed = next
         // The callback is held, not the view: a view released with the slot (the host keeps the old tree alive, or tears it down at
