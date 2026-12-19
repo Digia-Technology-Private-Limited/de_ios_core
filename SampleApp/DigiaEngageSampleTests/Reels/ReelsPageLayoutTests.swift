@@ -95,9 +95,9 @@ struct ReelsPageLayoutTests {
         #expect(!showsPoster(rig, at: middle), "once it drew, the video shows")
     }
 
-    // Fails if a page that is left goes back to 0 (the old restart rule, replaced by D21b) or keeps playing off screen: it must wait,
-    // paused, where it was played to, so a swipe back resumes there.
-    @Test("a reel that is left waits paused where it was")
+    // Fails if a page that is left keeps playing off screen, or is not sent back to 0 (D24-1: every return restarts, so the held player
+    // waits at the start with its frame, and the swipe back shows nothing of the place it was left at).
+    @Test("a reel that is left waits paused at its start")
     func leavingAPageKeepsItsPlace() async throws {
         let rig = try ReelsHostedRig()
         defer { rig.tearDown() }
@@ -110,10 +110,9 @@ struct ReelsPageLayoutTests {
             in: rig.window, duration: 0.3)
         try #require(await rig.wait { rig.pagerOffset.map { abs($0 - rig.size.height) < 1 } ?? false }, "rests on reel 1")
         try #require(await rig.wait { !first.isPlaying }, "reel 0 is paused")
-        let waiting = first.positionMs
+        try #require(await rig.wait(3) { first.positionMs < 150 }, "reel 0 goes back to its start (D24-1): \(first.positionMs)")
         await rig.pause(0.8)
-        #expect(waiting > 500, "reel 0 waits where it was, not at its start: \(waiting)")
-        #expect(abs(first.positionMs - waiting) < 150, "and does not move on while away: \(waiting), then \(first.positionMs)")
+        #expect(first.positionMs < 150, "and does not move on while away: \(first.positionMs)")
     }
 
     private static func chromeWithOwnClose() throws -> CampaignCanvas {
