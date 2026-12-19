@@ -56,6 +56,8 @@ struct ReelsPlayerConfig: Equatable {
     var playButton = CampaignCanvasPlayButton.standard
     /// The chrome's `digia/seekBar` (D21); nil when the chrome has none: today's bar.
     var seekBar: CampaignCanvasSeekBar?
+    /// The chrome's `digia/storyMute` (D22a), read only by the `inSlot` player; nil when the chrome has none: the SDK's default mute.
+    var muteButton: CampaignCanvasMuteButton?
 }
 
 struct Reel: Equatable {
@@ -152,6 +154,7 @@ struct ReelsConfig: Equatable {
         if chrome != nil {
             player.playButton = CampaignCanvasPlayButton.parse(chrome: json["chrome"] as? [String: Any], designTokens: designTokens)
             player.seekBar = CampaignCanvasSeekBar.parse(chrome: json["chrome"] as? [String: Any], designTokens: designTokens)
+            player.muteButton = CampaignCanvasMuteButton.parse(chrome: json["chrome"] as? [String: Any], designTokens: designTokens)
         }
         // A reels campaign was read: the link monitor starts now, seconds before any slot shows, so the first path (metered or not)
         // is there when the first in-slot player decides whether to start by itself (D6; its first update comes after `start()`).

@@ -16,7 +16,7 @@ internal import DigiaVideoEngine
 /// playhead is kept: no black frame, no restart) and tells the host once it has (``ReelsPlayerHost/onHandoverJoined``).
 ///
 /// **Embedded (D16).** With `embedded` the same player is the `inSlot` player: at the slot's size, in the page, never full
-/// screen. No close, no escape action, no safe area, no marketer's chrome (only the SDK's mute, top right); a tap toggles the
+/// screen. No close, no escape action, no safe area, no marketer's chrome canvas (only the campaign's authored mute, or the SDK's top right, D22a); a tap toggles the
 /// sound. It holds players only while the slot is ``ReelsEmbedded/active``; an idle slot gives every player back and shows
 /// posters, and the settled reel resumes where it was when it plays again.
 ///
@@ -37,6 +37,8 @@ struct ReelsPlayer: View {
     private let embedded: ReelsEmbedded?
     private let content: ReelsPageContent?
     private let chrome: CampaignCanvas?
+    /// The campaign's authored `storyMute` for the `inSlot` player (D22a).
+    private let slotMute: CampaignCanvasMuteButton?
     private let videoPosters: VideoPosters?
     /// The "network class changed" poll: the plan is driven again when the link turned slow, fast or metered.
     /// `@State`, so a parent that rebuilds this view keeps the one timer instead of starting another.
@@ -64,6 +66,7 @@ struct ReelsPlayer: View {
                 embedded: embedded != nil, memory: memory))
         self.embedded = embedded
         self.chrome = chrome
+        slotMute = config.muteButton
         self.videoPosters = videoPosters
         self.content = content
     }
@@ -84,7 +87,7 @@ struct ReelsPlayer: View {
             // A slot waiting for its first tap (metered) shows the poster alone.
             if embedded?.started ?? true {
                 ReelsChromeLayer(
-                    chrome: chrome, embedded: isEmbedded, reels: model.reels, session: model.session, state: model.state,
+                    chrome: chrome, embedded: isEmbedded, slotMute: slotMute, reels: model.reels, session: model.session, state: model.state,
                     isDark: theme.isDark(colorScheme), onClose: { model.close(.userClose) },
                     onAction: { request in model.runPageAction(model.session.index, request, fromChrome: true) }
                 )

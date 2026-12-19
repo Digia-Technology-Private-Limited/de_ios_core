@@ -303,6 +303,27 @@ private func elementIds(_ canvas: CampaignCanvas?) -> Set<String> {
             return failure("the player \(control ? "shows" : "shows no") mute control", "muteControl: \(want)", "muteControl: \(control)")
         }
     }
+    if let want = args["closeControl"] as? Bool {
+        let close = hasLabel(in: muteLabelRoot, ["Close reels"])
+        if close != want { return failure("the player \(close ? "shows" : "shows no") close control", "closeControl: \(want)", "closeControl: \(close)") }
+    }
+    if let at = args["muteControlAt"] as? [String: Any] {
+        // The mute's touch frame is centred on its disc: its centre is where the control sits.
+        guard let mute = YamlWorld.find(in: muteLabelRoot, where: { object in
+            guard let label = object.accessibilityLabel else { return false }
+            return ["Mute reels", "Unmute reels"].contains(label) && !object.accessibilityFrame.isEmpty
+        }), !box.isEmpty, let window = cell.window
+        else { return failure("the player draws no mute control", "muteControlAt: \(at)", "no mute control") }
+        let frame = window.convert(mute.accessibilityFrame, from: window.screen.coordinateSpace)
+        let x = Double((frame.midX - box.minX) / box.width * 100), y = Double((frame.midY - box.minY) / box.height * 100)
+        let tolerance = (at["tolerancePercent"] as? NSNumber)?.doubleValue ?? 2
+        let wantX = (at["x"] as? NSNumber)?.doubleValue ?? .nan, wantY = (at["y"] as? NSNumber)?.doubleValue ?? .nan
+        if !(abs(x - wantX) <= tolerance && abs(y - wantY) <= tolerance) {
+            return failure(
+                "the mute control's centre is at \(String(format: "%.1f", x)) %, \(String(format: "%.1f", y)) % of the box",
+                "muteControlAt: \(wantX), \(wantY) +-\(tolerance)", String(format: "%.1f, %.1f", x, y))
+        }
+    }
     if let want = args["overlay"] as? Bool {
         let ids = elementIds(reel.overlay)
         let overlay = ids.contains { hasElement(in: cell, id: $0) }
@@ -453,7 +474,7 @@ private func matchesWanted(_ got: Any, _ want: Any?) -> Bool {
         if fit != want { return fail("reel \(page) is fitted \(fit)", "fit: \(want)", "fit: \(fit)") }
     }
     guard let layerView = presentedStoryViewer(world)?.view else { return fail("no player view", nil, nil) }
-    if args.keys.contains(where: { ["failed", "seekBar", "image", "muteControl", "playButton", "userPaused", "playButtonAt", "seekBarAt", "seekBarRect"].contains($0) }) {
+    if args.keys.contains(where: { ["failed", "seekBar", "image", "muteControl", "muteControlAt", "closeControl", "playButton", "userPaused", "playButtonAt", "seekBarAt", "seekBarRect"].contains($0) }) {
         guard let pageCell = cell(pager, page: page) else {
             return fail("the pager has no cell for reel \(page)", "the settled page's cell", "none")
         }
@@ -501,7 +522,7 @@ private func matchesWanted(_ got: Any, _ want: Any?) -> Bool {
 }
 
 private let slotPlayerKeys: Set<String> = [
-    "index", "playing", "muted", "seekBar", "overlay", "poster", "positionPercent", "image", "muteControl", "heightRatio",
+    "index", "playing", "muted", "seekBar", "overlay", "poster", "positionPercent", "image", "muteControl", "muteControlAt", "closeControl", "heightRatio",
 ]
 
 @MainActor private func checkSlot(_ world: YamlWorld, _ key: String, _ args: [String: Any]) -> YamlTestFailure? {
@@ -541,7 +562,7 @@ private let slotPlayerKeys: Set<String> = [
             return fail("the slot is \(String(format: "%.3f", ratio)) as tall as it is wide", "heightRatio: \(want)", "heightRatio: \(String(format: "%.3f", ratio))")
         }
     }
-    if args.keys.contains(where: { ["seekBar", "image", "muteControl", "overlay", "poster", "playButton", "userPaused", "playButtonAt", "seekBarAt", "seekBarRect"].contains($0) }) {
+    if args.keys.contains(where: { ["seekBar", "image", "muteControl", "muteControlAt", "closeControl", "overlay", "poster", "playButton", "userPaused", "playButtonAt", "seekBarAt", "seekBarRect"].contains($0) }) {
         guard let pageCell = cell(pager, page: page) else {
             return fail("the slot's pager has no cell for reel \(page)", "the settled page's cell", "none")
         }

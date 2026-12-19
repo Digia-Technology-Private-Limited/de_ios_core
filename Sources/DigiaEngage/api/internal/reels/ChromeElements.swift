@@ -143,6 +143,55 @@ struct CampaignCanvasPlayButton: Equatable {
     }
 }
 
+/// The mute button of a reels campaign (`digia/storyMute`) as the `inSlot` player draws it (D22a): its rect, colours and `visible`.
+/// A chrome with no such child has no `CampaignCanvasMuteButton` (nil: the SDK's default mute, top right). A child with `visible: false`
+/// is no mute at all. A rect that cannot be read is nil: the default place, with the authored colours. The full-screen player draws
+/// the canvas's own `storyMute` widget instead and never reads this.
+struct CampaignCanvasMuteButton: Equatable {
+    var visible = true
+    /// Nil: the default place.
+    var rect: ChromeFractions?
+    var iconColor: CampaignColor?
+    var backgroundColor: CampaignColor?
+    var canvasSize = CGSize(width: 360, height: 640)
+
+    static let wireType = "digia/storyMute"
+
+    /// The first `digia/storyMute` child of the raw `chrome` object; nil when it has none.
+    static func parse(chrome: [String: Any]?, designTokens: DesignTokenCatalog) -> CampaignCanvasMuteButton? {
+        guard let chrome else { return nil }
+        for case let child as [String: Any] in chrome["children"] as? [Any] ?? [] {
+            guard let widget = child["widget"] as? [String: Any], widget["type"] as? String == wireType else { continue }
+            var button = CampaignCanvasMuteButton()
+            button.canvasSize = chromeCanvasSize(chrome)
+            button.rect = chromeValidRect(child["rect"])
+            let props = widget["props"] as? [String: Any] ?? [:]
+            if let visible = props["visible"] as? NSNumber, CFGetTypeID(visible) == CFBooleanGetTypeID() {
+                button.visible = visible.boolValue
+            }
+            button.iconColor = (try? designTokens.resolveColor(props["iconColor"])) ?? nil
+            button.backgroundColor = (try? designTokens.resolveColor(props["backgroundColor"])) ?? nil
+            return button
+        }
+        return nil
+    }
+
+    /// Where the authored mute is drawn in a slot box (origin = the box's top-left), or nil for the default place. The rect's
+    /// fractions are of the chrome canvas scaled to the box's width, so the mute stays top-anchored whatever the slot's height
+    /// (the same as the full-screen stage); the button is kept inside the box. Never throws.
+    func place(in box: CGSize) -> CGRect? {
+        guard let rect, box.width.isFinite, box.height.isFinite, box.width > 0, box.height > 0 else { return nil }
+        let cw = Double(canvasSize.width), ch = Double(canvasSize.height)
+        let scale = cw.isFinite && cw > 0 ? Double(box.width) / cw : 1
+        let canvasHeight = ch.isFinite && ch > 0 ? ch : 640
+        let width = min(rect.width * Double(box.width), Double(box.width))
+        let height = min(rect.height * canvasHeight * scale, Double(box.height))
+        let left = chromeClamp(rect.x * Double(box.width), 0, Double(box.width) - width)
+        let top = chromeClamp(rect.y * canvasHeight * scale, 0, Double(box.height) - height)
+        return CGRect(x: left, y: top, width: width, height: height)
+    }
+}
+
 /// The seek bar of a reels campaign (`digia/seekBar`, D21): its rect is the bar's place and touch box, the props its look. A
 /// chrome with no such child has no `CampaignCanvasSeekBar` at all (nil: today's bar). Whether the bar shows stays
 /// `player.showSeekBar`. A rect or a prop that cannot be read is the default; a number out of range is clamped. Never an error.

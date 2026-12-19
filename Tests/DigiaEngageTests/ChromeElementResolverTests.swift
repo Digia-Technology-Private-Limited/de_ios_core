@@ -139,4 +139,37 @@ struct ChromeElementResolverTests {
         #expect(button(["children": [child]]) == CGSize(width: 360, height: 640))
         #expect(button(["canvasWidth": 400, "canvasHeight": 800, "children": [child]]) == CGSize(width: 400, height: 800))
     }
+
+    // Fails if a chrome with no `storyMute` child stops being nil (the SDK's default mute), `visible: false` stops reading as off, a bad rect
+    // stops being "no rect" (the default place), or the authored rect stops being placed as fractions of the chrome canvas scaled to the
+    // slot's WIDTH (top-anchored, whatever the slot's height), kept inside the box (`CampaignCanvasMuteButton.place`, D22a).
+    @Test("the in-slot mute: absent is nil, visible false is off, a bad rect is the default place, a good one is placed from the top by width")
+    func muteButtonParseAndPlace() throws {
+        let tokens = DesignTokenCatalog.empty
+        func chrome(_ rect: Any?, props: [String: Any] = [:], canvasHeight: Double? = nil) -> [String: Any] {
+            var chrome: [String: Any] = ["canvasWidth": 360, "children": [
+                ["kind": "widget", "id": "m", "rect": rect as Any, "widget": ["type": "digia/storyMute", "props": props]],
+            ]]
+            if let canvasHeight { chrome["canvasHeight"] = canvasHeight }
+            return chrome
+        }
+        #expect(CampaignCanvasMuteButton.parse(chrome: nil, designTokens: tokens) == nil)
+        #expect(CampaignCanvasMuteButton.parse(chrome: ["children": [[String: Any]]()], designTokens: tokens) == nil, "no child: the default mute")
+        let rect: [String: Any] = ["x": 0.6, "y": 0.1, "width": 0.3, "height": 0.1]
+        let off = try #require(CampaignCanvasMuteButton.parse(chrome: chrome(rect, props: ["visible": false]), designTokens: tokens))
+        #expect(!off.visible)
+        let bad = try #require(CampaignCanvasMuteButton.parse(chrome: chrome(["x": 2], props: ["backgroundColor": "#FF00FF"]), designTokens: tokens))
+        #expect(bad.visible && bad.rect == nil && bad.place(in: CGSize(width: 360, height: 640)) == nil, "bad rect: the default place")
+        #expect(bad.backgroundColor != nil, "its colours still apply")
+
+        let good = try #require(CampaignCanvasMuteButton.parse(chrome: chrome(rect), designTokens: tokens))
+        // 360 wide: x 216, width 108, y 0.1 of 640 = 64, height 64; the slot is only 200 tall and the button still sits at 64 from the top.
+        #expect(good.place(in: CGSize(width: 360, height: 200)) == CGRect(x: 216, y: 64, width: 108, height: 64))
+        // 180 wide: the canvas is scaled by 0.5 (a missing canvasHeight is 640).
+        #expect(good.place(in: CGSize(width: 180, height: 320)) == CGRect(x: 108, y: 32, width: 54, height: 32))
+        // Kept inside a box that is shorter than the place: top clamped to box height - button height.
+        #expect(good.place(in: CGSize(width: 360, height: 100)) == CGRect(x: 216, y: 36, width: 108, height: 64))
+        let own = try #require(CampaignCanvasMuteButton.parse(chrome: chrome(rect, canvasHeight: 800), designTokens: tokens))
+        #expect(own.place(in: CGSize(width: 360, height: 640))?.minY == 80, "its own canvas height")
+    }
 }

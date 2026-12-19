@@ -317,24 +317,26 @@ struct ReelsInSlotPlayerTests {
         #expect(rig.player(0)?.isPlaying == true && current == 0, "Action.dismiss closed nothing")
     }
 
-    // Fails if the slot hands the marketer's chrome canvas to the stage: two independent gates hold it back (the slot's showing carries
-    // no chrome, and `let chrome = embedded ? nil : chrome` in `ReelsChromeLayer`); the test fails once both are opened (the
-    // `storyClose` / `storyMute` would draw: a close the slot must not have, a second mute). The play button the canvas places is
-    // still read through the player config (D21 rule 7: the slot reads only `playButton` and `seekBar`).
-    @Test("a slot draws no marketer close or mute, only the SDK's mute, and still reads the chrome's play button")
-    func slotDrawsNoMarketerCloseOrMute() async throws {
-        func child(_ id: String, _ type: String, _ x: Double, _ y: Double, _ w: Double, _ h: Double) -> [String: Any] {
-            ["kind": "widget", "id": id, "rect": ["x": x, "y": y, "width": w, "height": h], "widget": ["type": type, "props": [String: Any]()]]
+    // D22a. Fails if the slot stops drawing the campaign's authored `storyMute` at its rect with its colours (the slot's player config
+    // carries it: `ReelsConfig.parse` reading `digia/storyMute` into `player.muteButton`, and `ReelsChromeLayer` drawing it only when
+    // `embedded`), stops honouring `visible: false` (no mute at all), loses the default top-right mute for a chrome with no `storyMute`
+    // child, or draws a close: the marketer's `storyClose` is never drawn in a slot (`let chrome = embedded ? nil : chrome` in
+    // `ReelsChromeLayer` keeps the canvas out). The play button's rect is still read.
+    @Test("a slot draws the authored mute at its rect and colours, none when it is hidden, the default one without a child, and never a close", arguments: ["authored", "hidden", "none"])
+    func slotMuteFollowsTheChrome(case name: String) async throws {
+        func child(_ id: String, _ type: String, _ x: Double, _ y: Double, _ w: Double, _ h: Double, _ props: [String: Any] = [:]) -> [String: Any] {
+            ["kind": "widget", "id": id, "rect": ["x": x, "y": y, "width": w, "height": h], "widget": ["type": type, "props": props]]
         }
-        let chrome: [String: Any] = [
-            "version": 2, "canvasWidth": 360, "canvasHeight": 640,
-            "children": [
-                child("close", "digia/storyClose", 0.05, 0.8, 0.2, 0.1),
-                child("mute", "digia/storyMute", 0.4, 0.8, 0.2, 0.1),
-                child("play", "digia/playButton", 0.7, 0.7, 0.2, 0.1),
-                child("bar", "digia/seekBar", 0, 0.95, 1, 0.05),
-            ],
+        var children = [
+            child("close", "digia/storyClose", 0.05, 0.8, 0.2, 0.1),
+            child("play", "digia/playButton", 0.7, 0.7, 0.2, 0.1),
+            child("bar", "digia/seekBar", 0, 0.95, 1, 0.05),
         ]
+        if name != "none" {
+            children.append(child("mute", "digia/storyMute", 0.4, 0.8, 0.2, 0.1,
+                ["visible": name == "authored", "iconColor": "#FFFFFF", "backgroundColor": "#FF00FF"]))
+        }
+        let chrome: [String: Any] = ["version": 2, "canvasWidth": 360, "canvasHeight": 640, "children": children]
         let rig = try await start(.plain, chrome: chrome)
         defer { rig.tearDown() }
         try await playing(rig)
@@ -345,10 +347,20 @@ struct ReelsInSlotPlayerTests {
             if object.accessibilityLabel == "Unmute reels" || object.accessibilityLabel == "Mute reels" { mutes.insert(ObjectIdentifier(object)) }
             return false
         }
-        #expect(mutes.count == 1, "exactly one mute: the SDK's, not also the marketer's (\(mutes.count))")
-        let mute = try #require(rig.harness.element(text: "Unmute reels"))
-        let muteFrame = rig.window.convert(mute.accessibilityFrame, from: rig.window.screen.coordinateSpace)
-        #expect(muteFrame.midX > slot.midX && muteFrame.minY < slot.minY + 60, "the SDK's mute, top right (not the marketer's at x 0.5, y 0.85): \(muteFrame)")
+        #expect(mutes.count == (name == "hidden" ? 0 : 1), "mutes: \(mutes.count)")
+        if name != "hidden" {
+            let mute = try #require(rig.harness.element(text: "Unmute reels"))
+            let muteFrame = rig.window.convert(mute.accessibilityFrame, from: rig.window.screen.coordinateSpace)
+            if name == "authored" {
+                #expect(abs((muteFrame.midX - slot.minX) / slot.width - 0.5) < 0.03, "the authored mute's rect (x centre 0.5): \(muteFrame) in \(slot)")
+                #expect(abs((muteFrame.midY - slot.minY) / slot.height - 0.85) < 0.03, "the authored mute's rect (y centre 0.85): \(muteFrame) in \(slot)")
+                let image = rig.snapshot()
+                let pixel = ReelsPageLayoutTests.pixel(image, at: CGPoint(x: muteFrame.midX - slot.width * 0.1, y: muteFrame.midY))
+                #expect(pixel.r > 200 && pixel.g < 80 && pixel.b > 200, "its background colour: \(pixel)")
+            } else {
+                #expect(muteFrame.midX > slot.midX && muteFrame.minY < slot.minY + 60, "the SDK's default mute, top right: \(muteFrame)")
+            }
+        }
 
         try TouchSynthesizer.tap(at: slotCentre(rig), in: rig.window)
         let player = try #require(rig.player(0))
