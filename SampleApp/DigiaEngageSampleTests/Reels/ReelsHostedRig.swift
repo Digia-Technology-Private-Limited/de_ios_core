@@ -28,6 +28,9 @@ final class ReelsHostedRig {
         recordsPage: Bool = false, rightToLeft: Bool = false, overlayOnEveryReel: Bool = false,
         reels reelsOverride: [Reel]? = nil, imageTuning: ReelsImageLoadTuning? = nil, observer: ReelsPlayerObserver? = nil
     ) throws {
+        // The simulator of the automation runs with Reduce Motion on, which makes a requested move jump (D22b): the hosted tests pin the
+        // sliding move, as it is on a phone with the setting off (the one test of the jump sets its own).
+        ReelsPagerViewController.reduceMotion = { false }
         let workspace = try #require(FixtureLoader.workspaceURL())
         let movie = workspace.appendingPathComponent("testkit/mock-server/assets/movie.mp4")
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("reels-touch-\(UUID().uuidString)")

@@ -55,6 +55,9 @@ final class ReelsInlineHostedRig {
         slotEntry: [String: Any] = [:], chrome: [String: Any]? = nil
     ) async throws {
         self.style = style
+        // The simulator of the automation runs with Reduce Motion on, which makes a requested move jump (D22b): the hosted tests pin the
+        // sliding move, as it is on a phone with the setting off (the one test of the jump sets its own).
+        ReelsPagerViewController.reduceMotion = { false }
         let workspace = try #require(FixtureLoader.workspaceURL())
         let assets = workspace.appendingPathComponent("testkit/mock-server/assets")
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("reels-inline-\(UUID().uuidString)")

@@ -69,6 +69,63 @@ struct ReelsImagePageTests {
         #expect(rig.dismissals.isEmpty)
     }
 
+    private final class ReadinessLines: DiagnosticSink, @unchecked Sendable {
+        private let lock = NSLock()
+        private var seen: [String] = []
+        var lines: [String] { lock.withLock { seen } }
+        func accepts(_ record: TimelineRecord) -> Bool { record.message.hasPrefix("neighbour_ready_at_swipe") }
+        func emit(_ record: TimelineRecord) { lock.withLock { seen.append(record.message) } }
+    }
+
+    /// The pager's offsets from now on, one per change (KVO), until the returned token is dropped.
+    private func recordOffsets(_ pager: UIScrollView, into offsets: Box<[CGFloat]>) -> NSKeyValueObservation {
+        pager.observe(\.contentOffset, options: [.new]) { _, change in
+            if let value = change.newValue { offsets.value.append(value.y) }
+        }
+    }
+
+    private final class Box<T> {
+        var value: T
+        init(_ value: T) { self.value = value }
+    }
+
+    // Fails if an image's advance goes back to an instant jump (`ReelsPagerViewController`'s `scroll(to:animated:)` for a requested
+    // move, D22b: the offset must pass between the two pages before it rests), ignores Reduce Motion, or if the advance becomes a swipe
+    // in the log (a `neighbour_ready_at_swipe` line for the video it lands on: only `scrollViewWillBeginDragging` starts a swipe).
+    @Test("an image's advance slides to the next reel and is still no swipe; under Reduce Motion it jumps")
+    func advanceSlidesAndReduceMotionJumps() async throws {
+        let lines = ReadinessLines()
+        let level = DigiaLogger.level
+        DigiaLogger.configure(.info)
+        DigiaLogger.registerSink(lines)
+        defer { DigiaLogger.unregisterSink(lines); DigiaLogger.configure(level) }
+        let normal = ReelsPagerViewController.reduceMotion
+        defer { ReelsPagerViewController.reduceMotion = normal }
+
+        for reduceMotion in [false, true] {
+            var config = ReelsPlayerConfig()
+            config.endBehavior = .advance
+            let rig = try ReelsHostedRig(count: 0, config: config, recordsPage: true, reels: [image("a", sec: 1), try video("v")])
+            defer { rig.tearDown() }
+            ReelsPagerViewController.reduceMotion = { reduceMotion } // after the rig, which pins the sliding move
+            try #require(await waitDrawn(rig))
+            let pager = try #require(rig.pager)
+            let height = pager.bounds.height
+            let offsets = Box<[CGFloat]>([])
+            let token = recordOffsets(pager, into: offsets)
+            defer { token.invalidate() }
+            try #require(await rig.wait(6) { settledPage(rig) == 1 }, "the image moved on")
+            await rig.pause(0.5) // a video landing's readiness line (a swipe's) is written at the settle
+            let between = offsets.value.filter { $0 > 1 && $0 < height - 1 }
+            if reduceMotion {
+                #expect(between.isEmpty, "Reduce Motion: an instant jump, no offset between the pages: \(between)")
+            } else {
+                #expect(between.count >= 3, "the advance slides: offsets between the pages \(between)")
+            }
+            #expect(lines.lines.isEmpty, "an advance is no swipe: \(lines.lines)")
+        }
+    }
+
     // Fails if a looping image moves on, which is `loop`'s whole meaning for a picture.
     @Test("with `loop` an image stays")
     func loopStays() async throws {

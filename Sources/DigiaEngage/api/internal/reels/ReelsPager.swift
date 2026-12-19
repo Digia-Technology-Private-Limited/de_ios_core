@@ -111,6 +111,9 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
     private let parking = UIView()
     /// Test seam: false moves the offset without animation and settles at once (an animation needs a running display link).
     var animatesMoves = true
+    /// Reduce Motion (D22b): a move the player asks for (an advance at the end of a reel, a `next`) jumps instead of sliding. A test
+    /// replaces it.
+    static var reduceMotion: () -> Bool = { UIAccessibility.isReduceMotionEnabled }
 
     init(
         model: ReelsPlayerModel, namespace: String?, environment: StoryLayerEnvironment, content: @escaping ReelsPageContent,
@@ -165,8 +168,11 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
         moves = model.session.$moveRequest.compactMap { $0 }.receive(on: RunLoop.main).sink { [weak self] target in
             guard let self else { return }
             model.session.moveTaken()
-            scroll(to: target, animated: animatesMoves)
-            if !animatesMoves { settleIfAtRest() }
+            // D22b: the page change slides as a swipe's settle does (UIKit's own animated offset change, which ends in
+            // `scrollViewDidEndScrollingAnimation`, the settle), and jumps under Reduce Motion.
+            let animated = animatesMoves && !Self.reduceMotion()
+            scroll(to: target, animated: animated)
+            if !animated { settleIfAtRest() }
         }
     }
 
