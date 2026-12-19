@@ -291,6 +291,20 @@ struct DMCCampaignPickerTests {
         #expect(Self.slots(decision) == ["home_banner:reels_s"])
     }
 
+    // D24-r1-02. Fails if the pick-time cap check skips every campaign with a slot key again (not only `campaignType == "inline"`): the
+    // capped reels (priority 700) would win the slot, the router would drop it as capped, and the banner (600) would never show.
+    @Test("a capped inline reels does not win its slot over an inline banner; a capped inline banner is still not cap-checked")
+    func cappedInlineReelsLosesSlot() {
+        let reels = Self.reels("reels_hi", "inSlot", slot: "home_banner", 700)
+        let banner = Self.inline("banner_lo", "home_banner", 600)
+        let decision = Self.pick([reels, banner], capped: { $0.campaignKey == "reels_hi" })
+        #expect(Self.slots(decision) == ["home_banner:banner_lo"])
+        #expect(decision.inlineWinners.first?.heldBack.isEmpty == true)
+        // The inline banner is exempt from the pick-time cap, as at the router.
+        let exempt = Self.pick([reels, banner], capped: { $0.campaignKey == "banner_lo" })
+        #expect(Self.slots(exempt) == ["home_banner:reels_hi"])
+    }
+
     // MARK: - Fixtures
 
     static func reelsJson(_ key: String, _ kind: String, slot: String?, _ priority: Any?) -> [String: Any] {
