@@ -94,6 +94,79 @@ struct ReelsPeekHostedTests {
         #expect(controller.model.session.index == 0)
     }
 
+    // Fails if the hint is dropped when the player starts on a page other than 0 (Action.openReels with an index): the peek's base is the
+    // settled page's offset, not 0.
+    @Test("a player opened on reel 2 of 5 peeks from reel 2 and comes back to it")
+    func peeksFromANonZeroStart() async throws {
+        let rig = try ReelsHostedRig(
+            count: 0, reels: [try image("a", sec: 5), try image("b", sec: 5), try image("c", sec: 1), try image("d", sec: 5), try image("e", sec: 5)],
+            startIndex: 2)
+        defer { rig.tearDown() }
+        try #require(await rig.wait { rig.progress.contains { $0.page == 2 } }, "reel 2 drew")
+        let pager = try #require(rig.pager)
+        let controller = try #require(pagerController(rig))
+        let height = pager.bounds.height
+        try #require(abs(pager.contentOffset.y - 2 * height) < 1, "the pager rests on reel 2: \(pager.contentOffset.y)")
+        var peak: CGFloat = 0
+        let end = Date().addingTimeInterval(5)
+        while Date() < end {
+            let drawn = drawnOffset(pager) - 2 * height
+            peak = max(peak, drawn)
+            if peak > 5, drawn < 0.5 { break }
+            try? await Task.sleep(nanoseconds: 16_000_000)
+        }
+        #expect(peak > height * 0.10 && peak < height * 0.16, "peeked about 13 % from reel 2: \(peak / height)")
+        #expect(abs(pager.contentOffset.y - 2 * height) < 0.5, "back on reel 2")
+        #expect(controller.model.session.index == 2)
+    }
+
+    // Fails if a real video's loop is not read when the player opened on reel 2 of 5 (Action.openReels with an index): the same hint as
+    // from reel 0, from reel 2's offset.
+    @Test("a real video loop of a player opened on reel 2 of 5 peeks from reel 2")
+    func videoWrapFromANonZeroStart() async throws {
+        let rig = try ReelsHostedRig(count: 5, startIndex: 2)
+        defer { rig.tearDown() }
+        try #require(await rig.wait(12) { (rig.player(2)?.positionMs ?? 0) > 800 && rig.player(3) != nil }, "reel 2 plays, reel 3 is held")
+        let pager = try #require(rig.pager)
+        let controller = try #require(pagerController(rig))
+        let height = pager.bounds.height
+        let player = try #require(rig.player(2))
+        player.seek(toMillis: (player.durationMs ?? 0) - 1_500)
+        var peak: CGFloat = 0
+        let end = Date().addingTimeInterval(8)
+        while Date() < end {
+            let drawn = drawnOffset(pager) - 2 * height
+            peak = max(peak, drawn)
+            if peak > 5, drawn < 0.5 { break }
+            try? await Task.sleep(nanoseconds: 16_000_000)
+        }
+        #expect(peak > height * 0.10 && peak < height * 0.16, "peeked about 13 % from reel 2: \(peak / height)")
+        #expect(abs(pager.contentOffset.y - 2 * height) < 0.5, "back on reel 2")
+        #expect(controller.model.session.index == 2)
+    }
+
+    // Fails if the hint goes back to UIKit animators, which a host that turns animations off (or runs layers at another speed) ends at once:
+    // the page would jump out and back inside one frame and nothing would ever be drawn between (the real RN app: `reels_peek due=slide`, no movement).
+    @Test("the hint is drawn although the host has UIKit animations switched off")
+    func peeksWithAnimationsOff() async throws {
+        let rig = try await rig()
+        defer { rig.tearDown() }
+        UIView.setAnimationsEnabled(false)
+        defer { UIView.setAnimationsEnabled(true) }
+        let pager = try #require(rig.pager)
+        let height = pager.bounds.height
+        var samples: [CGFloat] = []
+        let end = Date().addingTimeInterval(5)
+        while Date() < end {
+            samples.append(drawnOffset(pager))
+            try? await Task.sleep(nanoseconds: 16_000_000)
+            if (samples.max() ?? 0) > 5, samples.last.map({ $0 < 0.5 }) ?? false { break }
+        }
+        let peak = samples.max() ?? 0
+        #expect(peak > height * 0.10 && peak < height * 0.16, "peeked: \(peak / height)")
+        #expect(samples.filter { $0 > 2 && $0 < peak - 2 }.count >= 4, "through offsets between rest and peak, frame by frame")
+    }
+
     // Fails if a touch during the peek no longer stops it (`scrollViewWillBeginDragging` → `ReelsPeekPlayer.cancel`): the animator would
     // pull the page back under the finger, or the swipe that follows would not land on the next page.
     @Test("a swipe that starts during the peek takes it over, and the gesture works as normal")

@@ -33,7 +33,8 @@ final class ReelsHostedRig {
         count: Int = 3, config: ReelsPlayerConfig = ReelsPlayerConfig(), chrome: CampaignCanvas? = nil,
         overlay: CampaignCanvas? = nil, urls override: [String]? = nil, posterUrl: String? = nil,
         recordsPage: Bool = false, rightToLeft: Bool = false, overlayOnEveryReel: Bool = false,
-        reels reelsOverride: [Reel]? = nil, imageTuning: ReelsImageLoadTuning? = nil, observer: ReelsPlayerObserver? = nil
+        reels reelsOverride: [Reel]? = nil, imageTuning: ReelsImageLoadTuning? = nil, observer: ReelsPlayerObserver? = nil,
+        startIndex: Int = 0
     ) throws {
         // The simulator of the automation runs with Reduce Motion on, which makes a requested move jump (D22b): the hosted tests pin the
         // sliding move, as it is on a phone with the setting off (the one test of the jump sets its own).
@@ -84,7 +85,7 @@ final class ReelsHostedRig {
                     : AnyView(ReelsVideoPage(input: input, callbacks: recorded, env: env))
             }
         }
-        let player = ReelsPlayer(reels: reels, startIndex: 0, config: config, chrome: chrome, host: host, content: content)
+        let player = ReelsPlayer(reels: reels, startIndex: startIndex, config: config, chrome: chrome, host: host, content: content)
         let controller = UIHostingController(
             rootView: AnyView(
                 player.environment(\.layoutDirection, rightToLeft ? .rightToLeft : .leftToRight)

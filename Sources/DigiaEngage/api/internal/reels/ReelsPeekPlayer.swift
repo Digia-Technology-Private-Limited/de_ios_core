@@ -1,18 +1,29 @@
 import UIKit
 
 /// The pager's swipe hint (D23): the page slides up ``reelsPeekFraction`` of its height and back (``reelsPeekOutDuration`` ease-out,
-/// ``reelsPeekBackDuration`` ease-in-out), or under Reduce Motion a chevron fades in and out. The offset is moved by property
-/// animators, never by `setContentOffset(animated:)`, so no scroll-view delegate callback reads it as a swipe or a settle. A
-/// touch takes over where the content is drawn (``cancel(restingAt:)`` with nil); anything else (rotation, the slot leaving
-/// the screen) snaps back to the page.
+/// ``reelsPeekBackDuration`` ease-in-out), or under Reduce Motion a chevron fades in and out. A display link sets the offset from the
+/// clock on every frame, so the hint does not depend on UIKit's animation machinery (a host that turns animations off, or runs a layer
+/// at another speed, would end an animator at once: no frame of the hint would ever be drawn). It sets the offset itself, never
+/// `setContentOffset(animated:)`, so no scroll-view delegate callback reads it as a swipe or a settle. A touch takes over where the content
+/// is (``cancel(restingAt:)`` with nil); anything else (rotation, the slot leaving the screen) snaps back to the page.
 @MainActor
 final class ReelsPeekPlayer {
     private weak var collection: UICollectionView?
     private let chevron = UIImageView()
-    private var animator: UIViewPropertyAnimator?
-    private var chevronAnimator: UIViewPropertyAnimator?
+    private var link: CADisplayLink?
+    private var startedAt: CFTimeInterval = 0
+    private var rest: CGFloat = 0
+    private var peak: CGFloat = 0
+    private var showsChevron = false
+    private let log = DigiaLogger()
 
-    var isActive: Bool { animator != nil || chevronAnimator != nil }
+    private final class FrameTarget: NSObject {
+        let fire: () -> Void
+        init(_ fire: @escaping () -> Void) { self.fire = fire }
+        @objc func tick() { fire() }
+    }
+
+    var isActive: Bool { link != nil }
 
     init(collection: UICollectionView, overlay: UIView) {
         self.collection = collection
@@ -38,73 +49,62 @@ final class ReelsPeekPlayer {
 
     /// Shows the hint of the page resting at `rest` (its offset) of height `pageHeight`.
     func show(_ peek: ReelsPeek, rest: CGFloat, pageHeight: CGFloat) {
-        guard !isActive else { return }
-        switch peek {
-        case .slide: slide(rest: rest, peak: rest + pageHeight * reelsPeekFraction)
-        case .chevron: fadeChevron()
+        guard !isActive, let collection else { return }
+        self.rest = rest
+        peak = rest + pageHeight * reelsPeekFraction
+        showsChevron = peek == .chevron
+        startedAt = CACurrentMediaTime()
+        if showsChevron {
+            chevron.isAccessibilityElement = true
+            chevron.accessibilityLabel = reelsPeekChevronLabel
         }
+        let state = "rest=\(rest), peak=\(peak), offset=\(collection.contentOffset.y), content=\(collection.contentSize), bounds=\(collection.bounds)"
+        let flags = "scrollEnabled=\(collection.isScrollEnabled), animations=\(UIView.areAnimationsEnabled), layerSpeed=\(collection.layer.speed)"
+        log.d("reels_peek_start (kind=\(peek), \(state), \(flags))")
+        let frames = CADisplayLink(target: FrameTarget { [weak self] in self?.frame() }, selector: #selector(FrameTarget.tick))
+        frames.add(to: .main, forMode: .common)
+        link = frames
     }
 
-    private func slide(rest: CGFloat, peak: CGFloat) {
-        guard let collection else { return }
-        let out = UIViewPropertyAnimator(duration: reelsPeekOutDuration, curve: .easeOut) {
-            collection.contentOffset = CGPoint(x: 0, y: peak)
+    private func frame() {
+        guard let collection else { return end() }
+        let elapsed = CACurrentMediaTime() - startedAt
+        if showsChevron {
+            // Fade in over the first half, out over the second.
+            let half = reelsPeekChevronDuration / 2
+            let t = elapsed < half ? elapsed / half : 1 - (elapsed - half) / half
+            chevron.alpha = CGFloat(min(max(t, 0), 1))
+            if elapsed >= reelsPeekChevronDuration { end() }
+            return
         }
-        out.addCompletion { [weak self, weak out] position in
-            guard let self, position == .end, let out, animator === out else { return }
-            let back = UIViewPropertyAnimator(duration: reelsPeekBackDuration, curve: .easeInOut) {
-                collection.contentOffset = CGPoint(x: 0, y: rest)
-            }
-            back.addCompletion { [weak self, weak back] position in
-                guard let self, position == .end, let back, animator === back else { return }
-                animator = nil
-            }
-            animator = back
-            back.startAnimation()
-        }
-        animator = out
-        out.startAnimation()
-    }
-
-    private func fadeChevron() {
-        let half = reelsPeekChevronDuration / 2
-        chevron.isAccessibilityElement = true
-        chevron.accessibilityLabel = reelsPeekChevronLabel
-        let fadeIn = UIViewPropertyAnimator(duration: half, curve: .easeOut) { [chevron] in chevron.alpha = 1 }
-        fadeIn.addCompletion { [weak self, weak fadeIn] position in
-            guard let self, position == .end, let fadeIn, chevronAnimator === fadeIn else { return }
-            let fadeOut = UIViewPropertyAnimator(duration: half, curve: .easeIn) { [chevron] in chevron.alpha = 0 }
-            fadeOut.addCompletion { [weak self, weak fadeOut] position in
-                guard let self, position == .end, let fadeOut, chevronAnimator === fadeOut else { return }
-                chevronAnimator = nil
-                chevron.isAccessibilityElement = false
-            }
-            chevronAnimator = fadeOut
-            fadeOut.startAnimation()
-        }
-        chevronAnimator = fadeIn
-        fadeIn.startAnimation()
-    }
-
-    /// Ends the hint. `restingAt` nil: a touch took over, the offset stays where it is drawn now; else the offset goes (without
-    /// animation) to `restingAt`, the page.
-    func cancel(restingAt rest: CGFloat?) {
-        if let chevronAnimator {
-            self.chevronAnimator = nil
-            chevronAnimator.stopAnimation(false)
-            chevronAnimator.finishAnimation(at: .current)
-            chevron.alpha = 0
-            chevron.isAccessibilityElement = false
-        }
-        guard let animator, let collection else { return }
-        self.animator = nil
-        let drawn = collection.layer.presentation()?.bounds.origin.y
-        animator.stopAnimation(false)
-        animator.finishAnimation(at: .current)
-        if let rest {
+        let offset: CGFloat
+        if elapsed < reelsPeekOutDuration {
+            let t = CGFloat(elapsed / reelsPeekOutDuration)
+            let eased = 1 - (1 - t) * (1 - t) * (1 - t) // ease-out
+            offset = rest + (peak - rest) * eased
+        } else if elapsed < reelsPeekOutDuration + reelsPeekBackDuration {
+            let t = CGFloat((elapsed - reelsPeekOutDuration) / reelsPeekBackDuration)
+            let eased = t * t * (3 - 2 * t) // ease-in-out
+            offset = peak + (rest - peak) * eased
+        } else {
             collection.contentOffset = CGPoint(x: 0, y: rest)
-        } else if let drawn {
-            collection.contentOffset = CGPoint(x: 0, y: drawn)
+            return end()
         }
+        collection.contentOffset = CGPoint(x: 0, y: offset)
+    }
+
+    private func end() {
+        link?.invalidate()
+        link = nil
+        chevron.alpha = 0
+        chevron.isAccessibilityElement = false
+    }
+
+    /// Ends the hint. `restingAt` nil: a touch took over, the offset stays where it is; else the offset goes to `restingAt`, the page.
+    func cancel(restingAt rest: CGFloat?) {
+        guard isActive else { return }
+        log.d("reels_peek_cancel (restingAt=\(rest.map { "\($0)" } ?? "touch"), offset=\(collection?.contentOffset.y ?? -1))")
+        end()
+        if let rest, !showsChevron { collection?.contentOffset = CGPoint(x: 0, y: rest) }
     }
 }
