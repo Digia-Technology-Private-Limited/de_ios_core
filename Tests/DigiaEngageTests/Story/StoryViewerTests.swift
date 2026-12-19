@@ -34,7 +34,7 @@ struct StoryViewerTests {
         StoryViewerSession(
             stories: stories, startIndex: 0, restartOnCompleted: restart,
             reportsCompletionOnLoop: completionOnLoop, startMuted: false, reporter: reporter,
-            now: 0, onDismiss: onDismiss)
+            now: 0, interruptionCenter: NotificationCenter(), onDismiss: onDismiss)
     }
 
     /// Ticks `clock` every 50 ms from `from` to `to`; the time the page ended, or nil.
@@ -274,6 +274,30 @@ struct StoryViewerTests {
 
         viewer.pageMutedByOther(index: 1)
         #expect(viewer.muted, "the page on screen")
+    }
+
+    // Guards the `!audioInterrupted` term of `StoryViewerSession.pageMutedByOther`: the engine mutes the playing video when a call
+    // interrupts the audio session, and that mute is not the person's choice (D24 decision c); another app's audio beside ours (no
+    // interruption) still mutes the viewer, as before. The interruption holds the viewer until a moment after its end.
+    @Test("an audio interruption holds the viewer and the engine's mute during it does not mute the viewer")
+    func interruptionDoesNotMuteTheViewer() async throws {
+        let viewer = session([Self.video()])
+        viewer.muted = false
+        viewer.audioInterruptionChanged(true)
+        #expect(viewer.audioInterrupted)
+        viewer.pageMutedByOther(index: 0)
+        #expect(!viewer.muted, "the engine's mute for the call is not the viewer's")
+
+        viewer.audioInterruptionChanged(false)
+        #expect(viewer.audioInterrupted, "still held at the end, until the sound is put back")
+        let resumed = viewer.soundResume
+        #expect(resumed == 1)
+        // The resume is a task on the main actor that sleeps first: under a loaded run it starts late, so wait for it.
+        for _ in 0 ..< 500 where viewer.audioInterrupted { try await Task.sleep(nanoseconds: 20_000_000) }
+        #expect(!viewer.audioInterrupted, "and plays on after it")
+
+        viewer.pageMutedByOther(index: 0)
+        #expect(viewer.muted, "another app's audio with no interruption still mutes the viewer")
     }
 
     // Guards `if !isCompleted { reporter.onDismissed(...) }` in `reportDismissalIfOpen`.

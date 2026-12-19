@@ -70,6 +70,13 @@ final class StoryViewerSession: ObservableObject {
     /// the pool still holds its player where it was left (OD-22). Cleared once that page is ready,
     /// so a later remount of it (a rotation) still resumes.
     private var arrivedIndex: Int?
+    /// An audio interruption (a call, Siri, an alarm, another app taking the session) holds the viewer like the background does: the
+    /// page's video pauses, its clock freezes and no foreground time counts, and the viewer's mute is not touched (D24 decision c).
+    @Published private(set) var audioInterrupted = false
+    /// Bumped when an interruption ended while the viewer is still held: the page's player gets the viewer's sound back before it plays.
+    @Published private(set) var soundResume = 0
+    private var interruption: AudioInterruptionWatch?
+    private var resumeTask: Task<Void, Never>?
 
     init(
         stories: [StoryItemConfig],
@@ -80,6 +87,7 @@ final class StoryViewerSession: ObservableObject {
         startMuted: Bool,
         reporter: StoryViewerReporter,
         now: TimeInterval = StoryPageTimer.clock,
+        interruptionCenter: NotificationCenter = .default,
         onDismiss: @escaping @MainActor () -> Void
     ) {
         self.stories = stories
@@ -94,6 +102,28 @@ final class StoryViewerSession: ObservableObject {
         self.foregroundSince = now
         self.currentIndex = clamped
         self.muted = startMuted
+        interruption = AudioInterruptionWatch(center: interruptionCenter) { [weak self] began in self?.audioInterruptionChanged(began) }
+    }
+
+    deinit { resumeTask?.cancel() }
+
+    /// The audio session was interrupted (`began`) or given back; the page plays on a moment after the end, once ``soundResume`` has put the
+    /// viewer's sound back on the player the engine muted.
+    func audioInterruptionChanged(_ began: Bool) {
+        resumeTask?.cancel()
+        resumeTask = nil
+        if began {
+            audioInterrupted = true
+        } else {
+            guard audioInterrupted else { return }
+            soundResume += 1
+            resumeTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: ReelsPlayerModel.interruptionResumeDelayNs)
+                guard let self, !Task.isCancelled else { return }
+                audioInterrupted = false
+                resumeTask = nil
+            }
+        }
     }
 
     /// The viewer is in the foreground or not (the app went inactive, or something covers it).
@@ -135,7 +165,8 @@ final class StoryViewerSession: ObservableObject {
     /// itself muted, but only for the page on screen. The next page takes the sound while the one
     /// it replaces is still told, and that loss is not the viewer's.
     func pageMutedByOther(index: Int) {
-        guard index == currentIndex else { return }
+        // The engine mutes the playing video when the audio session is interrupted: not the viewer's choice (D24 decision c).
+        guard index == currentIndex, !audioInterrupted, interruption?.isInterrupted != true else { return }
         muted = true
     }
 
@@ -486,10 +517,10 @@ struct StoryViewer<Chrome: View>: View {
         )
     }
 
-    private var running: Bool { applicationActive && !held && playbackAllowed }
+    private var running: Bool { applicationActive && !held && playbackAllowed && !session.audioInterrupted }
 
-    /// What the analytics' foreground time counts: a hold still does.
-    private var foreground: Bool { applicationActive && playbackAllowed }
+    /// What the analytics' foreground time counts: a hold still does. Not while an audio interruption holds the viewer.
+    private var foreground: Bool { applicationActive && playbackAllowed && !session.audioInterrupted }
 
     /// Whether nothing covers the viewer: the entry point's own signal and the layer's.
     private var playbackAllowed: Bool { entry.playbackAllowed && layerPlaybackAllowed }
@@ -569,6 +600,11 @@ struct StoryViewer<Chrome: View>: View {
             applicationActive = true
         }
         .onChange(of: holding) { held = $0 }
+        // The engine muted the playing video's player when the interruption began; the viewer's sound goes back on it while the page is
+        // still held, so it plays on with the viewer's choice (D24 decision c).
+        .onChange(of: session.soundResume) { _ in
+            if !session.muted { player?.player.setMuted(false) }
+        }
         .onChange(of: foreground) { session.setForeground($0) }
         .keepsScreenAwake(awake: awake)
         .onAppear {
