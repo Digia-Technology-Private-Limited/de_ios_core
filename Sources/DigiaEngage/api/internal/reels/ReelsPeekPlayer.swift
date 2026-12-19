@@ -11,18 +11,12 @@ import UIKit
 final class ReelsPeekPlayer {
     private weak var collection: UICollectionView?
     private let chevron = UIImageView()
-    private var link: CADisplayLink?
+    private(set) var link: CADisplayLink?
     private var startedAt: CFTimeInterval = 0
     private var rest: CGFloat = 0
     private var distance: CGFloat = 0
     private var showsChevron = false
     private let log = DigiaLogger()
-
-    private final class FrameTarget: NSObject {
-        let fire: () -> Void
-        init(_ fire: @escaping () -> Void) { self.fire = fire }
-        @objc func tick() { fire() }
-    }
 
     var isActive: Bool { link != nil }
 
@@ -60,9 +54,7 @@ final class ReelsPeekPlayer {
             chevron.accessibilityLabel = reelsPeekChevronLabel
         }
         log.d("reels_peek_start (kind=\(peek), rest=\(rest), peak=\(rest + distance), offset=\(collection.contentOffset.y))")
-        let link = CADisplayLink(target: FrameTarget { [weak self] in self?.frame() }, selector: #selector(FrameTarget.tick))
-        link.add(to: .main, forMode: .common)
-        self.link = link
+        link = OwnedDisplayLink.start(owner: self) { $0.frame() }
     }
 
     private func frame() {
@@ -97,5 +89,31 @@ final class ReelsPeekPlayer {
         log.d("reels_peek_cancel (restingAt=\(rest.map { "\($0)" } ?? "touch"), offset=\(collection?.contentOffset.y ?? -1))")
         end()
         if let rest, !showsChevron { collection?.contentOffset = CGPoint(x: 0, y: rest) }
+    }
+}
+
+/// A display link on the main run loop that does not keep its owner alive and ends ITSELF once the owner is gone (D24-r1-01): the
+/// link's target is this object, which holds the owner weakly, so a link whose owner was freed without invalidating it (a pager closed
+/// mid-hint or mid-slide) invalidates itself at its next frame instead of firing for the rest of the process.
+@MainActor
+final class OwnedDisplayLink<Owner: AnyObject>: NSObject {
+    private weak var owner: Owner?
+    private let fire: (Owner) -> Void
+
+    private init(owner: Owner, fire: @escaping (Owner) -> Void) {
+        self.owner = owner
+        self.fire = fire
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        guard let owner else { return link.invalidate() }
+        fire(owner)
+    }
+
+    /// Starts a link that calls `fire` with `owner` on every frame, in the common modes.
+    static func start(owner: Owner, fire: @escaping (Owner) -> Void) -> CADisplayLink {
+        let link = CADisplayLink(target: OwnedDisplayLink(owner: owner, fire: fire), selector: #selector(tick(_:)))
+        link.add(to: .main, forMode: .common)
+        return link
     }
 }

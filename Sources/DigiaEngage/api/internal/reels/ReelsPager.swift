@@ -70,10 +70,13 @@ final class ReelsPagerCollectionView: UICollectionView {
     /// A drag is about to begin (D22b): a move the player asked for that is still sliding stops where it is, before UIKit
     /// takes the offset the drag starts from.
     var onDragWillBegin: (() -> Void)?
+    /// The pager left its window (the player closed, a tab switch, the host removed the slot view): a swipe hint or a slide in flight
+    /// ends with it (D24-r1-01), instead of running its display link against a view nobody sees.
+    var onLeftWindow: (() -> Void)?
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil { onEnteredWindow?() }
+        if window != nil { onEnteredWindow?() } else { onLeftWindow?() }
     }
 
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -117,7 +120,7 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
     /// settles on the page it landed on (``restWatch``).
     private var restWatchTask: Task<Void, Never>?
     /// The swipe hint for loop reels (D23).
-    private var peeker: ReelsPeekPlayer!
+    private(set) var peeker: ReelsPeekPlayer!
     /// Where a page's view waits, in the window under the collection view, until the collection view asks for its cell.
     private let parking = UIView()
     /// Test seam: false moves the offset without animation and settles at once (an animation needs a running display link).
@@ -132,14 +135,7 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
     /// The slide in flight, if any. Whatever else moves the pager stops it first (``stopAdvance(atCurrentOffset:)``).
     private var advance: UIViewPropertyAnimator?
     /// While a slide runs, the anchor follows the DRAWN offset, as it follows a swipe's (the offset property already holds the target).
-    private var advanceFrames: CADisplayLink?
-
-    /// A display link that does not keep the pager alive.
-    private final class FrameTarget: NSObject {
-        private let tick: () -> Void
-        init(_ tick: @escaping () -> Void) { self.tick = tick }
-        @objc func fire() { tick() }
-    }
+    private(set) var advanceFrames: CADisplayLink?
 
     init(
         model: ReelsPlayerModel, namespace: String?, environment: StoryLayerEnvironment, content: @escaping ReelsPageContent,
@@ -173,6 +169,10 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
         let collection = ReelsPagerCollectionView(frame: view.bounds, collectionViewLayout: layout)
         collection.handsOffAtEnds = embedded
         collection.onEnteredWindow = { [weak self] in self?.restOnNearestPage() }
+        collection.onLeftWindow = { [weak self] in
+            self?.stopAdvance(atCurrentOffset: false)
+            self?.cancelPeek()
+        }
         collection.onDragWillBegin = { [weak self] in
             // A touch takes over a slide or a swipe hint where it is drawn, before UIKit reads the offset the drag starts from.
             self?.stopAdvance(atCurrentOffset: true)
@@ -315,9 +315,7 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
             settleIfAtRest()
         }
         advance = animator
-        let frames = CADisplayLink(target: FrameTarget { [weak self] in self?.followAdvance() }, selector: #selector(FrameTarget.fire))
-        frames.add(to: .main, forMode: .common)
-        advanceFrames = frames
+        advanceFrames = OwnedDisplayLink.start(owner: self) { $0.followAdvance() }
         animator.startAnimation()
     }
 

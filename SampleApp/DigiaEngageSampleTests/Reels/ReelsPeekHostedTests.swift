@@ -303,5 +303,41 @@ struct ReelsPeekHostedTests {
         #expect(box.width > 10 && box.height > 5, "the chevron has a size: \(box)")
         #expect(abs(box.midX - rig.window.bounds.midX) < 2 && box.midY > rig.window.bounds.height * 0.7, "near the bottom centre: \(box)")
     }
+
+    // D24-r1-01. Fails if the pager leaving its window no longer ends the hint (`onLeftWindow` → `cancelPeek`): the peek's display link
+    // keeps writing the offset of a view nobody sees.
+    @Test("a pager that leaves its window mid-hint ends the hint, back at rest, with no link left")
+    func leavingTheWindowEndsTheHint() async throws {
+        let rig = try await rig(try image("a", sec: 1))
+        defer { rig.tearDown() }
+        let controller = try #require(pagerController(rig))
+        try #require(await rig.wait(4) { controller.peeker.isActive }, "the hint started")
+        let link = try #require(controller.peeker.link)
+        controller.collectionView.removeFromSuperview()
+        #expect(!controller.peeker.isActive, "the hint ended with the window")
+        #expect(abs(controller.collectionView.contentOffset.y) < 0.5, "back at the reel's rest")
+        await rig.pause(0.2)
+        let stopped = link.timestamp
+        await rig.pause(0.3)
+        #expect(link.timestamp == stopped, "the link fires no more")
+    }
+
+    // D24-r1-01, the reviewer's reproduction. Fails if a player torn down mid-hint leaves its display link running (the link's
+    // timestamp kept advancing after the controller and the peeker were freed).
+    @Test("a player torn down mid-hint leaves no display link running")
+    func tearDownMidHint() async throws {
+        let rig = try await rig(try image("a", sec: 1))
+        // Only the link is kept: the controller and the peeker are freed by the teardown.
+        let link: CADisplayLink = try await {
+            let controller = try #require(pagerController(rig))
+            try #require(await rig.wait(4) { controller.peeker.isActive }, "the hint started")
+            return try #require(controller.peeker.link)
+        }()
+        rig.tearDown()
+        await rig.pause(0.3)
+        let stopped = link.timestamp
+        await rig.pause(0.3)
+        #expect(link.timestamp == stopped, "no frame after the teardown: \(stopped) -> \(link.timestamp)")
+    }
 }
 }
