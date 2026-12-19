@@ -92,25 +92,27 @@ let yamlCoreHandlers: [String: YamlHandler] = [
     world.seeds[key] = args["value"] ?? NSNull()
 }
 
-/// What a CEP does when its campaign fires.
 /// A reels campaign with a floating entry is a floater too: its window reads the device box from the app's window, which on a
-/// larger simulator is not the 390 pt test window (the close misses the window's touches). `YamlWorld.mount` pins the geometry
-/// for pip and floaterStory campaigns only, so pin it here, the same way, before the entry is shown.
-@MainActor private func pinFloatingReelsGeometry(_ world: YamlWorld) {
-    guard activeFloaterWindowGeometryOverride == nil, let window = world.window else { return }
+/// larger simulator is not the 390 pt test window (its close lands outside the window and misses the touch). `YamlWorld.mount`
+/// pins the geometry for pip and floaterStory campaigns only, so pin it here, the same way, before the entry is shown. A test
+/// that also serves a nudge keeps the geometry it was written against (r06 taps through a nudge's backdrop at the floater's
+/// unpinned place).
+@MainActor private func pinFloatingReelsGeometry(_ world: YamlWorld, campaignKey: String?) {
+    guard activeFloaterWindowGeometryOverride == nil, let window = world.window, let campaignKey else { return }
+    func template(_ campaign: [String: Any]) -> String? { (campaign["templateConfig"] as? [String: Any])?["templateType"] as? String }
     let floatingReels = world.campaigns.contains { campaign in
-        let config = campaign["templateConfig"] as? [String: Any]
-        return config?["templateType"] as? String == "reels"
-            && (config?["entry"] as? [String: Any])?["kind"] as? String == "floating"
+        guard campaign["campaignKey"] as? String == campaignKey, template(campaign) == "reels" else { return false }
+        return ((campaign["templateConfig"] as? [String: Any])?["entry"] as? [String: Any])?["kind"] as? String == "floating"
     }
-    guard floatingReels else { return }
+    guard floatingReels, !world.campaigns.contains(where: { template($0) == "nudge" }) else { return }
     let insets = world.onTablet ? UIEdgeInsets(top: 24, left: 0, bottom: 20, right: 0) : ViewImageConfig.engageGolden.safeArea
     activeFloaterWindowGeometryOverride = (
         window.bounds, EdgeInsets(top: insets.top, leading: insets.left, bottom: insets.bottom, trailing: insets.right))
 }
 
+/// What a CEP does when its campaign fires.
 @MainActor private func triggerCep(_ world: YamlWorld, _ args: [String: Any]) async throws {
-    pinFloatingReelsGeometry(world)
+    pinFloatingReelsGeometry(world, campaignKey: args["campaignKey"] as? String)
     try fireTrigger(world, args)
     if SDKInstance.shared.floaterOrchestrator.awaitingMedia {
         let deadline = Date().addingTimeInterval(0.3)
