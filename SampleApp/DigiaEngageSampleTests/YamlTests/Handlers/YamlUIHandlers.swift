@@ -484,6 +484,14 @@ let yamlUiHandlers: [String: YamlHandler] = [
         // Content with no id or text (a full-screen story viewer): the finger
         // lands at the point, like tapOn's.
         let start = try pointOnScreen(point, in: window)
+        // A reels player that has just opened is hit by its root hosting view alone until its pager is laid out and mounted:
+        // a drag that goes down then reaches no pager (about one run in two on the 404 fixtures). A person cannot touch that
+        // early; wait, bounded, until the point reaches something inside the player.
+        let reelsRoot = { (view: UIView?) in view.map { String(describing: type(of: $0)).contains("ReelsPlayerLayerContent") } ?? false }
+        let deadline = Date().addingTimeInterval(3)
+        while reelsRoot(window.hitTest(start, with: nil)), Date() < deadline {
+            ComponentTestHost.drainRunLoop(for: 0.05)
+        }
         try TouchSynthesizer.drag(from: start, by: translation, in: window, duration: duration)
         // `settle: false` leaves animations running: a story viewer's progress
         // never idles, so settling after a swipe on it would fast-forward it.
