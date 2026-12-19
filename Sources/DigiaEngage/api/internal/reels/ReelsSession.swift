@@ -59,6 +59,9 @@ final class ReelsSession: ObservableObject {
     let count: Int
     private let config: ReelsPlayerConfig
     private let last: Int
+    private var loopEnds = 0
+    /// The person swiped or the player advanced in this showing: the swipe hint (D23) is over (``reelsPeekDue``).
+    private(set) var moved = false
 
     /// The settled reel on screen.
     @Published private(set) var index: Int
@@ -90,6 +93,7 @@ final class ReelsSession: ObservableObject {
         let next = min(max(page, 0), last)
         guard next != index else { return false }
         index = next
+        moved = true
         return true
     }
 
@@ -110,6 +114,21 @@ final class ReelsSession: ObservableObject {
 
     /// Whether the reel at `page` replays itself at its end: `loop`, or the last reel under `advance`.
     func loops(_ page: Int) -> Bool { config.endBehavior == .loop || page >= last }
+
+    /// Whether the campaign's reels loop (`endBehavior: loop`), the only one with a swipe hint (D23).
+    var loopsAtEnd: Bool { config.endBehavior == .loop }
+
+    /// Whether a next reel follows the settled one.
+    var hasNext: Bool { index < last }
+
+    /// The person began a drag: the swipe hint is over for this showing, as after a swipe (D23).
+    func noteDragged() { moved = true }
+
+    /// The settled reel finished a loop. True for the showing's first one only, the one a swipe hint may follow (D23).
+    func loopEnded() -> Bool {
+        loopEnds += 1
+        return loopEnds == 1
+    }
 
     /// The reel at `page` reached its end (only a reel that does not loop reports it). Under `advance` the settled
     /// reel moves on to the next; a failed reel never does, and a reel that is not on screen is ignored.

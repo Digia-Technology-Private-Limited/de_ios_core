@@ -252,3 +252,60 @@ struct ReelsScrubTracker {
         lastSeekAtMs = nil
     }
 }
+
+// MARK: Swipe hint for loop reels (D23)
+
+/// How far the page peeks up, as a fraction of its height (the top of the next reel shows). Shared by contract with Android.
+let reelsPeekFraction: CGFloat = 0.13
+/// The peek slides out (ease-out) and back (ease-in-out) in these seconds: 600 ms in all. Shared by contract with Android.
+let reelsPeekOutDuration: TimeInterval = 0.3
+let reelsPeekBackDuration: TimeInterval = 0.3
+/// The Reduce Motion chevron fades in and out over this long (seconds).
+let reelsPeekChevronDuration: TimeInterval = 0.6
+/// What the chevron says to a screen reader.
+let reelsPeekChevronLabel = "Swipe up for the next reel"
+
+/// How the swipe hint shows: the page slides up and back, or (Reduce Motion) a chevron fades in and out.
+enum ReelsPeek: Equatable {
+    case slide
+    case chevron
+}
+
+/// Whether the swipe hint shows now (D23), checked at the moment a loop reel finishes a loop: never queued, so a loop interrupted by a
+/// pause or a hold gives no hint later. Pure, so every skip is a test.
+/// - `loopsAtEnd`: the campaign's `endBehavior` is `loop` (an `advance` campaign has no hint).
+/// - `hasNext`, `nextReady`: a reel follows, and it has a frame to show (a neighbour the pool took has none: no peek, never a blank).
+/// - `firstLoop`: this is the showing's first loop end. `moved`: the person swiped or the player advanced in this showing.
+/// - `playing`: the page plays (it is the settled, uncovered page of an active slot, not paused, held or scrubbed, the app in front).
+/// - `atRest`: the pager rests on the page (no drag, fling, slide or layout in flight).
+func reelsPeekDue(
+    loopsAtEnd: Bool, hasNext: Bool, nextReady: Bool, firstLoop: Bool, moved: Bool, playing: Bool, atRest: Bool, reduceMotion: Bool
+) -> ReelsPeek? {
+    guard loopsAtEnd, hasNext, nextReady, firstLoop, !moved, playing, atRest else { return nil }
+    return reduceMotion ? .chevron : .slide
+}
+
+/// Reads a video's wrap from its polled playhead: the playhead leaves the end and restarts with no seek between (the rule of
+/// ``ReelsShowingStats``: a restart from the middle, or a scrub back, is no loop). The reel's own seeks are told with ``seeked()``.
+struct ReelsLoopWatch {
+    private var last: Int64?
+    private var seekPending = false
+
+    mutating func seeked() { seekPending = true }
+
+    /// Forgets the playhead (another page is being watched).
+    mutating func reset() {
+        last = nil
+        seekPending = false
+    }
+
+    /// True when this read is the playhead wrapping from the end of a reel `durationMs` long.
+    mutating func wrapped(positionMs: Int64, durationMs: Int64?) -> Bool {
+        defer {
+            seekPending = false
+            last = positionMs
+        }
+        guard !seekPending, let length = durationMs, length > 0, let last else { return false }
+        return last - positionMs >= length / 2 && last >= length - reelsLoopEndToleranceMs
+    }
+}

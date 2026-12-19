@@ -67,6 +67,13 @@ final class ReelsPlayerModel: ObservableObject {
     private var muteWatch: AnyCancellable?
     /// D21 telemetry: one `neighbour_ready_at_swipe` line per swipe the person dragged that changes page (video landings, playback allowed).
     private let readiness: ReelsNeighbourReadyTracker
+    /// D23: the pages that play now (what each page reports), the settled page's playhead wrap and what the pager says and shows.
+    private var playingPages: Set<Int> = []
+    private var loopWatch = ReelsLoopWatch()
+    private var loopWatchPage: Int?
+    /// The pager's side of the swipe hint: whether it rests and moves for Reduce Motion (read when a loop ends), and how it shows.
+    var peekSurface: () -> (atRest: Bool, reduceMotion: Bool) = { (true, false) }
+    var showPeek: (ReelsPeek) -> Void = { _ in }
     private let deviceClassName = reelsDeviceClassName(deviceClassFor(physicalMemoryBytes: ProcessInfo.processInfo.physicalMemory))
 
     private struct DriveKey: Equatable {
@@ -223,6 +230,7 @@ final class ReelsPlayerModel: ObservableObject {
 
     /// The person's drag began: the clock of the swipe's drag start. A move the player asks for does not start it.
     func pagerMoveStarted() {
+        session.noteDragged()
         readiness.onMoveStart()
     }
 
@@ -288,7 +296,12 @@ final class ReelsPlayerModel: ObservableObject {
                 }
                 if page == session.index { drive() }
             },
-            onEnded: { [weak self] in self?.session.reelEnded(page) },
+            onEnded: { [weak self] in
+                guard let self else { return }
+                session.reelEnded(page)
+                // An image under `loop` reaches its duration and stays: its first loop (D23).
+                if reels.indices.contains(page), reels[page].isImage { loopEnded(page) }
+            },
             onFailed: { [weak self] _ in
                 guard let self else { return }
                 session.reelFailed(page)
@@ -303,16 +316,47 @@ final class ReelsPlayerModel: ObservableObject {
                     // is kept with the others' (they are written at their leave), which the entry owns.
                     if slotMemory != nil { session.remember(page, positionMs: position, durationMs: duration) }
                 }
+                if reels.indices.contains(page), !reels[page].isImage { watchLoop(page, position, duration) }
                 host.onProgress(page, position, duration)
                 observer?.onProgress(page, positionMs: position, durationMs: duration)
             },
             onHandedOverJoined: { [weak self] in self?.handoverJoined() },
-            onPlayingChanged: { [weak self] playing in self?.observer?.onPlayingChanged(page, playing: playing) },
-            onSeek: { [weak self] in self?.observer?.onSeek(page) },
+            onPlayingChanged: { [weak self] playing in
+                guard let self else { return }
+                if playing { playingPages.insert(page) } else { playingPages.remove(page) }
+                observer?.onPlayingChanged(page, playing: playing)
+            },
+            onSeek: { [weak self] in
+                guard let self else { return }
+                if loopWatchPage == page { loopWatch.seeked() }
+                observer?.onSeek(page)
+            },
             onLeaving: { [weak self] position, duration in
                 guard let self, reels.indices.contains(page) else { return }
                 session.remember(page, positionMs: position, durationMs: duration)
             })
+    }
+
+    /// A video's playhead was read: a wrap from its end is its loop (D23).
+    private func watchLoop(_ page: Int, _ position: Int64, _ duration: Int64?) {
+        if loopWatchPage != page {
+            loopWatch.reset()
+            loopWatchPage = page
+        }
+        if loopWatch.wrapped(positionMs: position, durationMs: duration) { loopEnded(page) }
+    }
+
+    /// The reel at `page` finished a loop. The swipe hint (D23) is decided here and now: the first loop of the showing, never
+    /// queued for a later one. It is not a page change: nothing of the session, the plan or the analytics is touched.
+    private func loopEnded(_ page: Int) {
+        guard page == session.index, session.loopsAtEnd, session.loopEnded() else { return }
+        let next = page + 1
+        let surface = peekSurface()
+        guard let peek = reelsPeekDue(
+            loopsAtEnd: true, hasNext: session.hasNext, nextReady: state.firstFrames.contains(next), firstLoop: true,
+            moved: session.moved, playing: playingPages.contains(page), atRest: surface.atRest, reduceMotion: surface.reduceMotion)
+        else { return }
+        showPeek(peek)
     }
 
     /// The handed-over page joined its player: told once to the host (the surface lets the tile's hold go).

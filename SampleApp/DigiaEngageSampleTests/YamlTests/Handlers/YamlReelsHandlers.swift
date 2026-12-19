@@ -412,7 +412,11 @@ private func matchesWanted(_ got: Any, _ want: Any?) -> Bool {
             expected: "at least one of open, index, count, failed, seekBar, image, muteControl, fit, playing, muted, positionPercent")
     }
     let wantOpen = args["open"] as? Bool
-    try await world.reelsPoll { checkFullScreen(world, args, wantOpen: wantOpen) }
+    // D23: the swipe hint is a watch over time, so it runs first (as the contract says); the other keys then check as usual.
+    var rest = args
+    if let peek = rest.removeValue(forKey: "peek") as? [String: Any] { try await watchPeek(world, peek) }
+    if rest.isEmpty { return }
+    try await world.reelsPoll { checkFullScreen(world, rest, wantOpen: wantOpen) }
     // The session follows the pager a few frames after it rests: when the page is a new one, give it that time (three slices
     // of 100 ms), so what the visit just started or ended is on its way before the next step reads it.
     let driver = YamlReelsDriver.shared
@@ -441,6 +445,85 @@ private func matchesWanted(_ got: Any, _ want: Any?) -> Bool {
     }
     // What the visit sent goes to the analytics queue off the main thread: let it land.
     await world.settle()
+}
+
+/// `peek` (D23, commands-reels.yaml): watches the full-screen pager frame by frame for `withinMs` and judges the swipe hint. The offset is read
+/// as drawn (the presentation layer: the hint is a property animator). The window is real milliseconds; before the hint starts the test's
+/// clock is moved in steps (the picture's timer follows it), while the hint itself runs in real time. Peaks are in pages.
+@MainActor private func watchPeek(_ world: YamlWorld, _ spec: [String: Any]) async throws {
+    guard let pager = fullScreenPager(world), pager.bounds.height > 0 else {
+        throw world.reelsFail("peek: no pager found in the player", expected: "a reels pager on screen", actual: "none")
+    }
+    // The simulator of the automation runs with Reduce Motion on, which shows the chevron instead of the slide: the watch pins the setting
+    // off for its own window, as a phone with it off is (the chevron is pinned in ReelsPeekHostedTests).
+    let normal = ReelsPagerViewController.reduceMotion
+    ReelsPagerViewController.reduceMotion = { false }
+    defer { ReelsPagerViewController.reduceMotion = normal }
+    // The world runs with UIKit animations off (they would end at once): the hint is an animation, so the watch turns them on for its window.
+    let animating = UIView.areAnimationsEnabled
+    UIView.setAnimationsEnabled(true)
+    defer { UIView.setAnimationsEnabled(animating) }
+    let height = pager.bounds.height
+    let startPage = (pager.contentOffset.y / height).rounded()
+    let rest = startPage * height
+    func drawn() -> CGFloat { pager.layer.presentation()?.bounds.origin.y ?? pager.contentOffset.y }
+    let within = Double((spec["withinMs"] as? NSNumber)?.intValue ?? 4000) / 1000
+    let deadline = Date().addingTimeInterval(within)
+    if spec["none"] as? Bool == true {
+        var farthest: CGFloat = 0
+        while Date() < deadline {
+            farthest = max(farthest, abs(drawn() - rest))
+            try? await Task.sleep(nanoseconds: 8_000_000)
+        }
+        if farthest > 0.5 {
+            throw world.reelsFail(
+                "peek: the pager moved", expected: "no movement in \(Int(within * 1000)) ms", actual: String(format: "%.3f of a page", farthest / height))
+        }
+        return
+    }
+    let atLeast = (spec["peakAtLeast"] as? NSNumber)?.doubleValue ?? 0.05
+    let atMost = (spec["peakAtMost"] as? NSNumber)?.doubleValue ?? 0.2
+    // A sampler of its own, so no frame is lost while the test's clock is being moved.
+    final class Watch { var samples: [CGFloat] = []; var left = false; var back = false; var stop = false }
+    let watch = Watch()
+    let sampler = Task { @MainActor in
+        while !watch.stop {
+            let offset = abs(drawn() - rest)
+            if offset > 0.5 { watch.left = true }
+            if watch.left {
+                if offset <= 0.5 { watch.back = true } else if !watch.back { watch.samples.append(offset) }
+            }
+            try? await Task.sleep(nanoseconds: 8_000_000)
+        }
+    }
+    while Date() < deadline, !watch.back {
+        if watch.left {
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        } else {
+            // Waiting for the first loop: the picture's timer runs on the test's clock, which moves with the frames (the animators of the
+            // hint, once it starts, run in real time and are only watched).
+            await world.reelsAdvance(ms: 100)
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+    }
+    watch.stop = true
+    await sampler.value
+    let (samples, left, back) = (watch.samples, watch.left, watch.back)
+    let peak = samples.max() ?? 0
+    let between = samples.filter { $0 > 2 && $0 < peak - 2 }.count
+    guard left else {
+        throw world.reelsFail("peek: the pager never left its page", expected: "a peek in \(Int(within * 1000)) ms", actual: "no movement")
+    }
+    let pages = Double(peak / height)
+    if pages < atLeast || pages > atMost {
+        throw world.reelsFail("peek: the peak is out of bounds", expected: "\(atLeast) to \(atMost) of a page", actual: String(format: "%.3f", pages))
+    }
+    if between < 1 {
+        throw world.reelsFail("peek: the offset did not pass through intermediate values", expected: "at least one frame between rest and peak", actual: "\(between)")
+    }
+    if !back || abs(drawn() - rest) > 0.5 {
+        throw world.reelsFail("peek: the page did not come back to rest on its page", expected: "offset back at page \(Int(startPage))", actual: "\(drawn() / height) pages")
+    }
 }
 
 @MainActor private func checkFullScreen(_ world: YamlWorld, _ args: [String: Any], wantOpen: Bool?) -> YamlTestFailure? {
