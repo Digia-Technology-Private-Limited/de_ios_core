@@ -430,12 +430,12 @@ private func matchesWanted(_ got: Any, _ want: Any?) -> Bool {
     }
     let timescale: CMTimeScale = 600
     for entry in found {
-        entry.player.seek(to: CMTime(seconds: entry.durationS - 0.6, preferredTimescale: timescale), toleranceBefore: .zero, toleranceAfter: .zero)
+        entry.player.seek(to: CMTime(seconds: entry.durationS - 0.6, preferredTimescale: timescale), toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: { _ in })
     }
     // The page's poll runs in real time: give it its turns, and the test's clock the same time.
     try? await Task.sleep(nanoseconds: 300_000_000)
     await world.reelsAdvance(ms: 300)
-    for entry in found { entry.player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) }
+    for entry in found { entry.player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: { _ in }) }
     await world.settle()
 }
 
