@@ -44,6 +44,8 @@ final class ReelsInlineHostedRig {
     let harness: SdkHarness
     let folder: URL
     let style: String
+    /// The Reduce Motion reader the rig replaced, put back by ``tearDown()`` (D24-r1-19): the seam is global.
+    private let previousReduceMotion = ReelsPagerViewController.reduceMotion
     var sdk: SDKInstance { harness.sdk }
     var surface: ReelsSurface { sdk.reelsSurface }
     var pool: VideoPlayerPool { MediaServices.current.videoPool }
@@ -226,6 +228,7 @@ final class ReelsInlineHostedRig {
     }
 
     func tearDown() {
+        ReelsPagerViewController.reduceMotion = previousReduceMotion
         harness.tearDown()
         try? FileManager.default.removeItem(at: folder)
         TouchSynthesizer.drainRunLoop(for: 0.2)

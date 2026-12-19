@@ -21,6 +21,8 @@ final class ReelsHostedRig {
     var pageEvents: [(page: Int, shown: Bool, moving: Bool)] = []
     let urls: [String]
     let folder: URL
+    /// The Reduce Motion reader the rig replaced, put back by ``tearDown()`` (D24-r1-19): the seam is global.
+    private let previousReduceMotion = ReelsPagerViewController.reduceMotion
     /// The page the session is on (the last `onVisit`; the first reel before any), for a test that has no observer of its own.
     private final class VisitLog: ReelsPlayerObserver {
         var page = 0
@@ -105,6 +107,7 @@ final class ReelsHostedRig {
     }
 
     func tearDown() {
+        ReelsPagerViewController.reduceMotion = previousReduceMotion
         window.rootViewController = nil
         window.isHidden = true
         try? FileManager.default.removeItem(at: folder)
