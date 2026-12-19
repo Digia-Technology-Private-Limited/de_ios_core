@@ -286,7 +286,9 @@ func reelsPeekDue(
 }
 
 /// Reads a video's wrap from its polled playhead: the playhead leaves the end and restarts with no seek between (the rule of
-/// ``ReelsShowingStats``: a restart from the middle, or a scrub back, is no loop). The reel's own seeks are told with ``seeked()``.
+/// ``ReelsShowingStats``, with the wider window of Android's `reelWrappedForHint`: the last read is within ``reelsLoopEndToleranceMs`` of the end
+/// or the last tenth of the video, whichever is wider, so a file that ends before its metadata or a delayed poll still wraps; a restart from the middle,
+/// or a scrub back, is no loop). The reel's own seeks are told with ``seeked()``.
 struct ReelsLoopWatch {
     private var last: Int64?
     private var seekPending = false
@@ -306,6 +308,6 @@ struct ReelsLoopWatch {
             last = positionMs
         }
         guard !seekPending, let length = durationMs, length > 0, let last else { return false }
-        return last - positionMs >= length / 2 && last >= length - reelsLoopEndToleranceMs
+        return last - positionMs >= length / 2 && last >= min(length - reelsLoopEndToleranceMs, length * 9 / 10)
     }
 }

@@ -97,6 +97,15 @@ struct ReelsPeekTests {
         #expect(!w2)
         let w3 = watch.wrapped(positionMs: 100, durationMs: 4_000)
         #expect(w3)
+        // The last read may be up to a tenth of the video short of its end (a file that ends before its metadata, a delayed poll).
+        var tenth = ReelsLoopWatch()
+        _ = tenth.wrapped(positionMs: 3_650, durationMs: 4_000)
+        let w8 = tenth.wrapped(positionMs: 0, durationMs: 4_000)
+        #expect(w8)
+        var farther = ReelsLoopWatch()
+        _ = farther.wrapped(positionMs: 3_500, durationMs: 4_000)
+        let w9 = farther.wrapped(positionMs: 0, durationMs: 4_000)
+        #expect(!w9)
         // From the middle back to the start: no loop.
         var middle = ReelsLoopWatch()
         _ = middle.wrapped(positionMs: 2_500, durationMs: 4_000)

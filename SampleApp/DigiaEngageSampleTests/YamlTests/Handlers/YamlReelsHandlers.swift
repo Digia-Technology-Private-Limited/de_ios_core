@@ -12,6 +12,7 @@ import UIKit
 let yamlReelsHandlers: [String: YamlHandler] = [
     "assertReelsPlayer": assertReelsPlayer,
     "assertReelsPreview": assertReelsPreview,
+    "wrapReelVideo": wrapReelVideo,
     "dragSeekBar": dragSeekBar,
     "assertVideoRequests": assertVideoRequests,
     "assertImpressions": assertImpressions,
@@ -400,6 +401,42 @@ private func elementIds(_ canvas: CampaignCanvas?) -> Set<String> {
 private func matchesWanted(_ got: Any, _ want: Any?) -> Bool {
     if let matcher = YamlMatch.valueMatcher(want) { return YamlMatch.matchValue(matcher, got, present: true) }
     return YamlMatch.matches(got, want)
+}
+
+// MARK: - wrapReelVideo
+
+/// `wrapReelVideo` (D23, commands-reels.yaml): the harness's fake players keep a frozen playhead, so a looping reel video never wraps by itself.
+/// Every video playing in the window (the full-screen player's page or a slot's) is put 600 ms before its end (a seek into the last half second
+/// would be the end of the item, which the engine's loop restarts at once, before any poll read the end), the page's playhead poll gets 300 ms
+/// to read it there, then it restarts at 0, as a real player's repeat does. Fails when no video plays, or the full-screen player does not loop.
+@MainActor private func wrapReelVideo(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    if let showing = SDKInstance.shared.reelsSurface.player, showing.config.player.endBehavior != .loop {
+        throw world.reelsFail("wrapReelVideo: the reels player does not loop", expected: "endBehavior loop", actual: "advance")
+    }
+    func playing() -> [(player: AVPlayer, durationS: Double)] {
+        guard let window = world.window else { return [] }
+        return views(under: window).compactMap { view in
+            guard let layer = view.layer as? AVPlayerLayer ?? view.layer.sublayers?.compactMap({ $0 as? AVPlayerLayer }).first,
+                  let player = layer.player, player.timeControlStatus == .playing,
+                  let seconds = player.currentItem?.duration.seconds, seconds.isFinite, seconds > 1
+            else { return nil }
+            return (player, seconds)
+        }
+    }
+    let found = playing()
+    guard !found.isEmpty else {
+        throw world.reelsFail("wrapReelVideo: no looping reel video plays", expected: "a playing reel video", actual: "none")
+    }
+    let timescale: CMTimeScale = 600
+    for entry in found {
+        entry.player.seek(to: CMTime(seconds: entry.durationS - 0.6, preferredTimescale: timescale), toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+    // The page's poll runs in real time: give it its turns, and the test's clock the same time.
+    try? await Task.sleep(nanoseconds: 300_000_000)
+    await world.reelsAdvance(ms: 300)
+    for entry in found { entry.player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) }
+    await world.settle()
 }
 
 // MARK: - assertReelsPlayer
