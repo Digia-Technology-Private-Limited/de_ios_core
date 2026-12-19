@@ -457,7 +457,11 @@ struct StoryViewer<Chrome: View>: View {
     /// The story layer's own cover signal (see `StoryLayerCover`); true outside a layer.
     @Environment(\.storyPlaybackAllowed) private var layerPlaybackAllowed
 
-    init(entry: StoryViewerEntry, @ViewBuilder chrome: @escaping (StoryViewerContext) -> Chrome) {
+    /// Keeps the screen awake while the viewer is shown (D24 6).
+    private let awake: ScreenAwake
+
+    init(entry: StoryViewerEntry, awake: ScreenAwake = .shared, @ViewBuilder chrome: @escaping (StoryViewerContext) -> Chrome) {
+        self.awake = awake
         self.entry = entry
         self.chrome = chrome
         let session = StoryViewerSession(
@@ -566,6 +570,7 @@ struct StoryViewer<Chrome: View>: View {
         }
         .onChange(of: holding) { held = $0 }
         .onChange(of: foreground) { session.setForeground($0) }
+        .keepsScreenAwake(awake: awake)
         .onAppear {
             session.setForeground(foreground)
             pageShown(session.currentIndex)
