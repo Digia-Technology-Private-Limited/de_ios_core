@@ -45,12 +45,18 @@ final class YamlReelsDriver {
     var seenPage: Int?
     /// Where the host's scroll was when the last `assertHostScroll` step passed.
     var hostOffset: CGFloat?
+    /// `wrapReelVideo` turned UIKit animations on for the swipe hint that follows (the value to give back after the `peek` watch).
+    var animationsBeforeWrap: Bool?
+    /// The window's layer speed `wrapReelVideo` replaced (the world runs some windows at 100 times, which would end the 600 ms hint in 6 ms).
+    var layerSpeedBeforeWrap: Float?
 
     /// A new test file: a reels file boots on an unmetered link, any other keeps the process's network.
     func begin(yamlDir: URL) {
         link.set(metered: false)
         seenPage = nil
         hostOffset = nil
+        animationsBeforeWrap = nil
+        layerSpeedBeforeWrap = nil
         yamlReelsLinkOverride = yamlDir.lastPathComponent == "reels" ? link : nil
     }
 
@@ -435,8 +441,13 @@ private func matchesWanted(_ got: Any, _ want: Any?) -> Bool {
     // The page's poll runs in real time: give it its turns, and the test's clock the same time.
     try? await Task.sleep(nanoseconds: 300_000_000)
     await world.reelsAdvance(ms: 300)
+    // The hint that the wrap starts is an animation: animations stay on until the `peek` watch that follows has seen it.
+    let driver = YamlReelsDriver.shared
+    if driver.animationsBeforeWrap == nil { driver.animationsBeforeWrap = UIView.areAnimationsEnabled }
+    if driver.layerSpeedBeforeWrap == nil { driver.layerSpeedBeforeWrap = world.window?.layer.speed }
+    UIView.setAnimationsEnabled(true)
+    world.window?.layer.speed = 1
     for entry in found { entry.player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: { _ in }) }
-    await world.settle()
 }
 
 // MARK: - assertReelsPlayer
@@ -451,7 +462,7 @@ private func matchesWanted(_ got: Any, _ want: Any?) -> Bool {
     let wantOpen = args["open"] as? Bool
     // D23: the swipe hint is a watch over time, so it runs first (as the contract says); the other keys then check as usual.
     var rest = args
-    if let peek = rest.removeValue(forKey: "peek") as? [String: Any] { try await watchPeek(world, peek) }
+    if let peek = rest.removeValue(forKey: "peek") as? [String: Any] { try await watchPeek(world, peek, pager: fullScreenPager(world)) }
     if rest.isEmpty { return }
     try await world.reelsPoll { checkFullScreen(world, rest, wantOpen: wantOpen) }
     // The session follows the pager a few frames after it rests: when the page is a new one, give it that time (three slices
@@ -487,8 +498,8 @@ private func matchesWanted(_ got: Any, _ want: Any?) -> Bool {
 /// `peek` (D23, commands-reels.yaml): watches the full-screen pager frame by frame for `withinMs` and judges the swipe hint. The offset is read
 /// as drawn (the presentation layer: the hint is a property animator). The window is real milliseconds; before the hint starts the test's
 /// clock is moved in steps (the picture's timer follows it), while the hint itself runs in real time. Peaks are in pages.
-@MainActor private func watchPeek(_ world: YamlWorld, _ spec: [String: Any]) async throws {
-    guard let pager = fullScreenPager(world), pager.bounds.height > 0 else {
+@MainActor private func watchPeek(_ world: YamlWorld, _ spec: [String: Any], pager: UIScrollView?) async throws {
+    guard let pager, pager.bounds.height > 0 else {
         throw world.reelsFail("peek: no pager found in the player", expected: "a reels pager on screen", actual: "none")
     }
     // The simulator of the automation runs with Reduce Motion on, which shows the chevron instead of the slide: the watch pins the setting
@@ -497,9 +508,17 @@ private func matchesWanted(_ got: Any, _ want: Any?) -> Bool {
     ReelsPagerViewController.reduceMotion = { false }
     defer { ReelsPagerViewController.reduceMotion = normal }
     // The world runs with UIKit animations off (they would end at once): the hint is an animation, so the watch turns them on for its window.
-    let animating = UIView.areAnimationsEnabled
+    let driver = YamlReelsDriver.shared
+    let animating = driver.animationsBeforeWrap ?? UIView.areAnimationsEnabled
+    let layerSpeed = driver.layerSpeedBeforeWrap ?? world.window?.layer.speed ?? 1
+    driver.animationsBeforeWrap = nil
+    driver.layerSpeedBeforeWrap = nil
     UIView.setAnimationsEnabled(true)
-    defer { UIView.setAnimationsEnabled(animating) }
+    world.window?.layer.speed = 1
+    defer {
+        UIView.setAnimationsEnabled(animating)
+        world.window?.layer.speed = layerSpeed
+    }
     let height = pager.bounds.height
     let startPage = (pager.contentOffset.y / height).rounded()
     let rest = startPage * height
@@ -520,19 +539,22 @@ private func matchesWanted(_ got: Any, _ want: Any?) -> Bool {
     }
     let atLeast = (spec["peakAtLeast"] as? NSNumber)?.doubleValue ?? 0.05
     let atMost = (spec["peakAtMost"] as? NSNumber)?.doubleValue ?? 0.2
-    // A sampler of its own, so no frame is lost while the test's clock is being moved.
-    final class Watch { var samples: [CGFloat] = []; var left = false; var back = false; var stop = false }
-    let watch = Watch()
-    let sampler = Task { @MainActor in
-        while !watch.stop {
-            let offset = abs(drawn() - rest)
-            if offset > 0.5 { watch.left = true }
-            if watch.left {
-                if offset <= 0.5 { watch.back = true } else if !watch.back { watch.samples.append(offset) }
-            }
-            try? await Task.sleep(nanoseconds: 8_000_000)
+    // A sampler on the display link, so every frame drawn is read, whatever the test's clock is doing.
+    final class Watch: NSObject {
+        var samples: [CGFloat] = []
+        var left = false
+        var back = false
+        var read: () -> CGFloat = { 0 }
+        @objc func frame() {
+            let offset = read()
+            if offset > 0.5 { left = true }
+            if left { if offset <= 0.5 { back = true } else if !back { samples.append(offset) } }
         }
     }
+    let watch = Watch()
+    watch.read = { abs(drawn() - rest) }
+    let link = CADisplayLink(target: watch, selector: #selector(Watch.frame))
+    link.add(to: .main, forMode: .common)
     while Date() < deadline, !watch.back {
         if watch.left {
             try? await Task.sleep(nanoseconds: 20_000_000)
@@ -543,8 +565,7 @@ private func matchesWanted(_ got: Any, _ want: Any?) -> Bool {
             try? await Task.sleep(nanoseconds: 20_000_000)
         }
     }
-    watch.stop = true
-    await sampler.value
+    link.invalidate()
     let (samples, left, back) = (watch.samples, watch.left, watch.back)
     let peak = samples.max() ?? 0
     let between = samples.filter { $0 > 2 && $0 < peak - 2 }.count
@@ -647,7 +668,11 @@ private func matchesWanted(_ got: Any, _ want: Any?) -> Bool {
     guard world.mounts.slotMounted(key) else {
         throw world.reelsFail("no slot \"\(key)\" is mounted", expected: "a mountSlot before this step")
     }
-    try await world.reelsPoll { checkSlot(world, key, args) }
+    // D23: the slot's swipe hint is watched first, on the slot's own pager; the other keys then check as usual.
+    var rest = args
+    if let peek = rest.removeValue(forKey: "peek") as? [String: Any] { try await watchPeek(world, peek, pager: slotPager(world, key)) }
+    if rest.keys.allSatisfy({ $0 == "key" }) { return }
+    try await world.reelsPoll { checkSlot(world, key, rest) }
 }
 
 private let slotPlayerKeys: Set<String> = [
