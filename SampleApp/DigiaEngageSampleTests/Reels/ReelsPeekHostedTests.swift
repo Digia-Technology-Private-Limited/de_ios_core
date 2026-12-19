@@ -140,18 +140,69 @@ struct ReelsPeekHostedTests {
         let controller = try #require(pagerController(rig))
         let height = pager.bounds.height
         let player = try #require(rig.player(2))
+        // The video layer itself, as the window sees it: it must be drawn higher at the peak, not only the pager's offset.
+        func videoTop() -> CGFloat? { rig.layer(of: 2).map { $0.convert($0.bounds, to: rig.window.layer).minY } }
+        let restTop = try #require(videoTop())
+        var videoShift: CGFloat = 0
         player.seek(toMillis: (player.durationMs ?? 0) - 1_500)
         var peak: CGFloat = 0
         let end = Date().addingTimeInterval(8)
         while Date() < end {
             let drawn = drawnOffset(pager) - 2 * height
             peak = max(peak, drawn)
+            if let top = videoTop() { videoShift = max(videoShift, restTop - top) }
             if peak > 5, drawn < 0.5 { break }
             try? await Task.sleep(nanoseconds: 16_000_000)
         }
         #expect(peak > height * 0.10 && peak < height * 0.16, "peeked about 13 % from reel 2: \(peak / height)")
         #expect(abs(pager.contentOffset.y - 2 * height) < 0.5, "back on reel 2")
+        #expect(videoShift > height * 0.10, "the video layer is drawn higher by the peek: \(videoShift / height)")
         #expect(controller.model.session.index == 2)
+    }
+
+    /// The mean absolute difference (0...255) between the top `rows` pixel rows of two renders of the same window.
+    private func topRowsDifference(_ a: UIImage, _ b: UIImage, rows: Int) -> Double {
+        func bytes(_ image: UIImage) -> (data: [UInt8], width: Int)? {
+            guard let cg = image.cgImage else { return nil }
+            let width = cg.width
+            var data = [UInt8](repeating: 0, count: width * rows * 4)
+            guard let context = CGContext(
+                data: &data, width: width, height: rows, bitsPerComponent: 8, bytesPerRow: width * 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { return nil }
+            // Draws the image so that its top rows land in the buffer.
+            context.draw(cg, in: CGRect(x: 0, y: rows - cg.height, width: width, height: cg.height))
+            return (data, width)
+        }
+        guard let x = bytes(a), let y = bytes(b), x.data.count == y.data.count, !x.data.isEmpty else { return 0 }
+        var total = 0
+        for index in 0 ..< x.data.count { total += abs(Int(x.data[index]) - Int(y.data[index])) }
+        return Double(total) / Double(x.data.count)
+    }
+
+    // Fails if the pager's offset moves but nothing the person sees does (the pixels at the top of the window are those of the resting page,
+    // although the cells are logged moving): the render at the peak must differ from the resting render.
+    @Test("what is drawn moves with the peek, not only the pager's offset")
+    func drawnPixelsMove() async throws {
+        let rig = try ReelsHostedRig(
+            count: 0, reels: [try image("a", sec: 5), try image("b", sec: 5), try image("c", sec: 2), try image("d", sec: 5), try image("e", sec: 5)],
+            startIndex: 2)
+        defer { rig.tearDown() }
+        try #require(await rig.wait { rig.progress.contains { $0.page == 2 } }, "reel 2 drew")
+        let pager = try #require(rig.pager)
+        let height = pager.bounds.height
+        await rig.pause(0.5)
+        let resting = rig.snapshot()
+        var best = 0.0
+        let end = Date().addingTimeInterval(5)
+        while Date() < end {
+            if drawnOffset(pager) - 2 * height > height * 0.08 {
+                best = max(best, topRowsDifference(resting, rig.snapshot(), rows: 120))
+                break
+            }
+            try? await Task.sleep(nanoseconds: 8_000_000)
+        }
+        #expect(best > 2, "the render at the peak differs from the resting render at the top: \(best)")
     }
 
     // Fails if the hint goes back to UIKit animators, which a host that turns animations off (or runs layers at another speed) ends at once:

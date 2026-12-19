@@ -1,3 +1,4 @@
+import AVFoundation
 import UIKit
 
 /// The pager's swipe hint (D23): the page slides up ``reelsPeekFraction`` of its height and back (``reelsPeekOutDuration`` ease-out,
@@ -108,7 +109,7 @@ final class ReelsPeekPlayer {
         collection.contentOffset = CGPoint(x: 0, y: offset)
         frames += 1
         if frames % 4 == 1 {
-            log.d("reels_peek_frame (n=\(frames), set=\(offset), readBackAfterSet=\(collection.contentOffset.y), beforeSet=\(before), \(ReelsPeekPlayer.pageFrames(collection)))")
+            log.d("reels_peek_frame (n=\(frames), drawnOffset=\(collection.layer.presentation()?.bounds.origin.y ?? -1), set=\(offset), readBackAfterSet=\(collection.contentOffset.y), beforeSet=\(before), \(ReelsPeekPlayer.pageFrames(collection)))")
         }
     }
 
@@ -123,12 +124,25 @@ final class ReelsPeekPlayer {
         return names.joined(separator: " > ")
     }
 
+    /// The first video layer under `layer`: where it is in the window (model and as drawn), whether it shows a frame, its opacity and whether
+    /// something above it in the cell clips it. "none" when the cell has no video layer.
+    private static func videoState(in layer: CALayer, window: UIWindow) -> String {
+        func find(_ node: CALayer) -> AVPlayerLayer? {
+            if let found = node as? AVPlayerLayer { return found }
+            return node.sublayers?.lazy.compactMap(find).first
+        }
+        guard let video = find(layer) else { return "none" }
+        let model = video.convert(video.bounds, to: window.layer).minY
+        let drawn = video.presentation().map { $0.convert($0.bounds, to: window.layer).minY }
+        return "y=\(Int(model)) drawnY=\(drawn.map { String(Int($0)) } ?? "nil") ready=\(video.isReadyForDisplay) opacity=\(video.opacity) hidden=\(video.isHidden) hasPlayer=\(video.player != nil)"
+    }
+
     /// Where the visible page cells are drawn, in window coordinates (what the person sees, not the scroll view's own offset).
     private static func pageFrames(_ collection: UICollectionView) -> String {
         let frames = collection.visibleCells.compactMap { cell -> String? in
             guard let window = collection.window else { return nil }
             let box = cell.convert(cell.bounds, to: window)
-            return "cell y=\(Int(box.minY)) h=\(Int(box.height)) hidden=\(cell.isHidden) alpha=\(cell.alpha)"
+            return "cell y=\(Int(box.minY)) h=\(Int(box.height)) hidden=\(cell.isHidden) alpha=\(cell.alpha) video=\(videoState(in: cell.layer, window: window))"
         }
         return "pages=[\(frames.joined(separator: "; "))]"
     }
