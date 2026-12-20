@@ -20,6 +20,9 @@ final class ReelsPlayerState: ObservableObject {
     /// Bumped when an audio interruption (a call) ended, while the pages are still held: the settled page claims the person's sound
     /// choice as its own before it plays again (D24 decision c).
     @Published fileprivate(set) var soundResume = 0
+    /// Bumped with it at the end of a call only: the settled page also plays as the person's own play. The return from a lock or the
+    /// background bumps ``soundResume`` alone: it keeps the engine's own check for other audio.
+    @Published fileprivate(set) var soundClaim = 0
     /// The device's safe area, measured by the player above the pager and handed to every page.
     @Published fileprivate(set) var safeInsets = EdgeInsets()
     /// Each page's first-frame state, reported by the page and read at every settle (not remembered from an event
@@ -129,7 +132,9 @@ final class ReelsPlayerModel: ObservableObject {
         if let handedOver { state.mounted = [handedOver] }
         // The sound the person chooses reaches the accumulators (the mute at the end of each visit).
         muteWatch = session.$muted.sink { [observer] muted in observer?.onMuted(muted) }
-        interruption = AudioInterruptionWatch(center: interruptionCenter) { [weak self] began in self?.audioInterruptionChanged(began) }
+        interruption = AudioInterruptionWatch(
+            center: interruptionCenter, onChange: { [weak self] began in self?.audioInterruptionChanged(began) },
+            onSuspensionEnd: { [weak self] in self?.suspensionEnded() })
     }
 
     deinit { resumeTask?.cancel() }
@@ -296,6 +301,7 @@ final class ReelsPlayerModel: ObservableObject {
             applyPlaybackGate()
         } else {
             guard audioInterrupted else { return }
+            state.soundClaim += 1
             state.soundResume += 1
             resumeTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: Self.interruptionResumeDelayNs)
@@ -305,6 +311,12 @@ final class ReelsPlayerModel: ObservableObject {
                 applyPlaybackGate()
             }
         }
+    }
+
+    /// The app came back from a lock or the background: the engine may have muted the playing video's player when the system suspended
+    /// the audio session. The session's sound goes back on it before the pages play; nothing else is claimed.
+    func suspensionEnded() {
+        state.soundResume += 1
     }
 
     /// How long the pages stay held after an interruption ended, so the settled page's claim lands before the player plays again.
@@ -421,7 +433,7 @@ final class ReelsPlayerModel: ObservableObject {
                 let before = session.muted
                 // An audio interruption (a call) is not another app's audio: the engine's mute of the playing video is not the person's
                 // choice and not the session's (D24 decision c). The pages are held for it and play on with the session's choice.
-                if audioInterrupted || interruption?.isInterrupted == true {
+                if audioInterrupted || interruption?.engineMuteIsTheSystems == true {
                     log.d("reels_muted_by_other (page=\(page), ignored: audio interruption, sessionMuted=\(before))")
                     return
                 }
@@ -520,7 +532,7 @@ final class ReelsPlayerModel: ObservableObject {
             releasesHeavy: !mounts && ReelsWindow.releasesHeavyContent(page, anchor: state.anchor),
             safeInsets: state.safeInsets, resumeHandedOver: page == handedOver && !handoverReported && host.handoverHeld(),
             resumesRemount: page == settled && state.started.contains(page),
-            resumeAtMs: page == settled && state.started.contains(page) ? playhead : nil, soundResume: state.soundResume,
+            resumeAtMs: page == settled && state.started.contains(page) ? playhead : nil, soundResume: state.soundResume, soundClaim: state.soundClaim,
             slotActive: !embedded || state.playbackAllowed)
     }
 }

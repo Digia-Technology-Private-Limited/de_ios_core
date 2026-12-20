@@ -53,7 +53,7 @@ struct StoryViewerForegroundHostedTests {
     // Fails if the viewer stops handing `foreground` to its session (`.onChange(of: foreground)`), or counts a hold as time
     // away (`foreground` reading `running`), or counts the app in the background or a cover over the viewer: a page's `watch_ms`
     // is the time the viewer was in front of the person, the finger held on it included.
-    @Test("a hold counts toward watch_ms; the app in the background and a cover over the viewer do not", arguments: ["hold", "background", "call", "shade", "cover"])
+    @Test("a hold counts toward watch_ms; the app in the background and a cover over the viewer do not", arguments: ["hold", "background", "lock", "call", "shade", "cover"])
     func foregroundTime(how: String) async throws {
         let clock = Clock()
         StoryPageTimer.uptimeForTesting = { clock.now }
@@ -76,6 +76,20 @@ struct StoryViewerForegroundHostedTests {
             clock.now = 8
             NotificationCenter.default.post(name: UIApplication.willEnterForegroundNotification, object: nil)
             NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        case "lock":
+            // A lock: background, with an audio interruption that began because the app was suspended and never ends.
+            NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+            NotificationCenter.default.post(
+                name: AVAudioSession.interruptionNotification, object: nil,
+                userInfo: [
+                    AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue,
+                    AVAudioSessionInterruptionReasonKey: AVAudioSession.InterruptionReason.appWasSuspended.rawValue,
+                ])
+            TouchSynthesizer.drainRunLoop(for: 0.2)
+            clock.now = 8
+            NotificationCenter.default.post(name: UIApplication.willEnterForegroundNotification, object: nil)
+            NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+            try await Task.sleep(nanoseconds: 500_000_000)
         case "call":
             // An audio interruption holds the viewer like the background: no foreground time while the call lasts (D24 decision c).
             NotificationCenter.default.post(

@@ -102,7 +102,9 @@ final class StoryViewerSession: ObservableObject {
         self.foregroundSince = now
         self.currentIndex = clamped
         self.muted = startMuted
-        interruption = AudioInterruptionWatch(center: interruptionCenter) { [weak self] began in self?.audioInterruptionChanged(began) }
+        interruption = AudioInterruptionWatch(
+            center: interruptionCenter, onChange: { [weak self] began in self?.audioInterruptionChanged(began) },
+            onSuspensionEnd: { [weak self] in self?.soundResume += 1 })
     }
 
     deinit { resumeTask?.cancel() }
@@ -166,7 +168,7 @@ final class StoryViewerSession: ObservableObject {
     /// it replaces is still told, and that loss is not the viewer's.
     func pageMutedByOther(index: Int) {
         // The engine mutes the playing video when the audio session is interrupted: not the viewer's choice (D24 decision c).
-        guard index == currentIndex, !audioInterrupted, interruption?.isInterrupted != true else { return }
+        guard index == currentIndex, !audioInterrupted, interruption?.engineMuteIsTheSystems != true else { return }
         muted = true
     }
 
