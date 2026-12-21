@@ -417,12 +417,12 @@ struct ReelsRail: View {
 /// (D17) is an image tile for the same turn, which plays nothing and so has nothing to hand over.
 func reelRailItem(_ reel: Reel) -> StoryItemConfig {
     if let imageUrl = reel.imageUrl {
-        return StoryItemConfig(type: .image, url: imageUrl, duration: reelsRailTileMs)
+        return StoryItemConfig(type: .image, url: reelsMediaLink(imageUrl), duration: reelsRailTileMs)
     }
     let poster = reelPoster(reel)
     return StoryItemConfig(
         type: .video,
-        url: reel.videoUrl ?? "",
+        url: reelsMediaLink(reel.videoUrl),
         duration: nil,
         thumbnailPlayback: StoryThumbnailPlaybackConfig(
             startTimeMs: 0, durationMode: .fixed, durationMs: Int64(reelsRailTileMs)),

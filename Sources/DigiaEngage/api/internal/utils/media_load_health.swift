@@ -33,6 +33,23 @@ func mediaFailureCause(httpStatus: Int?) -> String? {
     }
 }
 
+/// A transport can reject the URL itself, including after a redirect. These errors cannot
+/// recover through a network retry. AVFoundation can wrap the original URLSession error.
+func mediaURLRejected(_ error: Error?) -> Bool {
+    var current = error.map { $0 as NSError }
+    while let cause = current {
+        // AVFoundation also rewraps URLSession codes as OSStatus.
+        if cause.domain == NSURLErrorDomain || cause.domain == NSOSStatusErrorDomain {
+            switch URLError.Code(rawValue: cause.code) {
+            case .badURL, .unsupportedURL, .appTransportSecurityRequiresSecureConnection: return true
+            default: break
+            }
+        }
+        current = cause.userInfo[NSUnderlyingErrorKey] as? NSError
+    }
+    return false
+}
+
 /// The cause for an SDWebImage load error.
 func mediaFailureCause(imageError: Error) -> String? {
     let error = imageError as NSError

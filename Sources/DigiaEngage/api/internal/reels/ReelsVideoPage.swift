@@ -74,7 +74,7 @@ struct ReelsVideoPage: View {
                     }
                     .clipped()
             }
-            if mounts, let url = input.reel.videoUrl { video(url: url, playingNow: playingNow) }
+            if mounts { video(url: reelsMediaLink(input.reel.videoUrl), playingNow: playingNow) }
             if failedNow { failureLabel }
             gestureLayer(failed: failedNow)
             if !input.releasesHeavy, let overlay = input.reel.overlay { overlayView(overlay) }
@@ -170,6 +170,7 @@ struct ReelsVideoPage: View {
                 if input.resumeHandedOver { callbacks.onHandedOverJoined() }
             },
             usesNegativeCache: true,
+            failsOnURLPolicyError: true,
             // A player borrowed anew is put at its start by a seek that lands a moment after the layer is ready (a parked player of
             // the key still carries the place it was left at): the poster stays until it has, so no frame of the old place shows (D24-1).
             holdsFirstFrameForStartSeek: true,

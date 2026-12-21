@@ -66,6 +66,8 @@ struct MediaImage: View {
     /// Called just before ``onFailureKind`` with the HTTP status of a failed download (nil for any other failure).
     var onFailureStatus: ((Int?) -> Void)? = nil
 
+    let failsOnURLPolicyError: Bool
+
     @Environment(\.digiaCampaignKey) private var campaignKey
     @Environment(\.mediaServices) private var services
     @State private var reported = ReportedURL()
@@ -81,7 +83,8 @@ struct MediaImage: View {
         onSuccess: (() -> Void)? = nil,
         onFailure: (() -> Void)? = nil,
         onFailureKind: ((String) -> Void)? = nil,
-        onFailureStatus: ((Int?) -> Void)? = nil
+        onFailureStatus: ((Int?) -> Void)? = nil,
+        failsOnURLPolicyError: Bool = false
     ) {
         DigiaImagePipeline.configureIfNeeded()
         self.url = url
@@ -95,6 +98,7 @@ struct MediaImage: View {
         self.onFailure = onFailure
         self.onFailureKind = onFailureKind
         self.onFailureStatus = onFailureStatus
+        self.failsOnURLPolicyError = failsOnURLPolicyError
     }
 
     var body: some View {
@@ -119,11 +123,12 @@ struct MediaImage: View {
                 .onFailure { error in
                     // Only a cause the author can fix is health: no cause (network, timeout, 5xx)
                     // reports nothing.
-                    if let cause = mediaFailureCause(imageError: error) {
+                    let rejected = failsOnURLPolicyError && mediaURLRejected(error)
+                    if let cause = rejected ? "invalid_url" : mediaFailureCause(imageError: error) {
                         services.reportHealth(campaignKey, .image, cause)
                     }
                     onFailureStatus?(mediaFailureHTTPStatus(imageError: error))
-                    onFailureKind?(mediaFailureKind(imageError: error))
+                    onFailureKind?(rejected ? "invalid_url" : mediaFailureKind(imageError: error))
                     onFailure?()
                 }
             }

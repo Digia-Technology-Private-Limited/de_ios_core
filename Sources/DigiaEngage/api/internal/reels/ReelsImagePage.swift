@@ -57,10 +57,11 @@ struct ReelsImagePage: View {
                     Color.clear
                         .overlay {
                             MediaImage(
-                                url: url, fit: reel.fit.toMediaFit,
+                                url: reelsMediaLink(url), fit: reel.fit.toMediaFit,
                                 onSuccess: { load.didDraw() },
                                 onFailureKind: { load.didFail(kind: $0, url: url, status: failureStatus.status) },
-                                onFailureStatus: { failureStatus.status = $0 }
+                                onFailureStatus: { failureStatus.status = $0 },
+                                failsOnURLPolicyError: true
                             )
                             .id(load.attempt)
                             .accessibilityIdentifier("ReelImage")
