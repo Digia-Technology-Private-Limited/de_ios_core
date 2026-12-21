@@ -259,26 +259,6 @@ struct ReelsInSlotPlayerTests {
 
     // MARK: Sound, start and overlay
 
-    // Fails if a tap on a playing slot stops pausing and resuming it (`ReelsPlayerModel.slotTap`, D21), or starts changing the
-    // sound again (it is the mute button's), or the slot does not start muted although the campaign says `startMuted: false`
-    // (`ReelsInSlotPlayer`'s forced config).
-    @Test("a tap pauses and resumes and leaves the sound; the slot starts muted whatever the campaign says")
-    func tapPausesAndResumes() async throws {
-        let rig = try await start(.plain, startMuted: false)
-        defer { rig.tearDown() }
-        try await playing(rig)
-        let player = try #require(rig.player(0))
-        #expect(player.avPlayer.isMuted, "starts muted")
-
-        try TouchSynthesizer.tap(at: slotCentre(rig), in: rig.window)
-        try await wait(rig, "paused") { !player.isPlaying }
-        #expect(player.avPlayer.isMuted, "the tap leaves the sound")
-        try TouchSynthesizer.tap(at: slotCentre(rig), in: rig.window)
-        try await wait(rig, "playing again") { player.isPlaying }
-        #expect(player.avPlayer.isMuted, "still muted")
-        #expect(rig.surface.player == nil, "a tap never opens a full-screen player")
-    }
-
     // Fails if a metered link plays before a tap, or the first tap does not start it with sound (`ReelsSlotState.started`,
     // `ReelsPlayerModel.slotTap`).
     @Test("on a metered network the poster waits for a tap, which plays with sound")

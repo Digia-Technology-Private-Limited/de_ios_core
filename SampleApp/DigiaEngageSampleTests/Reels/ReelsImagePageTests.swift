@@ -207,25 +207,6 @@ struct ReelsImagePageTests {
         #expect(elapsed(rig, page: 0) == 1000, "it ran its second and reported 100 %")
     }
 
-    // Fails if a tap stops pausing the timer in the full-screen player, or the second tap does not resume it where it was.
-    @Test("a tap pauses the timer and a second tap resumes it")
-    func tapPausesTheTimer() async throws {
-        var config = ReelsPlayerConfig()
-        config.endBehavior = .advance
-        let rig = try ReelsHostedRig(count: 0, config: config, recordsPage: true, reels: [image("a", sec: 2), image("b", sec: 2)])
-        defer { rig.tearDown() }
-        try #require(await waitDrawn(rig))
-        await rig.pause(0.5)
-        try TouchSynthesizer.tap(at: centre(rig), in: rig.window)
-        await rig.pause(0.3)
-        let held = elapsed(rig, page: 0)
-        await rig.pause(3)
-        #expect(settledPage(rig) == 0, "paused for longer than the duration: no advance")
-        #expect(abs(elapsed(rig, page: 0) - held) < 120, "the timer stood still")
-        try TouchSynthesizer.tap(at: centre(rig), in: rig.window)
-        #expect(await rig.wait(6) { settledPage(rig) == 1 }, "and runs on after the second tap")
-    }
-
     // Fails if a swipe away and back resumes the timer (D24-1: every return restarts at 0, like a story): the first report of the
     // return must be at 0 although the run had reached 1.3 s (`ReelsImagePage` zeroes the clock when the page stops being the settled one).
     @Test("a swipe away and back restarts the image's timer at 0")

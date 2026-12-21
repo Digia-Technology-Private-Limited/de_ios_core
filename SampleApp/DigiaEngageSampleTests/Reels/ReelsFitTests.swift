@@ -7,8 +7,8 @@ import UIKit
 @testable import DigiaVideoEngine
 
 extension HostedUITests {
-/// The reel's `fit` (D17) as it reaches the screen: the picture of an image reel, the poster a video shows before its first frame
-/// (so nothing jumps when the frame draws), and the video layer's gravity. A picture of three vertical bands, red, green, blue,
+/// The reel's `fit` (D17) as it reaches the screen: the poster a video shows before its first frame
+/// (so nothing jumps when the frame draws), and the video layer's gravity. Image reels are covered by YAML r40. A picture of three vertical bands, red, green, blue,
 /// wider than the screen is tall: `cover` shows only the middle (green) band, `fill` squeezes all three across the screen,
 /// `contain` shows all three across the middle of the screen with the dark ground above and below.
 @Suite("Reels fit", .serialized, .tags(.component, .media))
@@ -49,23 +49,20 @@ struct ReelsFitTests {
         .contain: [.red, .blue, .ground],
     ]
 
-    // Fails if the picture of an image reel stops taking the reel's fit, or the poster of a video (the same view with the same
-    // line) does: each fit has its own three readings, and cover differs from fill only where the picture is wider than the page.
-    @Test("an image and a video's poster are drawn with the reel's fit", arguments: [StoryMediaFit.cover, .contain, .fill], [true, false])
-    func pictureAndPosterFit(fit: StoryMediaFit, image: Bool) async throws {
+    // Fails if a video's poster stops taking the reel's fit. Each fit has its own three colour readings.
+    @Test("a video's poster is drawn with the reel's fit", arguments: [StoryMediaFit.cover, .contain, .fill])
+    func posterFit(fit: StoryMediaFit) async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("reels-fit-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
         let link = try Self.bands(in: folder)
         // A video that never connects keeps its poster up.
-        let reel = image
-            ? Reel(id: "a", videoUrl: nil, posterUrl: nil, overlay: nil, imageUrl: link, imageDurationMs: 60_000, fit: fit)
-            : Reel(id: "a", videoUrl: ReelsPageLayoutTests.never, posterUrl: link, overlay: nil, fit: fit)
+        let reel = Reel(id: "a", videoUrl: ReelsPageLayoutTests.never, posterUrl: link, overlay: nil, fit: fit)
         let rig = try ReelsHostedRig(count: 0, reels: [reel])
         defer { rig.tearDown() }
         let wanted = try #require(Self.expected[fit])
         let reading = { [self] in [band(rig, 0.1, 0.5), band(rig, 0.9, 0.5), band(rig, 0.5, 0.1)] }
         let settled = await rig.wait { reading() == wanted }
-        #expect(settled, Comment(rawValue: "\(fit) \(image ? "image" : "poster"): \(reading())"))
+        #expect(settled, Comment(rawValue: "\(fit) poster: \(reading())"))
     }
 
     // Fails if the video layer ignores the reel's fit: the video would be cropped when the author said to fit it inside.

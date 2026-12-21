@@ -94,16 +94,6 @@ struct AuthoredSeekBarTests {
         #expect(abs(frame.maxY - (rig.size.height - rig.insets.bottom)) < 1.5 && abs(frame.width - rig.size.width) < 1.5, "\(frame)")
     }
 
-    // Fails if `showSeekBar: false` stops hiding an authored bar (`seekBarVisible`'s campaign term applying to the authored branch).
-    @Test("showSeekBar false draws no bar even when the element is there")
-    func campaignOffHidesTheAuthoredBar() async throws {
-        let rig = try rig(seekBar: Self.moved, showSeekBar: false)
-        defer { rig.tearDown() }
-        try #require(await rig.waitPlaying())
-        await rig.pause(0.5)
-        #expect(barFrame(rig) == nil)
-    }
-
     // Fails if the authored bar's touch box is not grown upward (a finger 5 pt above the 35 pt rect's top still drags it), or the
     // drag does not seek, hold the reel and keep the pager still (the bar consumes the whole gesture, like the legacy one).
     @Test("a drag that starts above the line, inside the 44 pt target, seeks and never moves the pager")

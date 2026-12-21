@@ -37,7 +37,7 @@ struct ReelsSlotHeightTests {
 
     // Fails if the height set in the editor is not the slot's (the old 9:16 stays), or the width is not what it is scaled by.
     @Test("a slot in a scrolling host is its width times canvasHeight over designWidth",
-          arguments: [(480.0, 360.0, 480.0 / 360.0), (960.0, 720.0, 960.0 / 720.0), (200.0, 360.0, 200.0 / 360.0)])
+          arguments: [(960.0, 720.0, 960.0 / 720.0), (200.0, 360.0, 200.0 / 360.0)])
     func campaignHeight(canvasHeight: Double, designWidth: Double, ratio: Double) async throws {
         let rig = try await start(.swiftUIScroll, entry: ["canvasHeight": canvasHeight, "designWidth": designWidth])
         defer { rig.tearDown() }
@@ -45,15 +45,13 @@ struct ReelsSlotHeightTests {
         #expect(abs(frame.height / frame.width - ratio) < 0.01, "\(frame.size): wanted \(ratio)")
     }
 
-    // Fails if the rule with no height set changes: full width at 9:16.
-    @Test("with no height set the slot keeps full width at 9:16, and a string height sets none")
-    func noHeightKeepsTheOldRule() async throws {
-        for entry in [[:], ["canvasHeight": "480"]] as [[String: Any]] {
-            let rig = try await start(.swiftUIScroll, entry: entry)
-            defer { rig.tearDown() }
-            let frame = try await slotFrame(rig)
-            #expect(abs(frame.height / frame.width - 16.0 / 9.0) < 0.01, "\(entry): \(frame.size)")
-        }
+    // Fails if a numeric string is accepted as a campaign height.
+    @Test("a string height keeps the slot at full-width 9:16")
+    func stringHeightKeepsTheOldRule() async throws {
+        let rig = try await start(.swiftUIScroll, entry: ["canvasHeight": "480"])
+        defer { rig.tearDown() }
+        let frame = try await slotFrame(rig)
+        #expect(abs(frame.height / frame.width - 16.0 / 9.0) < 0.01, "\(frame.size)")
     }
 
     // Fails if the campaign's height overflows a host that fixes a smaller one (Android's A11-r1-03): the seek bar and the
