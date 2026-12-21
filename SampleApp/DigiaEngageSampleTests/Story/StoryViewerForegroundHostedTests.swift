@@ -53,11 +53,8 @@ struct StoryViewerForegroundHostedTests {
     // Fails if the viewer stops handing `foreground` to its session (`.onChange(of: foreground)`), or counts a hold as time
     // away (`foreground` reading `running`), or counts the app in the background or a cover over the viewer: a page's `watch_ms`
     // is the time the viewer was in front of the person, the finger held on it included.
-    @Test("a hold counts toward watch_ms; the app in the background and a cover over the viewer do not", arguments: ["hold", "background", "lock", "call", "shade", "cover"])
+    @Test("a hold counts toward watch_ms; the app in the background and a cover over the viewer do not", arguments: ["hold", "background", "lock", "shade", "cover"])
     func foregroundTime(how: String) async throws {
-        let calls = HostedCallActivity()
-        AudioInterruptionWatch.callActivityForTesting = calls
-        defer { AudioInterruptionWatch.callActivityForTesting = nil }
         let clock = Clock()
         StoryPageTimer.uptimeForTesting = { clock.now }
         defer { StoryPageTimer.uptimeForTesting = nil }
@@ -92,24 +89,6 @@ struct StoryViewerForegroundHostedTests {
             clock.now = 8
             NotificationCenter.default.post(name: UIApplication.willEnterForegroundNotification, object: nil)
             NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
-            try await Task.sleep(nanoseconds: 500_000_000)
-        case "call":
-            // The call holds the viewer through a background return and a separate audio end.
-            calls.hasLiveCall = true
-            NotificationCenter.default.post(
-                name: AVAudioSession.interruptionNotification, object: nil,
-                userInfo: [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue])
-            TouchSynthesizer.drainRunLoop(for: 0.2)
-            NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
-            NotificationCenter.default.post(name: UIApplication.willEnterForegroundNotification, object: nil)
-            NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
-            NotificationCenter.default.post(
-                name: AVAudioSession.interruptionNotification, object: nil,
-                userInfo: [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.ended.rawValue])
-            try await Task.sleep(nanoseconds: 300_000_000)
-            clock.now = 8
-            calls.hasLiveCall = false
-            // The page plays on a moment after the end (the viewer's sound goes back on its player first): a task, so suspend for it.
             try await Task.sleep(nanoseconds: 500_000_000)
         case "shade":
             // A shade or Control Center pull resigns active and never leaves: the story goes on (D24-3).

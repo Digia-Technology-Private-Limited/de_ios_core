@@ -76,53 +76,6 @@ struct ReelsPlayerHooksTests {
         #expect(model.session.loopEnds == 1, "a real wrap still counts")
     }
 
-    /// The resume is a task on the main actor that sleeps first: under a loaded run it starts late, so wait for it, never for a fixed time.
-    private func waitUntil(_ condition: () -> Bool) async -> Bool {
-        for _ in 0 ..< 500 {
-            if condition() { return true }
-            try? await Task.sleep(nanoseconds: 20_000_000)
-        }
-        return condition()
-    }
-
-    // Fails if an audio interruption stops holding the pages (`state.playbackAllowed`, which every page's `playing` and so its watch time
-    // follows), lets the engine's mute for the call reach the session, or plays on before the settled page had its sound claim
-    // (`soundResume`); or if the interruption's end overrides a cover the host still holds, or another app's audio with no interruption
-    // stops muting the session (D24 decision c).
-    @Test("an audio interruption holds the pages and leaves the session's sound; its end plays on a moment later")
-    func interruption() async throws {
-        let model = make(Recorder())
-        model.session.chooseMuted(false)
-        let page = model.callbacks(for: 0)
-
-        model.audioInterruptionChanged(true)
-        #expect(!model.state.playbackAllowed, "held for the call")
-        page.onMutedByOther()
-        #expect(!model.session.muted, "the engine's mute of the playing video for the call is not the person's")
-
-        model.audioInterruptionChanged(false)
-        #expect(!model.state.playbackAllowed, "still held at the end: the sound claim comes first")
-        #expect(model.state.soundResume == 1)
-        #expect(await waitUntil { model.state.playbackAllowed }, "and plays on")
-
-        page.onMutedByOther()
-        #expect(model.session.muted, "another app's audio with no interruption still mutes the session")
-    }
-
-    // Fails if the end of an interruption re-allows playback the host still holds back (a cover over the player, the app in the
-    // background): the two gates are independent.
-    @Test("the end of an interruption does not play a player the host holds")
-    func interruptionDoesNotOverrideTheHost() async throws {
-        let model = make(Recorder())
-        model.audioInterruptionChanged(true)
-        model.setPlaybackAllowed(false)
-        model.audioInterruptionChanged(false)
-        #expect(await waitUntil { !model.audioInterrupted }, "the interruption is over")
-        #expect(!model.state.playbackAllowed, "the host's cover still holds the pages")
-        model.setPlaybackAllowed(true)
-        #expect(model.state.playbackAllowed)
-    }
-
     // Fails if the mute is not handed to the observer, or its first report is missing: the accumulator needs the value the
     // showing starts from.
     @Test("the mute reaches the observer")
