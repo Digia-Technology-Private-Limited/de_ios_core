@@ -257,15 +257,57 @@ struct ReelsPlayerModelTests {
         #expect(resumes(1) == false, "a page that was left owes no remount resume: its place is the session's memory (D21b)")
     }
 
-    @Test("a new reels sound choice cancels the engine's pending mute")
-    func userSoundChoiceCancelsPendingMute() async throws {
+    private func unmutedModel(center: NotificationCenter) -> ReelsPlayerModel {
         var config = ReelsPlayerConfig()
         config.startMuted = false
-        let reels = [Reel(id: "r0", videoUrl: "https://cdn.test/r0.mp4", posterUrl: nil, overlay: nil)]
-        let model = ReelsPlayerModel(
-            reels: reels, startIndex: 0, config: config, interruptionCenter: NotificationCenter())
+        let reels = (0..<2).map {
+            Reel(id: "r\($0)", videoUrl: "https://cdn.test/r\($0).mp4", posterUrl: nil, overlay: nil)
+        }
+        return ReelsPlayerModel(reels: reels, startIndex: 0, config: config, interruptionCenter: center)
+    }
+
+    private func beginInterruption(in center: NotificationCenter) {
+        center.post(name: AVAudioSession.interruptionNotification, object: nil, userInfo: [
+            AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue,
+            AVAudioSessionInterruptionReasonKey: AVAudioSession.InterruptionReason.default.rawValue,
+        ])
+    }
+
+    @Test("a confirmed interruption mutes the reel the pager settles on", arguments: [true, false])
+    func interruptionMuteFollowsPaging(engineFirst: Bool) {
+        let center = NotificationCenter()
+        let model = unmutedModel(center: center)
+        let engineMute = model.callbacks(for: 0).onMutedByOther
+        if engineFirst { engineMute() }
+        beginInterruption(in: center)
+        if !engineFirst { engineMute() }
+        model.pagerSettled(1)
+        #expect(model.input(for: 1, namespace: nil)?.muted == true)
+    }
+
+    @Test("a page mute belongs to its original reel visit, even after swiping back", arguments: [true, false])
+    func pageMuteDoesNotFollowReturn(alreadyPending: Bool) async throws {
+        let model = unmutedModel(center: NotificationCenter())
+        let previousMute = model.callbacks(for: 0).onMutedByOther
+        if alreadyPending { previousMute() }
+        model.pagerSettled(1)
+        model.pagerSettled(0)
+        if !alreadyPending { previousMute() }
+
+        try await Task.sleep(nanoseconds: 450_000_000)
+        #expect(!model.session.muted)
         model.callbacks(for: 0).onMutedByOther()
-        #expect(!model.session.muted, "the surface is still classifying the engine mute")
+        try await Task.sleep(nanoseconds: 450_000_000)
+        #expect(model.session.muted, "the current visit can still report a page mute")
+    }
+
+    @Test("a new reels sound choice cancels the engine's pending mute", arguments: [true, false])
+    func userSoundChoiceCancelsPendingMute(confirmed: Bool) async throws {
+        let center = NotificationCenter()
+        let model = unmutedModel(center: center)
+        model.callbacks(for: 0).onMutedByOther()
+        if confirmed { beginInterruption(in: center) }
+        #expect(model.session.muted == confirmed, "a known mute reaches the viewer before a newer sound choice")
         model.session.chooseMuted(true)
         model.session.chooseMuted(false)
         try await Task.sleep(nanoseconds: 450_000_000)

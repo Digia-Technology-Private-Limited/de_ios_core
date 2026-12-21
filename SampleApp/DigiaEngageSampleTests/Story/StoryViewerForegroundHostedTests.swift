@@ -53,8 +53,8 @@ struct StoryViewerForegroundHostedTests {
 
     // The real engine mutes before the viewer can classify the callback. Lifecycle order determines
     // whether the viewer saves that mute or restores the sound choice on return.
-    @Test("a story restores sound after Home in either notification order and stays muted after a real interruption",
-          arguments: ["beganFirst", "backgroundFirst", "foreground"])
+    @Test("story sound distinguishes interruptions from suspension across both lifecycle orders",
+          arguments: ["beganFirst", "backgroundFirst", "foreground", "genuineBeforeBackground", "suspensionAfterReturn"])
     func interruptionMute(order: String) async throws {
         let reporter = Reporter()
         let harness = try await SdkHarness.start(campaigns: [])
@@ -70,10 +70,11 @@ struct StoryViewerForegroundHostedTests {
             }
         }
         func post(_ name: Notification.Name) { NotificationCenter.default.post(name: name, object: nil) }
-        func interruption(_ type: AVAudioSession.InterruptionType) {
-            NotificationCenter.default.post(
-                name: AVAudioSession.interruptionNotification, object: nil,
-                userInfo: [AVAudioSessionInterruptionTypeKey: type.rawValue])
+        func interruption(_ type: AVAudioSession.InterruptionType, genuine: Bool = false, suspended: Bool = false) {
+            var info: [AnyHashable: Any] = [AVAudioSessionInterruptionTypeKey: type.rawValue]
+            if genuine { info[AVAudioSessionInterruptionReasonKey] = AVAudioSession.InterruptionReason.default.rawValue }
+            if suspended { info[AVAudioSessionInterruptionWasSuspendedKey] = true }
+            NotificationCenter.default.post(name: AVAudioSession.interruptionNotification, object: nil, userInfo: info)
         }
         let pool = MediaServices.current.videoPool
         let key = storyPoolKey(namespace: nil, index: 0)
@@ -82,9 +83,13 @@ struct StoryViewerForegroundHostedTests {
         }
         let player = try #require(pool.heldPlayer(for: key))
 
-        if order == "backgroundFirst" { post(UIApplication.didEnterBackgroundNotification) }
-        interruption(.began)
+        let genuineBeforeBackground = order == "genuineBeforeBackground"
+        if order == "backgroundFirst" || order == "suspensionAfterReturn" {
+            post(UIApplication.didEnterBackgroundNotification)
+        }
+        interruption(.began, genuine: genuineBeforeBackground)
         #expect(player.avPlayer.isMuted, "the engine mutes synchronously")
+        if genuineBeforeBackground { post(UIApplication.didEnterBackgroundNotification) }
         if order == "beganFirst" {
             try await Task.sleep(nanoseconds: 50_000_000)
             post(UIApplication.didEnterBackgroundNotification)
@@ -105,11 +110,23 @@ struct StoryViewerForegroundHostedTests {
         } else {
             try await harness.waitUntil("the background pauses the story") { !player.isPlaying }
             try await harness.settle(0.4)
-            #expect(harness.isShowing("Story audible"), "Home did not change the saved choice")
+            let expectedLabel = genuineBeforeBackground ? "Story muted" : "Story audible"
+            #expect(harness.isShowing(expectedLabel))
             post(UIApplication.willEnterForegroundNotification)
             post(UIApplication.didBecomeActiveNotification)
-            try await harness.waitUntil("the story resumes with sound") {
-                player.isPlaying && !player.avPlayer.isMuted && harness.isShowing("Story audible")
+            try await harness.waitUntil("the story resumes with the choice intact") {
+                player.isPlaying && player.avPlayer.isMuted == genuineBeforeBackground && harness.isShowing(expectedLabel)
+            }
+            if order == "suspensionAfterReturn" {
+                interruption(.began, suspended: true)
+                #expect(player.avPlayer.isMuted, "the delayed suspension mutes the engine synchronously")
+                try await harness.waitUntil("the already-foreground story recovers its sound") {
+                    player.isPlaying && !player.avPlayer.isMuted && harness.isShowing("Story audible")
+                }
+                interruption(.began)
+                try await harness.waitUntil("the old suspension cannot suppress the next interruption") {
+                    player.isPlaying && player.avPlayer.isMuted && harness.isShowing("Story muted")
+                }
             }
         }
     }
