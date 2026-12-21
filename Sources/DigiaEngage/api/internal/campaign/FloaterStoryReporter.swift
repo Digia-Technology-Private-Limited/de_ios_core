@@ -19,6 +19,11 @@ final class FloaterStoryReporter {
     private let orchestrator: FloaterStoryOrchestrator
 
     func reportFloaterStoryImpression(_ state: ActiveFloaterStoryState) {
+        // A reels floating entry reports its own `Experience Viewed` (`reels_floating`), not the story floater's.
+        if ctx.sdk.reelsSurface.isReelsEntry(state.payload) {
+            ctx.sdk.reelsSurface.reportFloatingShown(state.payload)
+            return
+        }
         ctx.impressed(
             state.payload,
             campaignKey: state.payload.campaignKey,
@@ -49,6 +54,15 @@ final class FloaterStoryReporter {
         // every other end of a visible window; the game's Dismissed is the game's.
         if !wasVisible {
             ctx.events.toCep(.dismissed(reason: reason.presentationReason), payload: state.payload)
+            return
+        }
+        // A reels floating entry ends its showing with its own `Experience Dismissed` (the visit in progress ends first).
+        let reels = ctx.sdk.reelsSurface
+        if reels.isReelsEntry(state.payload),
+            let dismissed = reels.dismissedEvent(
+                state.payload, reason: reason.wire, dwellMs: ctx.dwell.consumeDwellMs(state.payload.cepCampaignId))
+        {
+            ctx.events.toBoth(.dismissed(reason: reason.presentationReason), dismissed, payload: state.payload)
             return
         }
         ctx.events.toBoth(

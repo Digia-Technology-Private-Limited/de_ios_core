@@ -382,6 +382,13 @@ final class InlineSurface: CampaignSurface {
         return inlineRouted(request)
     }
 
+    /// A reels `inSlot` entry: the SDK's own preview of reel 0 (reels plan I8).
+    func startReelsSlot(_ request: CampaignRequest, _ config: InlineReelsSlotConfig) -> RoutingVerdict {
+        sdk.inlineController.setReelsSlotConfig(config.slotKey, config: config)
+        sdk.inlineController.setCampaign(config.slotKey, payload: request.payload)
+        return inlineRouted(request)
+    }
+
     func startStory(_ request: CampaignRequest, _ config: InlineStoryConfig) -> RoutingVerdict {
         sdk.inlineController.setStoryConfig(config.slotKey, config: config)
         sdk.inlineController.setCampaign(config.slotKey, payload: request.payload)

@@ -16,6 +16,15 @@ final class InlineReporter {
     private let controller: InlineCampaignController
 
     func reportSlotFirstRender(_ payload: CEPTriggerPayload) {
+        // A reels inline entry (the `inSlot` player or the `canvas` card) is shown from its own snapshot, which outlives a live
+        // test's draft in `liveTestCampaigns`, and reports its own `Experience Viewed`.
+        let reels = ctx.sdk.reelsSurface
+        if reels.isReelsEntry(payload) {
+            if let slotKey = reels.inlineSlotKeyOf(payload), controller.getCampaign(slotKey) == payload {
+                reels.reportInlineShown(payload)
+            }
+            return
+        }
         guard let campaign = ctx.sdk.findCampaign(payload) else { return }
         if case .inlineCanvas(let cfg) = campaign.config, controller.getCampaign(cfg.slotKey) != payload { return }
         var timerState: ResolvedTimerCanvas?

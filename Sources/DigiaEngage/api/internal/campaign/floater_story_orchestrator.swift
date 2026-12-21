@@ -405,7 +405,7 @@ final class FloaterStoryOrchestrator: ObservableObject {
                     if !resolved.contains("{{"), let url = URL(string: resolved), !out.contains(url) {
                         out.append(url)
                     }
-                case .carousel(_, let slides, _, _, _, _, _, _, _, _, _, _, _, _, _, _):
+                case .carousel(_, let slides, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _):
                     slides.forEach(visit)
                 default:
                     break

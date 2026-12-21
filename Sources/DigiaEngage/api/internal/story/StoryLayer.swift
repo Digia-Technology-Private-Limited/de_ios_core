@@ -389,7 +389,7 @@ final class StoryLayerCover: ObservableObject {
 struct StoryLayerEnvironment {
     let variables: VariableContext?
     let campaignKey: String?
-    let videoPosters: VideoPosters
+    var videoPosters: VideoPosters
     let interactions: CanvasInteractionReporter
     let lottieRuntime: CanvasLottieRuntime
     let mediaServices: MediaServices

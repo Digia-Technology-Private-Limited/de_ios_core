@@ -196,11 +196,22 @@ final class YamlCanvasVideos {
             line: world.step.line)
     }
     let pt = try pointOnScreen(point, in: window)
+    let ms = Int64(duration.milliseconds)
+    if SDKInstance.shared.reelsSurface.player != nil {
+        // The reels long press (0.3 s) only fires ~0.75 s after touch-down inside the pager's scroll view (measured: a 0.6 s
+        // press reads as a tap, which toggles the pause), so the finger rests a second of real time, however short the
+        // virtual hold the test asks for.
+        world.time.advance(byMs: ms)
+        await world.clock.advance(byNanoseconds: UInt64(max(0, ms)) * 1_000_000)
+        try TouchSynthesizer.press(at: pt, in: window, for: 1.0)
+        return
+    }
     let finger = try TouchSynthesizer.Finger(window: window, start: pt)
     try finger.move(to: pt)
-    let ms = Int64(duration.milliseconds)
     world.time.advance(byMs: ms)
     await world.clock.advance(byNanoseconds: UInt64(max(0, ms)) * 1_000_000)
+    // SwiftUI's long press (0.3 s) runs on real time: a hold that lets go at once reads as a tap.
+    try await Task.sleep(nanoseconds: 350_000_000)
     try finger.release()
 }
 

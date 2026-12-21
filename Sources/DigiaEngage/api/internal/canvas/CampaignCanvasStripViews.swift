@@ -16,6 +16,15 @@ struct CanvasStoryViewerState: Equatable {
     /// Elapsed fraction of the current story, 0..1.
     var progress: CGFloat = 0
     var muted = true
+    /// Whether the current page has sound to mute (a reels image page has none): a `storyMute` widget draws nothing when not.
+    /// Additive: a story viewer never sets it.
+    var muteAvailable = true
+    /// Draw `storyClose` and `storyMute` as the floater/PiP button (``ChromeButton``), with the reels' labels and a 48 pt touch (D21).
+    /// Additive: only the reels player sets it, so the story viewers keep their own look.
+    var sharedChromeButtons = false
+    /// The scale the stage draws the canvas at (box width over canvas width): a button's 48 pt touch is 48 / this in canvas units.
+    /// Additive: 1 outside the reels chrome.
+    var stageScale: CGFloat = 1
 }
 
 private struct CanvasStoryViewerKey: EnvironmentKey {
@@ -88,7 +97,8 @@ func canvasStoryItem(_ page: CampaignCanvasStoryPage) -> StoryItemConfig {
             )
         } : nil,
         boxFit: boxFit,
-        thumbnailBoxFit: thumbnailBoxFit
+        thumbnailBoxFit: thumbnailBoxFit,
+        railPosterUrl: page.railPosterUrl
     )
 }
 
@@ -210,7 +220,7 @@ struct CanvasCarouselRenderer: View {
     /// there must be enough clones that those neighbours exist — one clone
     /// left a blank gap beside the slide the loop had just wrapped onto.
     private var loopClones: Int {
-        guard case .carousel(_, _, let viewportFraction, _, _, _, _, _, _, _, _, _, _, _, _, _) = widget,
+        guard case .carousel(_, _, let viewportFraction, _, _, _, _, _, _, _, _, _, _, _, _, _, _) = widget,
               viewportFraction > 0, viewportFraction.isFinite else { return 1 }
         let peeking = ((1 - viewportFraction) / (2 * viewportFraction)).rounded(.up)
         return Int(min(max(peeking, 0), 8)) + 1
@@ -227,8 +237,12 @@ struct CanvasCarouselRenderer: View {
             let autoPlay, let autoPlayInterval, let animationDuration,
             let infiniteScroll, let cornerRadius,
             let showIndicator, let dotWidth, let dotHeight, let dotSpacing,
-            let dotColor, let activeDotColor, _
+            let dotColor, let activeDotColor, _, let slideAlignment
         ) = widget, !slides.isEmpty else { return AnyView(EmptyView()) }
+        // A product rail (#489) has its own stops, dots and analytics; the centred carousel below is untouched.
+        if slideAlignment == .start {
+            return AnyView(CanvasCarouselRailRenderer(widget: widget, isDark: isDark, onAction: onAction))
+        }
 
         return AnyView(
             UnscaledHostBox { size, scale in
@@ -674,6 +688,10 @@ final class CarouselStripMotion {
 
     var isAtRest: Bool { Date().timeIntervalSince(lastMove) >= Self.restDelay }
 
+    /// How far the strip has scrolled, or nil until it has been measured once. Read by the
+    /// start-aligned rail, whose stops are offsets rather than pages.
+    var measuredOffset: CGFloat? { stride > 0 ? offset : nil }
+
     func moved(
         to offset: CGFloat,
         stride: CGFloat,
@@ -753,7 +771,8 @@ struct CanvasStoryRailRenderer: View {
                         cardSpacing: cardSpacing * scale,
                         overlayOpen: openIndex != nil,
                         // A canvas story has no story default: a card waits its page's own time.
-                        fallbackDurationMs: { [pages] index in Int(max(pages[index].duration, 0) * 1000) }
+                        fallbackDurationMs: { [pages] index in Int(max(pages[index].duration, 0) * 1000) },
+                        playVideos: pages.first?.playVideoCards ?? true
                     ) { index, handover in
                         // Reported at the tap, not in the viewer's onAppear: the viewer's own onAppear
                         // reports its first page, and a child appears before its parent, so the page's
@@ -887,16 +906,18 @@ struct CanvasStoryViewer: View {
 
 /// The canvas campaign's analytics for the shared viewer: canvas interactions, as on `main`.
 @MainActor
-private struct CanvasStoryReporter: StoryViewerReporter {
+struct CanvasStoryReporter: StoryViewerReporter {
     let total: Int
     let report: CanvasInteractionReporter
 
-    func onCompleted(total: Int, timeToCompleteMs: Int64) {
-        report(.storyCompleted(total: total, timeToCompleteMs: Int(timeToCompleteMs)))
+    func onCompleted(total: Int, timeToCompleteMs: Int64, engagedMs: Int64) {
+        report(.storyCompleted(
+            total: total,
+            timing: StoryCompletionTiming(timeToCompleteMs: Int(timeToCompleteMs), engagedMs: Int(engagedMs))))
     }
 
-    func onDismissed(index: Int) {
-        report(.storyPageDismissed(index: index, total: total))
+    func onDismissed(index: Int, watchMs: Int64) {
+        report(.storyPageDismissed(index: index, total: total, watchMs: Int(watchMs)))
     }
 }
 
@@ -974,8 +995,27 @@ struct CanvasStoryChromeButton: View {
         (kind == .close ? close : toggleMute)?.run()
     }
 
+    /// The touch side in canvas units: 48 pt on the screen however far the stage is scaled down (a narrow box) or up.
+    static func touchSide(stageScale: CGFloat) -> CGFloat {
+        stageScale.isFinite && stageScale > 0 ? 48 / stageScale : 48
+    }
+
+    /// Whether the button draws at all: it is visible, and a mute button is not drawn where the page has no sound.
+    static func isDrawn(kind: Kind, visible: Bool, viewer: CanvasStoryViewerState?) -> Bool {
+        visible && !(kind == .mute && viewer?.muteAvailable == false)
+    }
+
     var body: some View {
-        if visible {
+        if Self.isDrawn(kind: kind, visible: visible, viewer: viewer), viewer?.sharedChromeButtons == true {
+            let muted = viewer?.muted ?? true
+            ChromeButton(
+                glyph: kind == .close ? .close : (muted ? .volumeOff : .volumeUp),
+                tint: canvasColor(iconColor, isDark, .white),
+                scrim: canvasColor(backgroundColor, isDark, chromeDefaultScrim),
+                label: kind == .close ? "Close reels" : (muted ? "Unmute reels" : "Mute reels"),
+                minTouch: Self.touchSide(stageScale: viewer?.stageScale ?? 1),
+                action: { Self.performAction(kind: kind, close: close, toggleMute: toggleMute) })
+        } else if Self.isDrawn(kind: kind, visible: visible, viewer: viewer) {
             GeometryReader { proxy in
                 let side = min(proxy.size.width, proxy.size.height)
                 ZStack {

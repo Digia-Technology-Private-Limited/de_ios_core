@@ -52,6 +52,9 @@ struct CampaignCanvasCornerRadius: Equatable {
 }
 
 struct CampaignCanvasBorder: Equatable { let color: CampaignColor; let width: CGFloat }
+/// Where a carousel rests its slides (#489). `center` is the original carousel; `start` is a
+/// product rail: slides line up from the leading edge and the strip stops flush at its end.
+enum CampaignCanvasSlideAlignment: String, Equatable { case center, start }
 struct CampaignCanvasShadow: Equatable {
     let color: CampaignColor; let blur: CGFloat; let spread: CGFloat
     let offsetX: CGFloat; let offsetY: CGFloat
@@ -174,6 +177,11 @@ struct CampaignCanvasStoryPage: Equatable, Sendable {
     let canvas: CampaignCanvas
     /// The dashboard-cut still of a video page (`thumbnailPoster`), shown before its first frame.
     var thumbnailPoster: VideoPoster? = nil
+    /// The rail card's own poster (D20): `https` only, video pages only. The rail tile alone draws it.
+    var railPosterUrl: String? = nil
+    /// D31: the widget's `playVideoCards`, carried by every page so the `story` case keeps its shape. False keeps the rail's cards
+    /// on their stills.
+    var playVideoCards = true
 }
 
 /// `Sendable` is declared rather than inferred, and has to be.
@@ -222,7 +230,8 @@ enum CampaignCanvasWidget: Equatable, Sendable {
         autoPlay: Bool, autoPlayInterval: TimeInterval, animationDuration: TimeInterval,
         infiniteScroll: Bool, cornerRadius: CGFloat,
         showIndicator: Bool, dotWidth: CGFloat, dotHeight: CGFloat, dotSpacing: CGFloat,
-        dotColor: CampaignColor?, activeDotColor: CampaignColor?, indicatorEffect: String
+        dotColor: CampaignColor?, activeDotColor: CampaignColor?, indicatorEffect: String,
+        slideAlignment: CampaignCanvasSlideAlignment
     )
     /// A rail of tappable stories that open a full-screen viewer.
     ///
@@ -239,6 +248,16 @@ enum CampaignCanvasWidget: Equatable, Sendable {
         /// The chrome, as a canvas drawn over every story: a progress strip, a
         /// close button and a mute button, on a transparent layer.
         chrome: CampaignCanvas
+    )
+    /// The reels rail on an inline `canvas` card of a reels campaign (`digia/reelsRail`). Unlike
+    /// `story` it carries no pages: the host hands the campaign's reels to its renderer.
+    case reelsRail(
+        box: CampaignCanvasBox,
+        /// False draws nothing for the reels; an `Action.openReels` element opens them instead.
+        showRail: Bool,
+        cardAspectRatio: CGFloat, cardSpacing: CGFloat, cardCornerRadius: CGFloat,
+        /// D31: false keeps the rail's cards on their stills (the dashboard's "Play video cards" off).
+        playVideoCards: Bool
     )
     /// The viewer's progress strip — one element whose rect is the whole strip,
     /// divided by the story count at render time. No visibility flag: the strip
@@ -271,8 +290,9 @@ enum CampaignCanvasWidget: Equatable, Sendable {
              .progress(let box, _, _, _, _, _, _, _, _, _),
              .lottie(let box, _, _, _, _), .video(let box, _, _, _, _, _, _, _),
              .divider(let box, _, _, _, _, _, _),
-             .carousel(let box, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _),
+             .carousel(let box, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _),
              .story(let box, _, _, _, _, _, _, _, _),
+             .reelsRail(let box, _, _, _, _, _),
              .storyProgress(let box, _, _, _, _, _),
              .storyClose(let box, _, _, _),
              .storyMute(let box, _, _, _): box
@@ -306,6 +326,7 @@ enum CampaignCanvasChild: Equatable, Identifiable, Sendable {
         // the pointer rather than pass it to whatever sits beneath them.
         case .widget(_, _, .carousel): true
         case .widget(_, _, .story(_, _, _, _, _, let showRail, _, _, _)): showRail
+        case .widget(_, _, .reelsRail(_, let showRail, _, _, _, _)): showRail
         case .widget(_, _, .storyClose(_, let visible, _, _)): visible
         case .widget(_, _, .storyMute(_, let visible, _, _)): visible
         case .widget(_, _, .timer): false

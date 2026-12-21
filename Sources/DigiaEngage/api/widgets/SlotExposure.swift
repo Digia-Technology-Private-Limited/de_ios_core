@@ -12,6 +12,7 @@ final class CarouselStepGate {
         didSet {
             guard payload != oldValue else { return }
             sentIndex = -1
+            railSent = []
             send()
         }
     }
@@ -19,6 +20,10 @@ final class CarouselStepGate {
     private var total = 0
     private var auto = false
     private var sentIndex = -1
+    /// A start-aligned carousel (#489): the slides wholly on screen now, nil for a centred one.
+    private var railVisible: [Int]?
+    /// The slides on screen when Step Viewed was last sent; only slides new since then are sent.
+    private var railSent: [Int] = []
 
     init(payload: CEPTriggerPayload) {
         self.payload = payload
@@ -39,7 +44,27 @@ final class CarouselStepGate {
         send()
     }
 
+    /// A start-aligned carousel came to rest with `visible` on screen. Every slide in it that was not
+    /// on screen at the last send is sent, so a first appearance reports the whole row.
+    func onRailVisible(_ visible: [Int], total: Int, auto: Bool) {
+        railVisible = visible
+        self.total = total
+        self.auto = auto
+        send()
+    }
+
     private func send() {
+        if let railVisible {
+            guard exposed else { return }
+            let fresh = railVisible.filter { !railSent.contains($0) }
+            railSent = railVisible
+            for index in fresh {
+                SDKInstance.shared.inlineReporter.reportCarouselStepViewed(
+                    payload: payload, itemIndex: index + 1, itemTotal: total, auto: auto
+                )
+            }
+            return
+        }
         guard exposed, index >= 0, index != sentIndex else { return }
         sentIndex = index
         SDKInstance.shared.inlineReporter.reportCarouselStepViewed(
@@ -69,12 +94,16 @@ struct CarouselStepScope<Content: View>: View {
 }
 
 /// Reports whether the slot is exposed: the app is active, the slot is in a window with no hidden
-/// ancestor, and at least half of it lies inside every clipping ancestor and the window.
-private struct SlotExposureReader: UIViewRepresentable {
+/// ancestor, and at least half of what it can show lies inside every clipping ancestor and the window.
+struct SlotExposureReader: UIViewRepresentable {
     let onChange: (Bool) -> Void
+    /// Playback readers (D24-3): the app counts as in front until it enters the background, so a Control Center or notification
+    /// shade pull (resign-active only) keeps the slot's turn. The carousel's Step Viewed gate keeps the default, which is the
+    /// analytics rule: exposed only while the app is active.
+    var staysThroughInactive = false
 
     func makeUIView(context _: Context) -> SlotExposureView {
-        let view = SlotExposureView()
+        let view = SlotExposureView(staysThroughInactive: staysThroughInactive)
         view.isUserInteractionEnabled = false
         view.onChange = onChange
         return view
@@ -86,15 +115,32 @@ private struct SlotExposureReader: UIViewRepresentable {
     }
 }
 
-private final class SlotExposureView: UIView {
+/// The exposure rule on areas alone (no window): at least half of what the slot can ever show is on screen. `reachableArea` is the
+/// slot cut by the clips that hold still relative to it (a host that gives it less room than its natural height, as the React
+/// Native container does), not its full area, or such a slot could never reach half; a scroll view's clip is not one of them
+/// (it moves with the scroll), so a slot half scrolled out stays unexposed. A slot taller than the screen counts at half the screen.
+enum SlotExposureGeometry {
+    static func isExposed(visibleArea: CGFloat, reachableArea: CGFloat, windowArea: CGFloat) -> Bool {
+        visibleArea > 0 && visibleArea >= min(reachableArea, windowArea) * exposedFraction
+    }
+}
+
+final class SlotExposureView: UIView {
     var onChange: ((Bool) -> Void)?
     private var exposed = false
     private var scrollObservations: [NSKeyValueObservation] = []
 
-    override init(frame: CGRect) {
-        super.init(frame: frame)
+    private let staysThroughInactive: Bool
+    /// The app's state, read here only; a test sets it to stand for a shade pull (`.inactive`) or the background.
+    static var applicationState: () -> UIApplication.State = { UIApplication.shared.applicationState }
+
+    init(staysThroughInactive: Bool = false) {
+        self.staysThroughInactive = staysThroughInactive
+        super.init(frame: .zero)
         let center = NotificationCenter.default
-        for name in [UIApplication.didBecomeActiveNotification, UIApplication.willResignActiveNotification] {
+        var names = [UIApplication.didBecomeActiveNotification, UIApplication.willResignActiveNotification]
+        if staysThroughInactive { names.append(UIApplication.didEnterBackgroundNotification) }
+        for name in names {
             center.addObserver(self, selector: #selector(applicationStateChanged), name: name, object: nil)
         }
     }
@@ -119,28 +165,40 @@ private final class SlotExposureView: UIView {
     }
 
     func check() {
-        let next = UIApplication.shared.applicationState == .active && isHalfVisible()
+        let state = Self.applicationState()
+        let next = (staysThroughInactive ? state != .background : state == .active) && isHalfVisible()
         guard next != exposed else { return }
         exposed = next
-        DispatchQueue.main.async { [weak self] in self?.onChange?(next) }
+        // The callback is held, not the view: a view released with the slot (the host keeps the old tree alive, or tears it down at
+        // once) must still report that it left, or its owner keeps a turn the view no longer deserves.
+        let report = onChange
+        DispatchQueue.main.async { report?(next) }
     }
 
     private func isHalfVisible() -> Bool {
         guard let window, bounds.width > 0, bounds.height > 0 else { return false }
-        var visible = convert(bounds, to: window).intersection(window.bounds)
+        let slot = convert(bounds, to: window)
+        var visible = slot.intersection(window.bounds)
+        // What the slot can ever show: its rect cut by the clips that hold still relative to it. A clip above a scroll view moves
+        // against the slot as it scrolls, so it (and the scroll view's own clip) cuts what is on screen, never this.
+        var reachable = slot
+        var scrolls = false
         var ancestor: UIView? = self
         while let view = ancestor {
             if view.isHidden { return false }
+            if view is UIScrollView { scrolls = true }
             if view.clipsToBounds {
-                visible = visible.intersection(view.convert(view.bounds, to: window))
+                let clip = view.convert(view.bounds, to: window)
+                visible = visible.intersection(clip)
+                if !scrolls { reachable = reachable.intersection(clip) }
             }
             ancestor = view.superview
         }
-        guard !visible.isNull, !visible.isEmpty else { return false }
-        let slotArea = bounds.width * bounds.height
-        let windowArea = window.bounds.width * window.bounds.height
-        // A slot larger than the screen counts once it fills half the screen.
-        return visible.width * visible.height >= min(slotArea, windowArea) * exposedFraction
+        guard !visible.isNull, !visible.isEmpty, !reachable.isNull else { return false }
+        return SlotExposureGeometry.isExposed(
+            visibleArea: visible.width * visible.height,
+            reachableArea: reachable.width * reachable.height,
+            windowArea: window.bounds.width * window.bounds.height)
     }
 
     private func observeAncestorScrollViews() {

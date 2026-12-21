@@ -21,6 +21,8 @@ extension StoryMediaFit {
 struct StoryThumbnail: View {
     let item: StoryItemConfig
     let poolKey: String
+    /// Opts the card's video in to the session negative cache (reels plan P2).
+    var usesNegativeCache = false
     let playing: Bool
     let repeatWindow: Bool
     let restartGeneration: Int
@@ -29,28 +31,45 @@ struct StoryThumbnail: View {
     let onWindowCompleted: @MainActor () -> Void
     let onFailed: @MainActor () -> Void
     let onSkipped: @MainActor () -> Void
+    /// True while the rail holds for a handover: the tapped tile's player now belongs to the page that took it over, so a
+    /// window end neither seeks nor plays it. Off by default (the story rail).
+    var holding: () -> Bool = { false }
 
     var body: some View {
+        // The tile's own still (D20 rail poster chain); the viewer's page keeps reading `item`.
+        let tile = storyRailItem(item)
         ZStack {
             // Contained media leaves letterbox space: opaque black, as on `main`.
             Color.black
             if item.type == .video, playing {
                 StoryThumbnailVideo(
-                    item: item,
+                    item: tile,
                     poolKey: poolKey,
+                    usesNegativeCache: usesNegativeCache,
                     repeatWindow: repeatWindow,
                     fallbackDurationMs: fallbackDurationMs,
                     onWindowCompleted: onWindowCompleted,
                     onFailed: onFailed,
-                    onSkipped: onSkipped
+                    onSkipped: onSkipped,
+                    holding: holding
                 )
                 // A rail restart starts every card's window again.
                 .id(restartGeneration)
             } else {
-                StoryThumbnailStill(item: item)
+                StoryThumbnailStill(item: tile)
             }
         }
     }
+}
+
+/// The item a rail card draws its still from (D20). A video with a `railPosterUrl` shows that plain image (no
+/// BlurHash, so the dark backdrop holds while it loads) in the card's own fit, ahead of its own thumbnail and the
+/// generated poster; any other item is returned as it is. The viewer never calls this: it keeps reading `thumbnail`.
+func storyRailItem(_ item: StoryItemConfig) -> StoryItemConfig {
+    guard let rail = item.railPosterUrl else { return item }
+    var tile = item
+    tile.thumbnail = .image(source: rail, fit: item.thumbnailBoxFit, placeholder: nil)
+    return tile
 }
 
 extension StoryItemConfig {
@@ -140,9 +159,11 @@ struct StoryVideoSurface: View {
     let priority: PoolPriority
     let muted: Bool
     let playing: Bool
+    var suspended = false
     var loop = false
     var groundAfterFirstFrame: Color = .black
     var bare = false
+    var usesNegativeCache = false
     let startMs: Int64?
     var onReady: (DigiaVideoPlayer) -> Void = { _ in }
     var onEnded: () -> Void = {}
@@ -175,6 +196,7 @@ struct StoryVideoSurface: View {
                 loop: loop,
                 muted: muted,
                 autoplay: playing,
+                suspended: suspended,
                 groundAfterFirstFrame: groundAfterFirstFrame,
                 bare: bare,
                 playerKey: poolKey,
@@ -196,6 +218,7 @@ struct StoryVideoSurface: View {
                     onFailure()
                 },
                 onFailureUnrecoverable: onFailureUnrecoverable,
+                usesNegativeCache: usesNegativeCache,
                 onMutedByOther: onMutedByOther
             )
             if failed {
@@ -219,11 +242,13 @@ private let storyRailSeekRevealTolerance: Int64 = 250
 private struct StoryThumbnailVideo: View {
     let item: StoryItemConfig
     let poolKey: String
+    let usesNegativeCache: Bool
     let repeatWindow: Bool
     let fallbackDurationMs: Int
     let onWindowCompleted: @MainActor () -> Void
     let onFailed: @MainActor () -> Void
     let onSkipped: @MainActor () -> Void
+    let holding: () -> Bool
 
     @State private var driver: Task<Void, Never>?
     @State private var unrecoverable = false
@@ -255,6 +280,7 @@ private struct StoryThumbnailVideo: View {
             // A lone full window from 0 loops natively; any other window ends through the driver.
             loop: repeatWindow && item.thumbnailPlayback.durationMode == .full && authoredStartMs == 0,
             bare: true,
+            usesNegativeCache: usesNegativeCache,
             startMs: authoredStartMs,
             onReady: { ready in
                 failureWait?.cancel()
@@ -313,7 +339,7 @@ private struct StoryThumbnailVideo: View {
     }
 
     private func windowEnded() {
-        guard !completed, !gone, let player else { return }
+        guard !completed, !gone, !holding(), let player else { return }
         // A start past the end of a short video: from the top, once.
         if !retriedAtZero, startMs > 0, !startRevalidated {
             retriedAtZero = true

@@ -48,7 +48,11 @@ private func runSteps(
     world.handlers = handlers
     let stem = test.path.split(separator: "/").last.map(String.init) ?? test.path
     world.testStem = stem.hasSuffix(".yaml") ? String(stem.dropLast(5)) : stem
-    defer { world.tearDown() }
+    YamlReelsDriver.shared.begin(yamlDir: yamlDir)
+    defer {
+        world.tearDown()
+        YamlReelsDriver.shared.end()
+    }
     // `TEST_RUNNER_YAML_KEEP_GOING=1`: a failed step is recorded and the file
     // goes on, to see every failure of a file in one local run.
     let keepGoing = ProcessInfo.processInfo.environment["YAML_KEEP_GOING"] == "1"

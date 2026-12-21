@@ -36,7 +36,7 @@ struct CanvasCarouselRendererTests {
             let autoPlay, let autoPlayInterval, let animationDuration,
             let infiniteScroll, let cornerRadius,
             let showIndicator, let dotWidth, let dotHeight, let dotSpacing,
-            let dotColor, let activeDotColor, let effect
+            let dotColor, let activeDotColor, let effect, let alignment
         ) = widget else {
             Issue.record("Expected .carousel widget")
             return
@@ -58,6 +58,7 @@ struct CanvasCarouselRendererTests {
         #expect(dotColor == .literal("#FFCBD5E1"))
         #expect(activeDotColor == .literal("#FF4F46E5"))
         #expect(effect == "worm")
+        #expect(alignment == .center)
     }
 
     @Test("carousel parser clamps invalid values and applies defaults")
@@ -79,7 +80,7 @@ struct CanvasCarouselRendererTests {
             let autoPlay, let autoPlayInterval, let animationDuration,
             let infiniteScroll, let cornerRadius,
             let showIndicator, let dotWidth, let dotHeight, let dotSpacing,
-            _, _, _
+            _, _, _, _
         ) = clampedWidget else {
             Issue.record("Expected .carousel widget")
             return
@@ -101,7 +102,7 @@ struct CanvasCarouselRendererTests {
         let overUnityWidget = try parsedCarousel([
             "viewportFraction": 1.25 // > 1.0 -> fallback 0.88
         ])
-        guard case .carousel(_, _, let overFraction, _, _, _, _, _, _, _, _, _, _, _, _, _) = overUnityWidget else {
+        guard case .carousel(_, _, let overFraction, _, _, _, _, _, _, _, _, _, _, _, _, _, _) = overUnityWidget else {
             Issue.record("Expected .carousel widget")
             return
         }

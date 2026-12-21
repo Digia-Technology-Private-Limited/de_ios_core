@@ -26,6 +26,12 @@ enum CampaignConfigModel: Equatable {
     /// The launch splash. It has no trigger and no rule, so no router or picker ever selects it:
     /// the splash module reads it straight from the bundle. See `SplashConfig`.
     case splash(SplashConfig)
+    /// A reels campaign: a vertical, full-screen video player with an entry point.
+    case reels(ReelsConfig)
+    /// A campaign of a type this build knows whose config cannot render (a reels campaign with no
+    /// valid reel, say). Kept, so a trigger for it drops as `invalid_config` rather than as an
+    /// unknown key. `reason` is that drop's detail.
+    case invalidConfig(reason: String)
     /// A campaign whose type this SDK recognises but cannot render. Kept in
     /// the store for diagnostics rather than dropped, so the store mirrors the
     /// full set of campaigns the backend returned.
@@ -59,6 +65,8 @@ extension CampaignConfigModel {
         case .floaterStory(var value):
             value.videoPosters = posters
             return .floaterStory(value)
+        case .reels(let value):
+            return .reels(value.withVideoPosters(posters))
         case .gamification(var value):
             switch value.entryCanvas {
             case .inline(var entry)?:
@@ -73,7 +81,7 @@ extension CampaignConfigModel {
             return .gamification(value)
         // A carousel or banner draws images only. A splash already gets its posters from
         // `SplashMedia`, which writes them into the canvas JSON as `props.poster`.
-        case .inline, .banner, .splash, .unsupported:
+        case .inline, .banner, .splash, .unsupported, .invalidConfig:
             return self
         }
     }
@@ -196,6 +204,14 @@ struct CampaignModel: Equatable {
         case .gamification(let value):
             if case .inline(let entry)? = value.entryCanvas { return entry.slotKey }
             return nil
+        // An inline reels entry (inSlot or canvas) fills its slot like any inline campaign;
+        // direct and floating reels stay overlay competitors.
+        case .reels(let value):
+            switch value.entry {
+            case .inSlot(let slotKey, _, _): return slotKey
+            case .inlineCanvas(let card): return card.slotKey
+            case .direct, .floating: return nil
+            }
         default: return nil
         }
     }
@@ -337,6 +353,13 @@ struct CampaignModel: Equatable {
                       templateConfig, campaignLevel: selectedJson, designTokens: designTokens)
             else { return nil }
             config = .gamification(gamificationConfig)
+        case "reels":
+            switch try ReelsConfig.fromJson(
+                selectedJson.object("templateConfig"), campaignKey: campaignKey, designTokens: designTokens)
+            {
+            case .ok(let reelsConfig): config = .reels(reelsConfig)
+            case .invalid(let reason): config = .invalidConfig(reason: reason)
+            }
         case "splash":
             guard let templateConfig = selectedJson.object("templateConfig"),
                   let splashConfig = SplashConfig.fromJson(

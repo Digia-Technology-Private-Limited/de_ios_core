@@ -407,7 +407,7 @@ final class GameBridge: GameBridgeProtocol {
         let dismisses = parsed.actions.filter { if case .dismiss = $0 { return true }; return false }
         let runnable = parsed.actions.filter {
             switch $0 {
-            case .dismiss, .next, .previous, .openGame, .showStory: return false
+            case .dismiss, .next, .previous, .openGame, .showStory, .openReels: return false
             default: return true
             }
         }

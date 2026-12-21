@@ -20,9 +20,7 @@ let yamlUiHandlers: [String: YamlHandler] = [
     "inputText": inputText,
     "pickDate": pickDate,
     "assertDatePicker": assertDatePicker,
-    "back": unsupported(
-        "iOS has no system back gesture: an iOS nudge never closes from back. " +
-        "A file that needs it is iOS-specific by platform design."),
+    "back": yamlBack,
     "dismissStoryViewer": dismissStoryViewer,
     "assertGolden": assertGolden,
     "waitForAnimationToEnd": { world, _ in
@@ -162,6 +160,18 @@ let yamlUiHandlers: [String: YamlHandler] = [
     _ matches: @escaping (NSObject) -> Bool
 ) async throws {
     let point = try await resolveTapPoint(world, window, what: what, exactlyOne: exactlyOne, matches)
+    // The tablet host is a 1024 x 768 window on a phone-sized simulator screen: the digitizer cannot reach a point past the screen
+    // (R21-r1-18: the reels close at x 931 never saw a touch), so the element is activated as a screen reader would.
+    if !window.screen.bounds.contains(window.convert(point, to: nil)), let element = YamlWorld.find(in: window, where: matches) {
+        // The element that matched, or the button drawn at the same place (an id can sit on a wrapper around it).
+        let button = YamlWorld.find(in: window, where: {
+            $0.accessibilityTraits.contains(.button) && $0.accessibilityFrame == element.accessibilityFrame
+        })
+        if element.accessibilityActivate() || button?.accessibilityActivate() == true {
+            await world.settle()
+            return
+        }
+    }
     try TouchSynthesizer.tap(at: point, in: window)
 }
 
@@ -474,6 +484,14 @@ let yamlUiHandlers: [String: YamlHandler] = [
         // Content with no id or text (a full-screen story viewer): the finger
         // lands at the point, like tapOn's.
         let start = try pointOnScreen(point, in: window)
+        // A reels player that has just opened is hit by its root hosting view alone until its pager is laid out and mounted:
+        // a drag that goes down then reaches no pager (about one run in two on the 404 fixtures). A person cannot touch that
+        // early; wait, bounded, until the point reaches something inside the player.
+        let reelsRoot = { (view: UIView?) in view.map { String(describing: type(of: $0)).contains("ReelsPlayerLayerContent") } ?? false }
+        let deadline = Date().addingTimeInterval(3)
+        while reelsRoot(window.hitTest(start, with: nil)), Date() < deadline {
+            ComponentTestHost.drainRunLoop(for: 0.05)
+        }
         try TouchSynthesizer.drag(from: start, by: translation, in: window, duration: duration)
         // `settle: false` leaves animations running: a story viewer's progress
         // never idles, so settling after a swipe on it would fast-forward it.
@@ -873,6 +891,14 @@ private func pointOnScreen(_ point: String, in window: UIWindow) throws -> CGPoi
     // floater `FloaterMediaView`) do not read `canvasLottieRuntime`: they play on
     // wall-clock time, so pin every Lottie to its mid-frame before each capture,
     // mirroring `PipGoldenTests.holdLottie`.
+    // A reels page fades its play button in over 0.15 s (a transition driven by main-actor work): the settle's 30 ms drain lands
+    // part way through it and the button's pixels differ run to run (0.985-0.9999 against the golden). Reels files wait for
+    // the fade first, so no test needs a sleep. Other suites' goldens are recorded on the fast path and stay on it.
+    if yamlReelsLinkOverride != nil {
+        // Awaited, not drained: main-actor work (SwiftUI's update of the page) cannot run inside a drain of this main-actor step.
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        await world.settle()
+    }
     holdYamlLottie(in: window)
     var image = ComponentTestHost.renderImage(of: window)
     if world.isSplashTest { image = splashGoldenImage(world, host: window, settled: false) }

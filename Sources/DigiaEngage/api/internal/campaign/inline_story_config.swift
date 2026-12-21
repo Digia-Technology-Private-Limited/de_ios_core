@@ -31,6 +31,8 @@ struct StoryItemConfig: Equatable {
     var ctaCornerRadius: Int = 8
     var ctaAction: StoryCtaAction?
     var actions: [EngageAction] = []
+    /// A video item's rail-card-only poster (D20); the viewer never reads it. See ``storyRailItem(_:)``.
+    var railPosterUrl: String?
 
     static func fromJson(_ json: [String: Any]) -> StoryItemConfig? {
         guard let url = json["url"] as? String, !url.isEmpty else { return nil }
@@ -65,7 +67,8 @@ struct StoryItemConfig: Equatable {
             ctaBackgroundColor: json.nonBlankString("ctaBackgroundColor") ?? "#4945FF",
             ctaCornerRadius: json.int("ctaCornerRadius", default: 8),
             ctaAction: ctaAction,
-            actions: actions
+            actions: actions,
+            railPosterUrl: mediaType == .video ? railPosterUrlOf(json["railPosterUrl"]) : nil
         )
     }
 
@@ -283,6 +286,8 @@ struct InlineStoryConfig: Equatable {
     var defaultDuration: Int = 5000
     var restartOnCompleted: Bool = false
     var startMuted: Bool = false
+    /// D31 `playVideoCards`: false keeps the strip's video cards on their stills.
+    var playVideoCards: Bool = true
     var card: StoryCardConfig = StoryCardConfig()
     /// Set only for `previewMode: "singleImage"` with a usable `previewImage`; otherwise the strip.
     var previewImage: StoryPreviewImageConfig?
@@ -304,6 +309,7 @@ struct InlineStoryConfig: Equatable {
             defaultDuration: json.positiveInt("defaultDuration") ?? 5000,
             restartOnCompleted: json.bool("restartOnCompleted", default: false),
             startMuted: json.bool("startMuted", default: false),
+            playVideoCards: railPlaysVideoCards(json["playVideoCards"]),
             card: StoryCardConfig.fromJson(json.object("card")),
             previewImage: json.string("previewMode", default: "") == "singleImage"
                 ? StoryPreviewImageConfig.fromJson(json.object("previewImage"))

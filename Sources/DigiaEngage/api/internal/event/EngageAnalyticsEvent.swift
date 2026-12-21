@@ -599,20 +599,25 @@ enum StoriesEvent {
 
     struct StepDismissed: EngageAnalyticsEvent {
         let itemIndex: Int
+        /// Foreground ms spent on the page the user quit on.
+        var watchMs: Int64?
 
         var eventName: String { "Digia Step Dismissed" }
-        var properties: [String: Any] { nonNull([("item_index", itemIndex)]) }
+        var properties: [String: Any] { nonNull([("item_index", itemIndex), ("watch_ms", watchMs)]) }
     }
 
     struct Completed: EngageAnalyticsEvent {
         var itemTotal: Int?
         var timeToCompleteMs: Int64?
+        /// Foreground ms the story was open, from its first display to the completion.
+        var engagedMs: Int64?
 
         var eventName: String { "Digia Experience Completed" }
         var properties: [String: Any] {
             nonNull([
                 ("item_total", itemTotal),
                 ("time_to_complete_ms", timeToCompleteMs),
+                ("engaged_ms", engagedMs),
             ])
         }
     }
@@ -900,6 +905,129 @@ enum DeliveryEvent {
                 ("trigger_source", triggerSource),
                 ("screen_name", screenName),
             ]).merging(detail) { base, _ in base }
+        }
+    }
+}
+
+// MARK: - Reels
+
+/// The reels player's events (reels plan §2.4; Android `ReelsEvent`): the same five names as stories, `campaign_type = reels`.
+/// Every property rides in the nested `properties` map, and every event of a showing carries its `display_style`
+/// (`reels_direct`, `reels_floating`, `reels_in_slot`, `reels_canvas`). `item_index` is 1-based, as for stories and guides.
+enum ReelsEvent {
+    /// The entry is shown (`direct`: the player drew; `floating` and inline: the entry did).
+    struct Viewed: EngageAnalyticsEvent {
+        let displayStyle: String
+        var itemTotal: Int?
+        var slotKey: String?
+        var screenName: String?
+
+        var eventName: String { "Digia Experience Viewed" }
+        var properties: [String: Any] {
+            nonNull([
+                ("screen_name", screenName), ("display_style", displayStyle), ("item_total", itemTotal), ("slot_key", slotKey),
+            ])
+        }
+    }
+
+    /// An entry opened the player (`element_id` is always `reels_open`).
+    struct Opened: EngageAnalyticsEvent {
+        let displayStyle: String
+        var reelId: String?
+        var itemIndex: Int?
+
+        var eventName: String { "Digia Experience Clicked" }
+        var properties: [String: Any] {
+            nonNull([
+                ("display_style", displayStyle), ("element_id", "reels_open"), ("reel_id", reelId), ("item_index", itemIndex),
+            ])
+        }
+    }
+
+    /// One visit to a reel, when its first frame is drawn (an image: its first draw), once per visit (D19: no 1 s rule).
+    struct StepViewed: EngageAnalyticsEvent {
+        let displayStyle: String
+        let itemIndex: Int
+        let itemTotal: Int
+        let reelId: String?
+
+        var eventName: String { "Digia Step Viewed" }
+        var properties: [String: Any] {
+            nonNull([
+                ("display_style", displayStyle), ("item_index", itemIndex), ("item_total", itemTotal), ("reel_id", reelId),
+            ])
+        }
+    }
+
+    /// A tap on an overlay or chrome element that is not navigation only.
+    struct StepClicked: EngageAnalyticsEvent {
+        let displayStyle: String
+        let itemIndex: Int
+        let reelId: String?
+        let elementId: String?
+        let ctaLabel: String?
+        let actionType: String?
+        let actionUrl: String?
+        let ctaRole: String
+
+        var eventName: String { "Digia Step Clicked" }
+        var properties: [String: Any] {
+            nonNull([
+                ("display_style", displayStyle), ("item_index", itemIndex), ("reel_id", reelId), ("element_id", elementId),
+                ("cta_label", ctaLabel), ("action_type", actionType), ("action_url", actionUrl), ("cta_role", ctaRole),
+            ])
+        }
+    }
+
+    /// The end of one visit to a reel (D19). Every counter is that visit's own (the per-visit rule); `maxPercent` is nil when
+    /// the length is unknown. A reel that never drew still sends it, with no watch time.
+    struct StepDismissed: EngageAnalyticsEvent {
+        let displayStyle: String
+        let itemIndex: Int
+        let reelId: String?
+        let watchMs: Int64
+        let maxPercent: Int?
+        let loops: Int
+        let muted: Bool
+
+        var eventName: String { "Digia Step Dismissed" }
+        var properties: [String: Any] {
+            nonNull([
+                ("display_style", displayStyle), ("item_index", itemIndex), ("reel_id", reelId), ("watch_ms", watchMs),
+                ("max_percent", maxPercent), ("loops", loops), ("muted", muted),
+            ])
+        }
+    }
+
+    /// Every reel of the campaign has had a `Step Viewed` in this showing (D19): once per showing, in any order. As stories'
+    /// `Completed` it carries `display_style`, `item_total` and `time_to_complete_ms` (from the later of the player's first use and the showing's `Experience Viewed`).
+    struct Completed: EngageAnalyticsEvent {
+        let displayStyle: String
+        let itemTotal: Int
+        var timeToCompleteMs: Int64?
+
+        var eventName: String { "Digia Experience Completed" }
+        var properties: [String: Any] {
+            nonNull([
+                ("display_style", displayStyle), ("time_to_complete_ms", timeToCompleteMs), ("item_total", itemTotal),
+            ])
+        }
+    }
+
+    /// The showing ends: the player closes (`direct`), or the entry is removed (`floating`, inline). `engagedMs` is the sum of
+    /// the visits' `watch_ms` over the showing (D19).
+    struct Dismissed: EngageAnalyticsEvent {
+        let displayStyle: String
+        let dismissReason: String
+        var dwellMs: Int64?
+        let engagedMs: Int64
+
+        var eventName: String { "Digia Experience Dismissed" }
+        var properties: [String: Any] {
+            nonNull([
+                ("display_style", displayStyle), ("dismiss_reason", dismissReason), ("dwell_ms", dwellMs),
+                ("engaged_ms", engagedMs),
+            ])
         }
     }
 }

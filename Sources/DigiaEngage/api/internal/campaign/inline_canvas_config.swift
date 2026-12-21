@@ -283,7 +283,7 @@ struct InlineCanvasConfig: Equatable {
     let designWidth: Double
     var cornerRadius: Double = 0
     var margin: InlineCanvasMargin = .init()
-    let canvas: CampaignCanvas
+    var canvas: CampaignCanvas
     var statefulTimer: StatefulTimerConfig? = nil
     var variableSchemas: [VariableSchema] = []
     /// The posters the backend generated for this campaign's videos (`videoPosters`), set by
@@ -294,7 +294,8 @@ struct InlineCanvasConfig: Equatable {
     /// campaign parser can skip it rather than render a broken card.
     static func fromJson(
         _ json: [String: Any],
-        designTokens: DesignTokenCatalog = .empty
+        designTokens: DesignTokenCatalog = .empty,
+        allowReelsRail: Bool = false
     ) throws -> InlineCanvasConfig? {
         guard let slotKey = json.nonBlankString("slotKey")?.trimmingCharacters(in: .whitespacesAndNewlines),
               !slotKey.isEmpty,
@@ -304,7 +305,9 @@ struct InlineCanvasConfig: Equatable {
         // A canvas version this build cannot read. Collapsing the slot is the
         // right failure: the app shows its own content instead of a
         // half-understood card.
-        guard let canvas = try parseOrNil({ try CampaignCanvasParser(designTokens: designTokens).parse(canvasJson) })
+        guard let canvas = try parseOrNil({
+            try CampaignCanvasParser(designTokens: designTokens, allowReelsRail: allowReelsRail).parse(canvasJson)
+        })
         else { return nil }
 
         let marginJson = json.object("layout")?.object("margin") ?? [:]

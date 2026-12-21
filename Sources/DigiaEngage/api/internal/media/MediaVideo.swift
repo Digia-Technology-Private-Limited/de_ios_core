@@ -55,9 +55,14 @@ let mediaVideoBackdrop = Color(red: 0x1A / 255, green: 0x1A / 255, blue: 0x1A / 
 /// the video can't load (or the URL is unusable) it shows the "Video couldn't be loaded." box (the
 /// white warning triangle above the text on the dark ground), and reports health once:
 /// `invalid_url`, `http_4xx` or `decode`.
-/// A network failure, a timeout or a 5xx reports nothing and draws no box: the video keeps its
-/// still (or the dark ground) and its last frame, the engine raises the spinner over it after 1 s,
-/// and it plays when the network is back, before its first frame as after it. Never throws from
+/// What fails through the range cache: any HTTP status other than 2xx or 416 arrives as the
+/// engine's `.http(status)` (`videoCacheHTTPStatus`), and a showing that gets it fails and draws
+/// the box, a 5xx, 408 and 429 included; only a 4xx (408 and 429 too) is reported as `http_4xx`,
+/// a 5xx fails with no health report. A network failure or a timeout (the engine's `.network`)
+/// reports nothing and draws no box: the video keeps its still (or the dark ground) and its last
+/// frame, the engine raises the spinner over it after 1 s, and it plays when the network is back,
+/// before its first frame as after it. A stream has no range cache: only its 4xx (and a 404 from
+/// CoreMedia) is an `.http` failure; its other server faults stay `.network`. Never throws from
 /// the render path.
 ///
 /// The player always comes from the pool (`MediaServices.videoPool`, OD-15), at `poolPriority`.
@@ -164,6 +169,20 @@ struct MediaVideo: View {
     /// Called just before `onFailure` with whether the failure cannot heal by trying again (a 4xx,
     /// a bad URL, an unreadable file): the ones reported to health.
     var onFailureUnrecoverable: ((Bool) -> Void)? = nil
+    /// Opts the video in to the engine's session negative cache (reels plan P2): a link that already
+    /// failed with a 4xx (not 408, 429 or 416) or as an invalid URL fails at once, with no borrow and
+    /// no request. Only the reels surfaces ask for it; off, the link is tried as always.
+    var usesNegativeCache: Bool = false
+    /// Opts the video in to the engine holding its first-frame report while the start seek (`startMs`) is pending or in flight, so the
+    /// still stays until the video is at its start: a player that opens at 0 and is sought a moment later would otherwise show frame 0
+    /// and then jump (reels plan D21b, D24-1). Only the reels page asks for it; off, the report is immediate as always.
+    var holdsFirstFrameForStartSeek: Bool = false
+    /// False draws nothing where the "Video couldn't be loaded." box would go, so the caller draws the failure itself
+    /// (the reels page: its poster and "Video unavailable"). The failure is reported all the same.
+    var showFailedBox: Bool = true
+    /// True lets the spinner come after `spinnerDelay` also over a still (a `bare` video, a thumbnail, a
+    /// BlurHash or a `cover`), as a video with none does. The reels page draws its poster itself and still shows its spinner.
+    var spinnerOverStill: Bool = false
     var onMutedByOther: (() -> Void)? = nil
     /// How long a bare backdrop waits for the first frame before showing a spinner. Tests
     /// lengthen it to capture the backdrop alone.
@@ -184,10 +203,14 @@ struct MediaVideo: View {
 
     /// What the engine's `VideoShowing` is given on every update.
     func spec(url: String, key: String?) -> VideoShowingSpec {
-        VideoShowingSpec(
+        var spec = VideoShowingSpec(
             url: url, key: key, priority: poolPriority, loop: loop, muted: muted, volume: volume,
             autoplay: autoplay, replaceOnDecoderBusy: replaceOnDecoderBusy, startMs: startMs,
-            hasStill: bare || cover != nil || MediaVideoStill.canShow(thumbnailUrl: thumbnailUrl, blurHash: blurHash))
+            hasStill: !spinnerOverStill
+                && (bare || cover != nil || MediaVideoStill.canShow(thumbnailUrl: thumbnailUrl, blurHash: blurHash)))
+        spec.usesNegativeCache = usesNegativeCache
+        spec.holdsFirstFrameForStartSeek = holdsFirstFrameForStartSeek
+        return spec
     }
 
     @ViewBuilder
@@ -289,8 +312,10 @@ private struct MediaVideoContent: View {
         let _ = bindCallbacks()
         ZStack {
             if showing.failure != nil {
-                Color.black
-                MediaVideoFailedBox()
+                if video.showFailedBox {
+                    Color.black
+                    MediaVideoFailedBox()
+                }
             } else {
                 if !video.bare {
                     showing.firstFrameShown ? video.groundAfterFirstFrame : mediaVideoBackdrop
@@ -686,17 +711,19 @@ struct MediaPlayerControllerView: UIViewControllerRepresentable {
 /// Reports when that layer is ready to display, which is this view's first frame, and when it is
 /// not again.
 private struct MediaPlayerLayerView: UIViewRepresentable {
-    let player: DigiaVideoPlayer
+    /// Weak: a value SwiftUI has not replaced yet (a host out of the window) must not keep a player the pool destroyed.
+    weak var player: DigiaVideoPlayer?
     let gravity: AVLayerVideoGravity
     let onReadyForDisplay: (Bool) -> Void
 
     func makeUIView(context: Context) -> PlayerLayerView {
         let view = PlayerLayerView()
-        view.apply(player: player, gravity: gravity, onReady: onReadyForDisplay)
+        if let player { view.apply(player: player, gravity: gravity, onReady: onReadyForDisplay) }
         return view
     }
 
     func updateUIView(_ view: PlayerLayerView, context: Context) {
+        guard let player else { return view.detach() }
         view.apply(player: player, gravity: gravity, onReady: onReadyForDisplay)
     }
 

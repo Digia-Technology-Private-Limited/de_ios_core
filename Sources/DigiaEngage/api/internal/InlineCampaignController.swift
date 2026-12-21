@@ -8,6 +8,7 @@ final class InlineCampaignController: ObservableObject {
     @Published private var bannerConfigs: [String: InlineBannerConfig] = [:]
     @Published private var storyConfigs: [String: InlineStoryConfig] = [:]
     @Published private var canvasConfigs: [String: InlineCanvasConfig] = [:]
+    @Published private var reelsSlotConfigs: [String: InlineReelsSlotConfig] = [:]
     var onCampaignRemoved: ((CEPTriggerPayload, DismissReason) -> Void)?
 
     /// Every slot's current campaign, for the surface rule's occupant snapshot.
@@ -35,6 +36,20 @@ final class InlineCampaignController: ObservableObject {
         canvasConfigs[placementKey]
     }
 
+    func getReelsSlotConfig(_ placementKey: String) -> InlineReelsSlotConfig? {
+        reelsSlotConfigs[placementKey]
+    }
+
+    /// D25: the campaign `placementKey` shows is a reels `inSlot` entry with `adaptToSlotHeight` on.
+    func slotAdaptsToHeight(_ placementKey: String) -> Bool {
+        reelsSlotConfigs[placementKey]?.adaptToSlotHeight ?? false
+    }
+
+    /// ``slotAdaptsToHeight(_:)`` as it changes, current value first, without repeats.
+    func slotAdaptsToHeightChanges(_ placementKey: String) -> AnyPublisher<Bool, Never> {
+        $reelsSlotConfigs.map { $0[placementKey]?.adaptToSlotHeight ?? false }.removeDuplicates().eraseToAnyPublisher()
+    }
+
     func setCampaign(_ placementKey: String, payload: CEPTriggerPayload) {
         let previous = campaigns[placementKey]
         var next = campaigns
@@ -54,6 +69,7 @@ final class InlineCampaignController: ObservableObject {
         bannerConfigs.removeValue(forKey: placementKey)
         storyConfigs.removeValue(forKey: placementKey)
         canvasConfigs.removeValue(forKey: placementKey)
+        reelsSlotConfigs.removeValue(forKey: placementKey)
         var next = carouselConfigs
         next[placementKey] = config
         carouselConfigs = next
@@ -63,6 +79,7 @@ final class InlineCampaignController: ObservableObject {
         bannerConfigs.removeValue(forKey: placementKey)
         carouselConfigs.removeValue(forKey: placementKey)
         canvasConfigs.removeValue(forKey: placementKey)
+        reelsSlotConfigs.removeValue(forKey: placementKey)
         var next = storyConfigs
         next[placementKey] = config
         storyConfigs = next
@@ -72,6 +89,7 @@ final class InlineCampaignController: ObservableObject {
         carouselConfigs.removeValue(forKey: placementKey)
         storyConfigs.removeValue(forKey: placementKey)
         canvasConfigs.removeValue(forKey: placementKey)
+        reelsSlotConfigs.removeValue(forKey: placementKey)
         var next = bannerConfigs
         next[placementKey] = config
         bannerConfigs = next
@@ -81,9 +99,20 @@ final class InlineCampaignController: ObservableObject {
         carouselConfigs.removeValue(forKey: placementKey)
         storyConfigs.removeValue(forKey: placementKey)
         bannerConfigs.removeValue(forKey: placementKey)
+        reelsSlotConfigs.removeValue(forKey: placementKey)
         var next = canvasConfigs
         next[placementKey] = config
         canvasConfigs = next
+    }
+
+    func setReelsSlotConfig(_ placementKey: String, config: InlineReelsSlotConfig) {
+        carouselConfigs.removeValue(forKey: placementKey)
+        storyConfigs.removeValue(forKey: placementKey)
+        bannerConfigs.removeValue(forKey: placementKey)
+        canvasConfigs.removeValue(forKey: placementKey)
+        var next = reelsSlotConfigs
+        next[placementKey] = config
+        reelsSlotConfigs = next
     }
 
     func removeCampaign(_ campaignID: String) {
@@ -100,6 +129,7 @@ final class InlineCampaignController: ObservableObject {
             bannerConfigs.removeValue(forKey: key)
             storyConfigs.removeValue(forKey: key)
             canvasConfigs.removeValue(forKey: key)
+            reelsSlotConfigs.removeValue(forKey: key)
         }
         notifyRemovedCampaigns(removedPayloads)
     }
@@ -112,6 +142,7 @@ final class InlineCampaignController: ObservableObject {
         bannerConfigs.removeValue(forKey: placementKey)
         storyConfigs.removeValue(forKey: placementKey)
         canvasConfigs.removeValue(forKey: placementKey)
+        reelsSlotConfigs.removeValue(forKey: placementKey)
         if let removed { notifyRemovedCampaigns([removed], reason: reason) }
     }
 
@@ -122,6 +153,7 @@ final class InlineCampaignController: ObservableObject {
         bannerConfigs.removeAll()
         storyConfigs.removeAll()
         canvasConfigs.removeAll()
+        reelsSlotConfigs.removeAll()
         notifyRemovedCampaigns(removed)
     }
 

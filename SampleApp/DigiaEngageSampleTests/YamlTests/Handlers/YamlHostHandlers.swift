@@ -7,7 +7,7 @@ import UIKit
 /// commands that drive the host app rather than the SDK's public calls.
 /// Mirrors `handlers/host.dart`.
 let yamlHostHandlers: [String: YamlHandler] = [
-    "mountSlot": { try await mount($0, "slot", $1["key"] as? String ?? "") },
+    "mountSlot": { YamlReelsHostHeight.record($1); try await mount($0, "slot", $1["key"] as? String ?? "") },
     "unmountSlot": { try await unmount($0, "slot", $1["key"] as? String ?? "") },
     "mountAnchor": { try await mount($0, "anchor", $1["key"] as? String ?? "") },
     "unmountAnchor": { try await unmount($0, "anchor", $1["key"] as? String ?? "") },
@@ -159,6 +159,10 @@ let yamlHostHandlers: [String: YamlHandler] = [
             line: world.step.line)
     }
     let frameInWindow = window.convert(frame, from: window.screen.coordinateSpace)
+    if let point = reelsRailTilePoint(key: key, index: index, slotFrame: frameInWindow, in: window) {
+        try TouchSynthesizer.tap(at: point, in: window)
+        return
+    }
     // A canvas story rail's card is tapped where the rail draws it: on a wide
     // window the canvas card is capped and centred, so the slot's top-left is
     // empty margin (as Android taps the rail's first card, not a slot offset).

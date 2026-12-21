@@ -760,6 +760,19 @@ enum CampaignCanvasRendererRegistry {
             return AnyView(
                 CanvasStoryRailRenderer(widget: widget, isDark: dark, onAction: onAction))
         },
+        // The reels rail: the story rail's view over the reels the card's host provides
+        // (`EnvironmentValues.reelsInlineHost`). It draws nothing, and cannot be hit, without that host or with
+        // `showRail` off. See `ReelsRail`.
+        "reelsRail": { widget, _, _ in
+            guard case .reelsRail(_, let showRail, let ratio, let spacing, let radius, let playVideoCards) = widget else {
+                return AnyView(EmptyView())
+            }
+            return AnyView(
+                ReelsRail(
+                    showRail: showRail,
+                    metrics: ReelsRailMetrics(aspectRatio: ratio, spacing: spacing, cornerRadius: radius),
+                    playVideoCards: playVideoCards))
+        },
         "storyProgress": { widget, dark, _ in
             guard
                 case .storyProgress(_, let active, let track, let barHeight, let radius, let gap) =
@@ -810,6 +823,7 @@ enum CampaignCanvasRendererRegistry {
         case .divider: key = "divider"
         case .carousel: key = "carousel"
         case .story: key = "story"
+        case .reelsRail: key = "reelsRail"
         case .storyProgress: key = "storyProgress"
         case .storyClose: key = "storyClose"
         case .storyMute: key = "storyMute"
@@ -837,6 +851,7 @@ enum CampaignCanvasRendererRegistry {
         case .divider: key = "divider"
         case .carousel: key = "carousel"
         case .story: key = "story"
+        case .reelsRail: key = "reelsRail"
         case .storyProgress: key = "storyProgress"
         case .storyClose: key = "storyClose"
         case .storyMute: key = "storyMute"

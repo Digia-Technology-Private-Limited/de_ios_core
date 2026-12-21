@@ -120,19 +120,23 @@ struct DigiaInlineCanvasView: View {
             switch interaction {
             case let .carouselSlideViewed(index, total, auto):
                 stepGate.onStep(index: index, total: total, auto: auto)
+            case let .carouselRailViewed(visible, total, auto):
+                stepGate.onRailVisible(visible, total: total, auto: auto)
             case .storyOpened:
                 SDKInstance.shared.storyReporter.reportStoryOpened(payload)
             case let .storyPageViewed(index, total):
                 SDKInstance.shared.storyReporter.reportStoryStepViewed(
                     payload, itemIndex: index + 1, itemTotal: total
                 )
-            case let .storyPageDismissed(index, _):
-                SDKInstance.shared.storyReporter.reportStoryStepDismissed(payload, itemIndex: index + 1)
-            case let .storyCompleted(total, timeToCompleteMs):
+            case let .storyPageDismissed(index, _, watchMs):
+                SDKInstance.shared.storyReporter.reportStoryStepDismissed(
+                    payload, itemIndex: index + 1, watchMs: watchMs.map(Int64.init))
+            case let .storyCompleted(total, timing):
                 SDKInstance.shared.storyReporter.reportStoryCompleted(
                     payload,
                     itemTotal: total,
-                    timeToCompleteMs: timeToCompleteMs.map(Int64.init)
+                    timeToCompleteMs: timing.timeToCompleteMs.map(Int64.init),
+                    engagedMs: timing.engagedMs.map(Int64.init)
                 )
             }
         })
@@ -146,34 +150,43 @@ struct DigiaInlineCanvasView: View {
         guard SDKInstance.shared.inlineController.getCampaign(config.slotKey) == payload else { return }
         if timerContext == nil { SDKInstance.shared.inlineReporter.reportSlotFirstRender(payload) }
         guard SDKInstance.shared.inlineController.getCampaign(config.slotKey) == payload else { return }
-        SDKInstance.shared.nudgeOrchestrator.reportPrimaryCTAClick(payload: payload, elementId: request.elementId, isPrimary: request.isPrimary)
+        // A tap on a reels entry that opens reels is decided here, synchronously, and sends no generic or
+        // primary click whether the open is refused or not: the reels click is the surface's (`reels_open`, once presented). Another campaign type
+        // keeps its own clicks (P4r1-03).
+        let reelsTap = SDKInstance.shared.reelsEntryTap(request.actions, payload: payload)
+        if reelsTap == .notReels {
+            SDKInstance.shared.nudgeOrchestrator.reportPrimaryCTAClick(payload: payload, elementId: request.elementId, isPrimary: request.isPrimary)
+        }
         guard !request.actions.isEmpty else { return }
-        let action = request.actions.first?.resolved(with: variables)
+        // The click's action is the first that is not `Action.openReels` (P4r2-02), as in the floater window.
+        let action = request.actions.first(where: { !$0.isOpenReels })?.resolved(with: variables)
         // A tap inside a slide or a page is a *step* click, matching what the legacy carousel and
         // story report; a tap on the card itself stays a canvas click.
-        switch request.step?.kind {
-        case .carouselSlide:
-            SDKInstance.shared.inlineReporter.reportCarouselStepClicked(
-                payload: payload, itemIndex: (request.step?.index ?? 0) + 1, action: action
-            )
-        case .storyPage:
-            SDKInstance.shared.storyReporter.reportStoryStepClicked(
-                payload,
-                itemIndex: (request.step?.index ?? 0) + 1,
-                ctaLabel: request.label,
-                actionType: action?.analyticsType,
-                actionUrl: action?.analyticsURL
-            )
-        case nil:
-            SDKInstance.shared.inlineReporter.emitInlineCanvasClick(
-                payload: payload,
-                elementId: request.elementId,
-                ctaLabel: request.label,
-                actionType: action?.analyticsType,
-                actionUrl: action?.analyticsURL,
-                ctaRole: request.isPrimary ? "primary" : "secondary",
-                timerContext: timerContext
-            )
+        if reelsTap == .notReels {
+            switch request.step?.kind {
+            case .carouselSlide:
+                SDKInstance.shared.inlineReporter.reportCarouselStepClicked(
+                    payload: payload, itemIndex: (request.step?.index ?? 0) + 1, action: action
+                )
+            case .storyPage:
+                SDKInstance.shared.storyReporter.reportStoryStepClicked(
+                    payload,
+                    itemIndex: (request.step?.index ?? 0) + 1,
+                    ctaLabel: request.label,
+                    actionType: action?.analyticsType,
+                    actionUrl: action?.analyticsURL
+                )
+            case nil:
+                SDKInstance.shared.inlineReporter.emitInlineCanvasClick(
+                    payload: payload,
+                    elementId: request.elementId,
+                    ctaLabel: request.label,
+                    actionType: action?.analyticsType,
+                    actionUrl: action?.analyticsURL,
+                    ctaRole: request.isPrimary ? "primary" : "secondary",
+                    timerContext: timerContext
+                )
+            }
         }
         // Hide means something slot-specific here: clear this slot for the
         // session. That deliberately bypasses the stickiness which otherwise
@@ -196,7 +209,9 @@ struct DigiaInlineCanvasView: View {
                     openGame: {
                         SDKInstance.shared.gamification.openGame(
                             forPayload: payload, reportClick: !request.isPrimary)
-                    }
+                    },
+                    // `Action.openReels` was decided above, synchronously.
+                    openReels: { _ in }
                 )
             )
         }
