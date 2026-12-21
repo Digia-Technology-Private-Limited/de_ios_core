@@ -4,6 +4,7 @@ import Testing
 import UIKit
 
 @testable import DigiaEngage
+@testable import DigiaVideoEngine
 
 extension HostedUITests {
 /// What a rendered story viewer counts as the foreground time of a page (D19 item 6): a hold under a finger counts, the app in the
@@ -48,6 +49,69 @@ struct StoryViewerForegroundHostedTests {
         window.rootViewController = UIHostingController(rootView: view)
         window.makeKeyAndVisible()
         return window
+    }
+
+    // The real engine mutes before the viewer can classify the callback. Lifecycle order determines
+    // whether the viewer saves that mute or restores the sound choice on return.
+    @Test("a story restores sound after Home in either notification order and stays muted after a real interruption",
+          arguments: ["beganFirst", "backgroundFirst", "foreground"])
+    func interruptionMute(order: String) async throws {
+        let reporter = Reporter()
+        let harness = try await SdkHarness.start(campaigns: [])
+        defer { harness.tearDown(); MediaServices.reset() }
+        MediaServices.override(videoSession: YamlTestkitURLProtocol.mediaSession())
+        let entry = StoryViewerEntry(
+            stories: [StoryItemConfig(type: .video, url: "https://testkit.local/assets/movie.mp4", duration: nil)],
+            startIndex: 0, handover: nil, restartOnCompleted: true, startMuted: false,
+            defaultDurationMs: 60_000, reporter: reporter, onDismiss: {})
+        try harness.mount {
+            StoryViewer(entry: entry) { context in
+                Button(context.muted ? "Story muted" : "Story audible", action: context.toggleMute)
+            }
+        }
+        func post(_ name: Notification.Name) { NotificationCenter.default.post(name: name, object: nil) }
+        func interruption(_ type: AVAudioSession.InterruptionType) {
+            NotificationCenter.default.post(
+                name: AVAudioSession.interruptionNotification, object: nil,
+                userInfo: [AVAudioSessionInterruptionTypeKey: type.rawValue])
+        }
+        let pool = MediaServices.current.videoPool
+        let key = storyPoolKey(namespace: nil, index: 0)
+        try await harness.waitUntil("the story plays with sound", timeout: 5) {
+            pool.heldPlayer(for: key)?.isPlaying == true && pool.sound.hasOwner && harness.isShowing("Story audible")
+        }
+        let player = try #require(pool.heldPlayer(for: key))
+
+        if order == "backgroundFirst" { post(UIApplication.didEnterBackgroundNotification) }
+        interruption(.began)
+        #expect(player.avPlayer.isMuted, "the engine mutes synchronously")
+        if order == "beganFirst" {
+            try await Task.sleep(nanoseconds: 50_000_000)
+            post(UIApplication.didEnterBackgroundNotification)
+        }
+
+        if order == "foreground" {
+            let before = player.positionMs
+            try await harness.waitUntil("the muted story keeps playing") {
+                player.positionMs > before + 200 && harness.isShowing("Story muted")
+            }
+            interruption(.ended)
+            try await harness.settle(0.4)
+            #expect(player.isPlaying && player.avPlayer.isMuted && harness.isShowing("Story muted"))
+            try await harness.tap(label: "Story muted")
+            try await harness.waitUntil("the tap restores sound") {
+                player.isPlaying && !player.avPlayer.isMuted && harness.isShowing("Story audible")
+            }
+        } else {
+            try await harness.waitUntil("the background pauses the story") { !player.isPlaying }
+            try await harness.settle(0.4)
+            #expect(harness.isShowing("Story audible"), "Home did not change the saved choice")
+            post(UIApplication.willEnterForegroundNotification)
+            post(UIApplication.didBecomeActiveNotification)
+            try await harness.waitUntil("the story resumes with sound") {
+                player.isPlaying && !player.avPlayer.isMuted && harness.isShowing("Story audible")
+            }
+        }
     }
 
     // Fails if the viewer stops handing `foreground` to its session (`.onChange(of: foreground)`), or counts a hold as time

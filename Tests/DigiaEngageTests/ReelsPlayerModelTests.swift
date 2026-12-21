@@ -257,6 +257,21 @@ struct ReelsPlayerModelTests {
         #expect(resumes(1) == false, "a page that was left owes no remount resume: its place is the session's memory (D21b)")
     }
 
+    @Test("a new reels sound choice cancels the engine's pending mute")
+    func userSoundChoiceCancelsPendingMute() async throws {
+        var config = ReelsPlayerConfig()
+        config.startMuted = false
+        let reels = [Reel(id: "r0", videoUrl: "https://cdn.test/r0.mp4", posterUrl: nil, overlay: nil)]
+        let model = ReelsPlayerModel(
+            reels: reels, startIndex: 0, config: config, interruptionCenter: NotificationCenter())
+        model.callbacks(for: 0).onMutedByOther()
+        #expect(!model.session.muted, "the surface is still classifying the engine mute")
+        model.session.chooseMuted(true)
+        model.session.chooseMuted(false)
+        try await Task.sleep(nanoseconds: 450_000_000)
+        #expect(!model.session.muted)
+    }
+
     // Fails if a tap on a slot that was not playing pauses it (`ReelsPlayerModel.slotTap`, D21: the tap only asks for the turn),
     // if a tap on a playing one stops asking the page to pause, if any tap changes the sound again (Q2: the sound is the mute
     // button's), or if the first tap on a metered slot stops starting it with sound (D6, D16).
