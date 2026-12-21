@@ -26,6 +26,7 @@ struct YamlContract {
         if let mount = commands["mountSlot"], FileManager.default.fileExists(atPath: fragment.path) {
             var args = mount.args
             args["hostHeight"] = "json"
+            args["host"] = "string"
             commands["mountSlot"] = YamlCommandSpec(name: mount.name, main: mount.main, args: args, required: mount.required)
         }
         return YamlContract(commands: commands)
