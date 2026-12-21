@@ -220,7 +220,7 @@ struct CanvasCarouselRenderer: View {
     /// there must be enough clones that those neighbours exist — one clone
     /// left a blank gap beside the slide the loop had just wrapped onto.
     private var loopClones: Int {
-        guard case .carousel(_, _, let viewportFraction, _, _, _, _, _, _, _, _, _, _, _, _, _) = widget,
+        guard case .carousel(_, _, let viewportFraction, _, _, _, _, _, _, _, _, _, _, _, _, _, _) = widget,
               viewportFraction > 0, viewportFraction.isFinite else { return 1 }
         let peeking = ((1 - viewportFraction) / (2 * viewportFraction)).rounded(.up)
         return Int(min(max(peeking, 0), 8)) + 1
@@ -237,8 +237,12 @@ struct CanvasCarouselRenderer: View {
             let autoPlay, let autoPlayInterval, let animationDuration,
             let infiniteScroll, let cornerRadius,
             let showIndicator, let dotWidth, let dotHeight, let dotSpacing,
-            let dotColor, let activeDotColor, _
+            let dotColor, let activeDotColor, _, let slideAlignment
         ) = widget, !slides.isEmpty else { return AnyView(EmptyView()) }
+        // A product rail (#489) has its own stops, dots and analytics; the centred carousel below is untouched.
+        if slideAlignment == .start {
+            return AnyView(CanvasCarouselRailRenderer(widget: widget, isDark: isDark, onAction: onAction))
+        }
 
         return AnyView(
             UnscaledHostBox { size, scale in
@@ -683,6 +687,10 @@ final class CarouselStripMotion {
     }
 
     var isAtRest: Bool { Date().timeIntervalSince(lastMove) >= Self.restDelay }
+
+    /// How far the strip has scrolled, or nil until it has been measured once. Read by the
+    /// start-aligned rail, whose stops are offsets rather than pages.
+    var measuredOffset: CGFloat? { stride > 0 ? offset : nil }
 
     func moved(
         to offset: CGFloat,

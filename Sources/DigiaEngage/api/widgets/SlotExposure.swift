@@ -12,6 +12,7 @@ final class CarouselStepGate {
         didSet {
             guard payload != oldValue else { return }
             sentIndex = -1
+            railSent = []
             send()
         }
     }
@@ -19,6 +20,10 @@ final class CarouselStepGate {
     private var total = 0
     private var auto = false
     private var sentIndex = -1
+    /// A start-aligned carousel (#489): the slides wholly on screen now, nil for a centred one.
+    private var railVisible: [Int]?
+    /// The slides on screen when Step Viewed was last sent; only slides new since then are sent.
+    private var railSent: [Int] = []
 
     init(payload: CEPTriggerPayload) {
         self.payload = payload
@@ -39,7 +44,27 @@ final class CarouselStepGate {
         send()
     }
 
+    /// A start-aligned carousel came to rest with `visible` on screen. Every slide in it that was not
+    /// on screen at the last send is sent, so a first appearance reports the whole row.
+    func onRailVisible(_ visible: [Int], total: Int, auto: Bool) {
+        railVisible = visible
+        self.total = total
+        self.auto = auto
+        send()
+    }
+
     private func send() {
+        if let railVisible {
+            guard exposed else { return }
+            let fresh = railVisible.filter { !railSent.contains($0) }
+            railSent = railVisible
+            for index in fresh {
+                SDKInstance.shared.inlineReporter.reportCarouselStepViewed(
+                    payload: payload, itemIndex: index + 1, itemTotal: total, auto: auto
+                )
+            }
+            return
+        }
         guard exposed, index >= 0, index != sentIndex else { return }
         sentIndex = index
         SDKInstance.shared.inlineReporter.reportCarouselStepViewed(

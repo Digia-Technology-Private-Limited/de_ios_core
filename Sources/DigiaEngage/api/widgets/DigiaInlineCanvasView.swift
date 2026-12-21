@@ -120,6 +120,8 @@ struct DigiaInlineCanvasView: View {
             switch interaction {
             case let .carouselSlideViewed(index, total, auto):
                 stepGate.onStep(index: index, total: total, auto: auto)
+            case let .carouselRailViewed(visible, total, auto):
+                stepGate.onRailVisible(visible, total: total, auto: auto)
             case .storyOpened:
                 SDKInstance.shared.storyReporter.reportStoryOpened(payload)
             case let .storyPageViewed(index, total):
