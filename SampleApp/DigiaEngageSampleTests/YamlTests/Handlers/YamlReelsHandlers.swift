@@ -21,6 +21,7 @@ let yamlReelsHandlers: [String: YamlHandler] = [
     "scrollToReelsExposure": scrollToReelsExposure,
     "activateReelsControl": activateReelsControl,
     "setReelsVolumeLevel": setReelsVolumeLevel,
+    "setReelsAudioInterruption": setReelsAudioInterruption,
 ]
 
 // MARK: - Per-file state
@@ -1004,6 +1005,18 @@ private let slotPlayerKeys: Set<String> = [
     } else {
         driver.volume = YamlReelsVolume(level: level)
     }
+    await world.settle()
+}
+
+@MainActor private func setReelsAudioInterruption(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    guard let active = args["active"] as? Bool else {
+        throw world.reelsFail("setReelsAudioInterruption requires an active flag")
+    }
+    let type: AVAudioSession.InterruptionType = active ? .began : .ended
+    var info: [AnyHashable: Any] = [AVAudioSessionInterruptionTypeKey: type.rawValue]
+    if !active { info[AVAudioSessionInterruptionOptionKey] = AVAudioSession.InterruptionOptions.shouldResume.rawValue }
+    NotificationCenter.default.post(name: AVAudioSession.interruptionNotification, object: nil, userInfo: info)
     await world.settle()
 }
 
