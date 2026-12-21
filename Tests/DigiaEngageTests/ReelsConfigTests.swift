@@ -71,7 +71,7 @@ struct ReelsConfigTests {
             ("canvas without card",
              try parse(entry: "{\"kind\":\"inline\",\"inlineStyle\":\"canvas\"}", extra: ",\"slotKey\":\"s\"")),
             ("empty reels", try parse(reels: [])),
-            ("no valid reel", try parse(reels: [reel(nil), reel("a", url: "http://cdn.test/a.mp4")])),
+            ("no valid reel", try parse(reels: [reel(nil), reel("a", extra: #","type":"gif""#)])),
         ]
         for (name, config) in cases { #expect(isInvalid(config), "\(name): \(config)") }
         // The same inline entry is valid once the missing piece is there.
@@ -81,39 +81,24 @@ struct ReelsConfigTests {
         _ = try reelsConfig(valid)
     }
 
-    @Test("which reels survive")
-    func survivors() throws {
-        let twentyTwo = (1...22).map { reel("r\($0)") }
-        #expect(try reelsConfig(try parse(reels: twentyTwo)).reels.map(\.id) == (1...20).map { "r\($0)" })
+    @Test("the parser retains all 22 reels in order")
+    func moreThanTwentyReels() throws {
+        let ids = (1...22).map { "r\($0)" }
+        let parsed = try reelsConfig(try parse(reels: ids.map { reel($0) }))
+        #expect(parsed.reels.map(\.id) == ids)
+    }
 
+    @Test("missing IDs and duplicate IDs are filtered; the first reel keeps its ID even with an unusable link")
+    func survivors() throws {
         let mixed = try reelsConfig(try parse(reels: [
-            reel("a", url: "https://cdn.test/first.mp4"),
+            reel("a", url: "HTTPS://cdn.test/first.mp4"),
             reel(nil),
             reel("b", url: "http://cdn.test/b.mp4"),
-            reel("a", url: "https://cdn.test/second.mp4"),
+            reel("b", url: "https://cdn.test/replacement.mp4"),
             reel("c"),
         ])).reels
-        // No id and a non-https link are left out, the duplicate keeps the first, and order is kept.
-        #expect(mixed.map(\.id) == ["a", "c"])
-        #expect(mixed.map(\.videoUrl) == ["https://cdn.test/first.mp4", "https://cdn.test/c.mp4"])
-    }
-
-    // The duplicate check runs after the https check, so `[a(http), a(https)]` keeps the second.
-    @Test("a reel left out for its link does not reserve its id")
-    func leftOutReelDoesNotReserveItsId() throws {
-        let kept = try reelsConfig(try parse(reels: [
-            reel("a", url: "http://cdn.test/a.mp4"), reel("a", url: "https://cdn.test/a.mp4"),
-        ])).reels
-        #expect(kept.map(\.videoUrl) == ["https://cdn.test/a.mp4"])
-    }
-
-    // Pins "the cap counts the surviving reels": invalid reels before the 20th valid one must not use up the cap.
-    @Test("invalid reels do not use up the cap")
-    func invalidReelsDoNotUseUpTheCap() throws {
-        let valid = (1...20).map { reel("v\($0)") }
-        let kept = try reelsConfig(try parse(reels: [reel(nil), reel("bad", url: "http://x/a.mp4")] + valid)).reels
-        #expect(kept.count == 20)
-        #expect(kept.last?.id == "v20")
+        #expect(mixed.map(\.id) == ["a", "b", "c"])
+        #expect(mixed.map(\.videoUrl) == ["HTTPS://cdn.test/first.mp4", "http://cdn.test/b.mp4", "https://cdn.test/c.mp4"])
     }
 
     @Test("a poster override that is not https is ignored")
@@ -314,12 +299,14 @@ struct ReelsConfigTests {
         #"{"id":"b_big","type":"image","imageUrl":"https://cdn.test/c.jpg","durationSec":500,"fit":"contain"}"#,
     ]
 
-    @Test("the bad-types fixture: an unknown type, a non-https or missing image link drop the reel; a bad duration or fit degrades")
+    @Test("the bad-types fixture: an unknown type drops the reel; bad image links keep their positions and bad duration or fit degrades")
     func badTypesDecisionTable() throws {
         let reels = try reelsConfig(try parse(reels: badTypes)).reels
-        #expect(reels.map(\.id) == ["ok1", "b_fit", "b_dur", "b_neg", "b_big"])
+        #expect(reels.map(\.id) == ["ok1", "b_http", "b_noimg", "b_fit", "b_dur", "b_neg", "b_big"])
         let byId = Dictionary(uniqueKeysWithValues: reels.map { ($0.id, $0) })
         #expect(byId["ok1"]?.isImage == false)
+        #expect(byId["b_http"]?.imageUrl == "http://cdn.test/a.jpg")
+        #expect(byId["b_noimg"]?.imageUrl == "")
         #expect(byId["b_fit"]?.fit == .cover)
         // A duration that is not a number or not positive is 5 s; one past the bound is 60 s; a link is read case-insensitively.
         #expect(byId["b_dur"]?.isImage == true)
