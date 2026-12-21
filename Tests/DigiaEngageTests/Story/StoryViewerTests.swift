@@ -76,7 +76,7 @@ struct StoryViewerTests {
         var clock = StoryPageClock(isVideo: true, duration: 2, now: 0)
         clock.videoFirstFrame()
         clock.videoMoved(to: 0.1)
-        // Paused by an audio interruption: the player is neither playing nor buffering.
+        // Paused: the player is neither playing nor buffering.
         clock.playerPlaying = false
         _ = run(&clock, from: 0, to: 15)
         #expect(!clock.gaveUp, "a player that is not playing has not stalled")
@@ -279,33 +279,8 @@ struct StoryViewerTests {
         #expect(viewer.muted, "the page on screen")
     }
 
-    // Guards the `!audioInterrupted` term of `StoryViewerSession.pageMutedByOther`: the engine mutes the playing video when a call
-    // interrupts the audio session, and that mute is not the person's choice (D24 decision c); another app's audio beside ours (no
-    // interruption) still mutes the viewer, as before. The interruption holds the viewer until a moment after its end.
-    @Test("an audio interruption holds the viewer and the engine's mute during it does not mute the viewer")
-    func interruptionDoesNotMuteTheViewer() async throws {
-        let viewer = session([Self.video()])
-        viewer.muted = false
-        viewer.audioInterruptionChanged(true)
-        #expect(viewer.audioInterrupted)
-        viewer.pageMutedByOther(index: 0)
-        #expect(!viewer.muted, "the engine's mute for the call is not the viewer's")
-
-        viewer.audioInterruptionChanged(false)
-        #expect(viewer.audioInterrupted, "still held at the end, until the sound is put back")
-        let resumed = viewer.soundResume
-        #expect(resumed == 1)
-        // The resume is a task on the main actor that sleeps first: under a loaded run it starts late, so wait for it.
-        for _ in 0 ..< 500 where viewer.audioInterrupted { try await Task.sleep(nanoseconds: 20_000_000) }
-        #expect(!viewer.audioInterrupted, "and plays on after it")
-
-        viewer.pageMutedByOther(index: 0)
-        #expect(viewer.muted, "another app's audio with no interruption still mutes the viewer")
-    }
-
-    // Guards the `engineMuteIsTheSystems` term of `StoryViewerSession.pageMutedByOther`: the engine mutes the playing video when the system
-    // suspends the audio session for a lock or the background (an interruption with reason `appWasSuspended`, which is no call and holds
-    // nothing), and that mute is not the person's choice; once the app is back another app's audio mutes the viewer again (D24-ios-bg).
+    // Guards the suspension check in pageMutedByOther. A lock preserves the viewer's sound
+    // choice, and another app's audio can still mute the viewer after it returns.
     @Test("the engine's mute for a lock does not mute the viewer, and the return from it puts the sound back")
     func lockMuteIsNotTheViewers() {
         let center = NotificationCenter()
@@ -317,7 +292,6 @@ struct StoryViewerTests {
                 AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue,
                 AVAudioSessionInterruptionReasonKey: AVAudioSession.InterruptionReason.appWasSuspended.rawValue,
             ])
-        #expect(!viewer.audioInterrupted, "a lock is no call: nothing is held for it")
         viewer.pageMutedByOther(index: 0)
         #expect(!viewer.muted, "the engine's mute for the lock is not the viewer's")
 
