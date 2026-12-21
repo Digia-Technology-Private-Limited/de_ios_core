@@ -20,8 +20,11 @@ struct ShadePullSoundTests {
         NotificationCenter.default.post(name: name, object: nil, userInfo: info)
     }
 
-    private func interruption(_ type: AVAudioSession.InterruptionType, resume: Bool = false) {
+    private func interruption(
+        _ type: AVAudioSession.InterruptionType, resume: Bool = false, reason: AVAudioSession.InterruptionReason? = nil
+    ) {
         var info: [AnyHashable: Any] = [AVAudioSessionInterruptionTypeKey: type.rawValue]
+        if let reason { info[AVAudioSessionInterruptionReasonKey] = reason.rawValue }
         if type == .ended { info[AVAudioSessionInterruptionOptionKey] = resume ? AVAudioSession.InterruptionOptions.shouldResume.rawValue : 0 }
         post(AVAudioSession.interruptionNotification, info)
     }
@@ -30,18 +33,16 @@ struct ShadePullSoundTests {
     /// was suspended (`variant`), which may never end. Then the return.
     private func leaveApp(_ variant: String) async throws {
         post(UIApplication.willResignActiveNotification)
-        let beganFirst = variant == "plainBeforeBackground"
+        let beganFirst = variant == "plainBeforeBackground" || variant == "genuineBeforeBackground"
         if !beganFirst { post(UIApplication.didEnterBackgroundNotification) }
-        var info: [AnyHashable: Any] = [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue]
-        if variant == "suspended" || variant == "endedNoResume" {
-            info[AVAudioSessionInterruptionReasonKey] = AVAudioSession.InterruptionReason.appWasSuspended.rawValue
+        switch variant {
+        case "suspended", "endedNoResume": interruption(.began, reason: .appWasSuspended)
+        case "genuineBeforeBackground": interruption(.began, reason: .default)
+        default: interruption(.began)
         }
-        post(AVAudioSession.interruptionNotification, info)
-        if beganFirst {
-            // Deliver the lifecycle event on a later main-actor turn.
-            try await Task.sleep(nanoseconds: 50_000_000)
-            post(UIApplication.didEnterBackgroundNotification)
-        }
+        // The unmarked event gets a head start. For .default, Home follows in the same turn.
+        if variant == "plainBeforeBackground" { try await Task.sleep(nanoseconds: 50_000_000) }
+        if beganFirst { post(UIApplication.didEnterBackgroundNotification) }
     }
 
     private func returnToApp(_ variant: String) {
@@ -222,7 +223,8 @@ struct ShadePullSoundTests {
 
     // A lock or Home can suspend the audio session without delivering an end. The lifecycle return
     // still resumes the reel from the same place with the person's sound choice.
-    @Test("the background and back resumes the reel at the same place with its sound, whatever interruption the lock delivered", arguments: ["suspended", "plain", "plainBeforeBackground", "endedNoResume"])
+    @Test("returning from the background preserves the reel's sound choice and a confirmed mute",
+          arguments: ["suspended", "plain", "plainBeforeBackground", "endedNoResume", "genuineBeforeBackground", "suspensionAfterReturn"])
     func backgroundTripResumes(variant: String) async throws {
         let (rig, log, player) = try await unmutedRig()
         defer { rig.tearDown() }
@@ -235,8 +237,18 @@ struct ShadePullSoundTests {
 
         #expect(await rig.wait(3) { player.isPlaying }, "plays on after coming back")
         #expect(player.positionMs >= held - 100 && player.positionMs < held + 2_500, "from the same place: \(held) then \(player.positionMs)")
-        #expect(!player.avPlayer.isMuted, "with the person's sound")
-        #expect(!log.changes.contains(true), "the session never muted: \(log.changes)")
+        let genuine = variant == "genuineBeforeBackground"
+        #expect(player.avPlayer.isMuted == genuine)
+        #expect(log.changes.contains(true) == genuine, "the saved mute matches the interruption cause")
+        if variant == "suspensionAfterReturn" {
+            interruption(.began, reason: .appWasSuspended)
+            #expect(player.avPlayer.isMuted, "the engine also mutes synchronously for a delayed suspension")
+            try #require(await rig.wait { player.isPlaying && !player.avPlayer.isMuted }, "the already-foreground reel recovers its sound")
+            #expect(!log.changes.contains(true))
+            interruption(.began)
+            try #require(await rig.wait { log.changes.last == true }, "the old suspension cannot suppress a later interruption")
+            #expect(player.avPlayer.isMuted)
+        }
         let resumed = player.positionMs
         await rig.pause(0.5)
         #expect(player.positionMs > resumed + 200, "the playhead advances")
@@ -258,7 +270,8 @@ struct ShadePullSoundTests {
     }
 
     // Fails if the in-slot reel stays frozen after a lock whose interruption never ended.
-    @Test("an in-slot reel resumes after a lock trip with the interruption left open", arguments: ["suspended", "plain", "plainBeforeBackground"])
+    @Test("an in-slot reel resumes after Home and preserves a confirmed mute",
+          arguments: ["suspended", "plain", "plainBeforeBackground", "genuineBeforeBackground"])
     func inSlotBackgroundTrip(variant: String) async throws {
         let rig = try await ReelsInlineHostedRig(style: "inSlot", count: 3, host: .swiftUIScroll, metered: nil, startMuted: true, overlay: nil, chrome: nil)
         defer { rig.tearDown(); SlotExposureView.applicationState = { UIApplication.shared.applicationState } }
@@ -273,8 +286,9 @@ struct ShadePullSoundTests {
         SlotExposureView.applicationState = { .active }
         returnToApp(variant)
         try await rig.wait("the reel plays again") { rig.player(0)?.isPlaying == true }
-        try await rig.wait("with its sound") { rig.player(0)?.avPlayer.isMuted == false }
-        #expect(rig.harness.element(text: "Mute reels") != nil)
+        let genuine = variant == "genuineBeforeBackground"
+        try await rig.wait("with the saved sound choice") { rig.player(0)?.avPlayer.isMuted == genuine }
+        #expect(rig.harness.element(text: genuine ? "Unmute reels" : "Mute reels") != nil)
     }
 
     // Fails if the carousel's Step Viewed gate starts counting a slot as exposed while the app is inactive (the analytics rule is

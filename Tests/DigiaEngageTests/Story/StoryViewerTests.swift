@@ -267,13 +267,13 @@ struct StoryViewerTests {
     @Test("a page that is no longer on screen losing the sound does not mute the viewer; the page on screen does")
     func onlyThePageOnScreenMutesTheViewer() async throws {
         let viewer = session([Self.video(), Self.video()])
-        viewer.pageMutedByOther(index: 0)
+        viewer.pageMuteCallback(index: 0)()
         viewer.advance(now: 1)
         #expect(viewer.currentIndex == 1)
         try await Task.sleep(nanoseconds: 450_000_000)
         #expect(!viewer.muted, "the page left behind")
 
-        viewer.pageMutedByOther(index: 1)
+        viewer.pageMuteCallback(index: 1)()
         try await Task.sleep(nanoseconds: 450_000_000)
         #expect(viewer.muted, "the page on screen")
     }
@@ -284,25 +284,66 @@ struct StoryViewerTests {
     func lockMuteIsNotTheViewers(engineFirst: Bool) async throws {
         let center = NotificationCenter()
         let viewer = session([Self.video()], center: center)
-        if engineFirst { viewer.pageMutedByOther(index: 0) }
-        center.post(
-            name: AVAudioSession.interruptionNotification, object: nil,
-            userInfo: [
-                AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue,
-                AVAudioSessionInterruptionReasonKey: AVAudioSession.InterruptionReason.appWasSuspended.rawValue,
-            ])
-        if !engineFirst { viewer.pageMutedByOther(index: 0) }
+        if engineFirst { viewer.pageMuteCallback(index: 0)() }
+        center.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        beginInterruption(.appWasSuspended, in: center)
+        if !engineFirst { viewer.pageMuteCallback(index: 0)() }
         center.post(name: UIApplication.willEnterForegroundNotification, object: nil)
         #expect(viewer.soundResume == 1, "the return asks for the sound to be put back on the player")
         try await Task.sleep(nanoseconds: 450_000_000)
         #expect(!viewer.muted, "the quick return did not commit the suspension mute")
     }
 
-    @Test("a new story sound choice cancels the engine's pending mute")
-    func userSoundChoiceCancelsPendingMute() async throws {
-        let viewer = session([Self.video()])
-        viewer.pageMutedByOther(index: 0)
-        #expect(!viewer.muted, "the surface is still classifying the engine mute")
+    private func beginInterruption(_ reason: AVAudioSession.InterruptionReason, in center: NotificationCenter) {
+        center.post(name: AVAudioSession.interruptionNotification, object: nil, userInfo: [
+            AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue,
+            AVAudioSessionInterruptionReasonKey: reason.rawValue,
+        ])
+    }
+
+    @Test("confirmed story mute follows a page advance or replay", arguments: [true, false])
+    func interruptionMuteFollowsNavigation(replay: Bool) {
+        let center = NotificationCenter()
+        let viewer = session([Self.video(), Self.video()], center: center)
+        beginInterruption(.default, in: center)
+        viewer.pageMuteCallback(index: 0)()
+        if replay { viewer.goBack() } else { viewer.advance(now: 1) }
+        #expect(viewer.muted)
+    }
+
+    @Test("a story page mute expires on return or replay", arguments: [true, false], [true, false])
+    func pageMuteBelongsToTheVisit(replay: Bool, alreadyPending: Bool) async throws {
+        let viewer = session([Self.video(), Self.video()])
+        let previousMute = viewer.pageMuteCallback(index: 0)
+        if alreadyPending { previousMute() }
+        if !replay { viewer.advance(now: 1) }
+        viewer.goBack()
+        if !alreadyPending { previousMute() }
+
+        try await Task.sleep(nanoseconds: 450_000_000)
+        #expect(!viewer.muted)
+    }
+
+    @Test("a closed story discards its pending mute while it is still retained", arguments: [true, false])
+    func closeCancelsPendingMute(afterFirstTurn: Bool) async throws {
+        var closed = false
+        let viewer = session([Self.video()], onDismiss: { closed = true })
+        viewer.pageMuteCallback(index: 0)()
+        if afterFirstTurn { try await Task.sleep(nanoseconds: 50_000_000) }
+        viewer.dismiss()
+        #expect(closed)
+
+        try await Task.sleep(nanoseconds: 450_000_000)
+        #expect(!viewer.muted)
+    }
+
+    @Test("a new story sound choice cancels the engine's pending mute", arguments: [true, false])
+    func userSoundChoiceCancelsPendingMute(confirmed: Bool) async throws {
+        let center = NotificationCenter()
+        let viewer = session([Self.video()], center: center)
+        viewer.pageMuteCallback(index: 0)()
+        if confirmed { beginInterruption(.default, in: center) }
+        #expect(viewer.muted == confirmed, "a known mute reaches the viewer before a newer sound choice")
         viewer.muted = true
         viewer.muted = false
         try await Task.sleep(nanoseconds: 450_000_000)
