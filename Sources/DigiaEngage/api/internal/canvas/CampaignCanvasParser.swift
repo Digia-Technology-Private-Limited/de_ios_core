@@ -129,8 +129,24 @@ struct CampaignCanvasParser {
             dotSpacing: dotSpacing >= 0 ? dotSpacing : 12,
             dotColor: try designTokens.resolveColor(props["dotColor"]),
             activeDotColor: try designTokens.resolveColor(props["activeDotColor"]),
-            indicatorEffect: props["indicatorEffect"] as? String ?? "slide"
+            indicatorEffect: props["indicatorEffect"] as? String ?? "slide",
+            slideAlignment: slideAlignment(props["slideAlignment"])
         )
+    }
+
+    /// Absent reads as `center`, the carousel every older campaign was authored for. An unknown
+    /// value (`end` is reserved for later) also falls back to `center`, logged rather than dropped.
+    private func slideAlignment(_ raw: Any?) -> CampaignCanvasSlideAlignment {
+        guard let raw else { return .center }
+        if let value = raw as? String, let alignment = CampaignCanvasSlideAlignment(rawValue: value) {
+            return alignment
+        }
+        log.w(
+            "Canvas carousel slideAlignment unknown, using center (slideAlignment=\(raw))",
+            campaign: CampaignParseScope.current?.campaignKey,
+            stage: .parse
+        )
+        return .center
     }
 
     /// Parses a standalone story block — pages and chrome, with no rail.

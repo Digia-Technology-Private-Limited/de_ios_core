@@ -52,6 +52,9 @@ struct CampaignCanvasCornerRadius: Equatable {
 }
 
 struct CampaignCanvasBorder: Equatable { let color: CampaignColor; let width: CGFloat }
+/// Where a carousel rests its slides (#489). `center` is the original carousel; `start` is a
+/// product rail: slides line up from the leading edge and the strip stops flush at its end.
+enum CampaignCanvasSlideAlignment: String, Equatable { case center, start }
 struct CampaignCanvasShadow: Equatable {
     let color: CampaignColor; let blur: CGFloat; let spread: CGFloat
     let offsetX: CGFloat; let offsetY: CGFloat
@@ -227,7 +230,8 @@ enum CampaignCanvasWidget: Equatable, Sendable {
         autoPlay: Bool, autoPlayInterval: TimeInterval, animationDuration: TimeInterval,
         infiniteScroll: Bool, cornerRadius: CGFloat,
         showIndicator: Bool, dotWidth: CGFloat, dotHeight: CGFloat, dotSpacing: CGFloat,
-        dotColor: CampaignColor?, activeDotColor: CampaignColor?, indicatorEffect: String
+        dotColor: CampaignColor?, activeDotColor: CampaignColor?, indicatorEffect: String,
+        slideAlignment: CampaignCanvasSlideAlignment
     )
     /// A rail of tappable stories that open a full-screen viewer.
     ///
@@ -286,7 +290,7 @@ enum CampaignCanvasWidget: Equatable, Sendable {
              .progress(let box, _, _, _, _, _, _, _, _, _),
              .lottie(let box, _, _, _, _), .video(let box, _, _, _, _, _, _, _),
              .divider(let box, _, _, _, _, _, _),
-             .carousel(let box, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _),
+             .carousel(let box, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _),
              .story(let box, _, _, _, _, _, _, _, _),
              .reelsRail(let box, _, _, _, _, _),
              .storyProgress(let box, _, _, _, _, _),
