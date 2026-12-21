@@ -192,23 +192,28 @@ extension DigiaEngageTests {
             #expect(try await wire(sdk).filter { $0.name == "Digia Step Clicked" }.count == 3)
         }
 
-        // Fails if a first reel that fails (a 404) counts as viewed or completes the showing, or loses its Step Dismissed, or the
-        // dropped `failure_kind` is back on the wire: media failures go to `sdk_health` (D19).
-        @Test("a first reel that fails sends Step Dismissed without a failure field, no Step Viewed and no Completed")
+        // Fails if a first reel that fails (a 404) the person lands on stops completing the showing (D29), sends a Step Viewed, loses
+        // its Step Dismissed, or the dropped `failure_kind` is back on the wire: media failures go to `sdk_health` (D19).
+        @Test("a first reel that fails sends Step Dismissed without a failure field, no Step Viewed, and still completes (D29)")
         func failedFirstReel() async throws {
             let sdk = try await makeSdk([reelsJson("direct", count: 1)])
             _ = deliver(sdk)
             let showing = try #require(sdk.reelsSurface.player)
             let stats = try #require(showing.stats)
             sdk.reelsSurface.markPlayerShown(token: showing.token)
-            stats.onVisit(0)  // the reel never draws: the page reports the failure to the session, not to analytics
+            stats.onVisit(0)  // the reel never draws: the page reports the failure to the session, and, landed on, to the stats
+            stats.onFailedLanded(0)
             showing.stats?.onPlayingChanged(0, playing: true)
             sdk.reelsSurface.closePlayer(token: showing.token, reason: .userClose)
 
             let events = try await wire(sdk)
-            #expect(names(events) == ["Digia Experience Viewed", "Digia Step Dismissed", "Digia Experience Dismissed"])
-            #expect(events[1].int("watch_ms") == 0 && events[1].props["failure_kind"] == nil)
-            #expect(events[2].string("dismiss_reason") == "user_close")
+            #expect(
+                names(events) == [
+                    "Digia Experience Viewed", "Digia Experience Completed", "Digia Step Dismissed", "Digia Experience Dismissed",
+                ])
+            #expect(events[1].int("item_total") == 1)
+            #expect(events[2].int("watch_ms") == 0 && events[2].props["failure_kind"] == nil)
+            #expect(events[3].string("dismiss_reason") == "user_close")
         }
 
         // Fails if a player closed before it drew (a cancel, a supersede, a reload) sends anything: no Viewed, no step events, no
