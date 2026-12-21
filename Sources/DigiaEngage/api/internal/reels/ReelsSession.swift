@@ -38,6 +38,8 @@ final class ReelsSession: ObservableObject {
 
     /// The settled reel on screen.
     @Published private(set) var index: Int
+    /// Distinguishes visits to the same index after leaving and returning.
+    private(set) var pageVisit = 0
     /// Sticky for the player open: unmuting reel 1 keeps reel 2 unmuted.
     @Published private(set) var muted: Bool
     /// The page the pager should scroll to (advance at the end of a reel, a `next`/`previous`), until it takes it.
@@ -65,6 +67,7 @@ final class ReelsSession: ObservableObject {
     func settle(_ page: Int) -> Bool {
         let next = min(max(page, 0), last)
         guard next != index else { return false }
+        pageVisit &+= 1
         index = next
         moved = true
         return true

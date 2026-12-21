@@ -52,6 +52,8 @@ final class StoryViewerSession: ObservableObject {
     @Published var muted: Bool { didSet { suspension?.cancelPendingMute() } }
     /// Remounts the current page (a replay restarts its video from 0).
     @Published private(set) var replayTick = 0
+    /// Distinguishes visits and replays, even when the page index is the same.
+    private var pageVisit = 0
 
     private(set) var isCompleted = false
     private let openedAt: TimeInterval
@@ -138,14 +140,16 @@ final class StoryViewerSession: ObservableObject {
         return resumes ? nil : 0
     }
 
-    /// A page's video lost the sound to another Digia video, or was refused it: the viewer shows
-    /// itself muted, but only for the page on screen. The next page takes the sound while the one
-    /// it replaces is still told, and that loss is not the viewer's.
-    func pageMutedByOther(index: Int) {
-        guard index == currentIndex, !muted else { return }
-        suspension?.whenExternalMuteConfirmed { [weak self] in
-            guard let self, index == currentIndex, !muted else { return }
-            muted = true
+    /// Capture the visit when the video binds the callback, including visits to a replayed page.
+    func pageMuteCallback(index: Int) -> () -> Void {
+        let visit = pageVisit
+        return { [weak self] in
+            guard let self, index == currentIndex, visit == pageVisit, !muted else { return }
+            suspension?.externalMute(pageIsCurrent: { [weak self] in
+                self?.pageVisit == visit
+            }) { [weak self] in
+                self?.muted = true
+            }
         }
     }
 
@@ -157,6 +161,7 @@ final class StoryViewerSession: ObservableObject {
     func showPage(index: Int) {
         guard !stories.isEmpty else { return }
         let next = min(max(index, 0), stories.count - 1)
+        pageVisit &+= 1
         if next == currentIndex {
             // The same page again (a one-page story looping): start it over.
             replayedIndex = next
@@ -193,7 +198,7 @@ final class StoryViewerSession: ObservableObject {
                 total: stories.count, timeToCompleteMs: Int64((now - openedAt) * 1_000),
                 engagedMs: Int64(engagedSeconds * 1_000))
         }
-        if restartOnCompleted { loopToFirstPage() } else { onDismiss() }
+        if restartOnCompleted { loopToFirstPage() } else { dismiss() }
     }
 
     /// The loop's wrap from the last page to the first: page 0 starts from 0, as on `main`, also
@@ -211,13 +216,8 @@ final class StoryViewerSession: ObservableObject {
     }
 
     func goBack() {
-        if currentIndex > 0 {
-            showPage(index: currentIndex - 1)
-        } else {
-            // Re-show the first page from its top.
-            replayedIndex = currentIndex
-            replayTick &+= 1
-        }
+        // At the first page, this replays it from its top.
+        showPage(index: currentIndex - 1)
     }
 
     /// Whether this showing already reported its dismissal; a close and the teardown that follows
@@ -226,6 +226,7 @@ final class StoryViewerSession: ObservableObject {
 
     /// Closing before the end is a dismissal; closing after the completion is not. Reported once.
     func reportDismissalIfOpen(now: TimeInterval = StoryPageTimer.clock) {
+        suspension = nil
         guard !isCompleted, !dismissalReported else { return }
         dismissalReported = true
         settleForeground(now: now)
@@ -624,7 +625,7 @@ struct StoryViewer<Chrome: View>: View {
                     if unrecoverable { brokenPages.insert(index) } else { brokenPages.remove(index) }
                 },
                 onLost: { giveUp(index) },
-                onMutedByOther: { session.pageMutedByOther(index: index) }
+                onMutedByOther: session.pageMuteCallback(index: index)
             )
         } else {
             ImageStoryPage(item: item) {}

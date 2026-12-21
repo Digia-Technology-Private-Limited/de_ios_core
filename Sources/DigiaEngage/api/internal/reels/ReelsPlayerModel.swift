@@ -357,7 +357,8 @@ final class ReelsPlayerModel: ObservableObject {
 
     /// What the page at `page` reports into the session and the plan.
     func callbacks(for page: Int) -> ReelsPageCallbacks {
-        ReelsPageCallbacks(
+        let visit = session.pageVisit
+        return ReelsPageCallbacks(
             onFirstFrame: { [weak self] shown in
                 guard let self else { return }
                 if shown {
@@ -395,12 +396,13 @@ final class ReelsPlayerModel: ObservableObject {
             },
             onMutedByOther: { [weak self] in
                 guard let self else { return }
-                // D24-2: the engine silenced this page (another video took the sound, the claim was refused, another app's audio
-                // plays, or an audio interruption began). The session follows only the page on screen.
-                guard page == session.index, !session.muted, !closed else { return }
-                suspension?.whenExternalMuteConfirmed { [weak self] in
-                    guard let self, page == session.index, !session.muted, !closed else { return }
-                    session.mutedByOther(page)
+                // Accept the mute from the settled visit. A confirmed interruption follows the viewer to the next page.
+                guard page == session.index, visit == session.pageVisit, !session.muted, !closed else { return }
+                suspension?.externalMute(pageIsCurrent: { [weak self] in
+                    self?.session.pageVisit == visit
+                }) { [weak self] in
+                    guard let self, !session.muted, !closed else { return }
+                    session.mutedByOther(session.index)
                     log.d(
                         "reels_muted_by_other (page=\(page), playbackAllowed=\(state.playbackAllowed), \(Self.audioFacts()))")
                 }
