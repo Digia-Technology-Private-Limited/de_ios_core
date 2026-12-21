@@ -39,11 +39,12 @@ struct ReelsChromeLayer: View {
         let defaultMute = !muteHidden && (embedded ? (authoredMute?.visible ?? true) : !chromeProvidesMute(chrome))
         let muteTint = canvasColor(authoredMute?.iconColor, isDark, .white)
         let muteScrim = canvasColor(authoredMute?.backgroundColor, isDark, chromeDefaultScrim)
-        let insets = embedded ? EdgeInsets() : state.safeInsets
+        let insets = state.safeInsets
         let toggleMute: @MainActor () -> Void = { session.chooseMuted(!session.muted) }
         GeometryReader { proxy in
             let width = max(proxy.size.width - insets.leading - insets.trailing, 0)
-            let placedMute = authoredMute.flatMap { defaultMute ? $0.place(in: CGSize(width: width, height: proxy.size.height)) : nil }
+            let height = max(proxy.size.height - insets.top - insets.bottom, 0)
+            let placedMute = authoredMute.flatMap { defaultMute ? $0.place(in: CGSize(width: width, height: height)) : nil }
             ZStack(alignment: .topLeading) {
                 if let chrome, width > 0 {
                     let scale = chrome.width > 0 ? width / chrome.width : 1

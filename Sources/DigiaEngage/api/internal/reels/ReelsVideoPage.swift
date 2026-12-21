@@ -9,7 +9,7 @@ let reelsProgressPollMs: UInt64 = 100
 /// `showSeekBar` is the campaign's `player.showSeekBar` (the `inSlot` player shows the bar too, D16). `onAction` is how an
 /// overlay element's actions run (the player supplies the executor, with `Action.dismiss`, `next` and `previous` wired to
 /// it); it is also the one place the analytics hook sees an overlay click. `embedded` is the page of the `inSlot` player
-/// (D16): a tap is the player's `onTap` first (it starts or takes the turn), then a pause as everywhere, and there are no safe-area insets.
+/// (D16): a tap is the player's `onTap` first (it starts or takes the turn), then a pause as everywhere.
 struct ReelsPageEnv {
     var showSeekBar: Bool
     var onAction: (_ page: Int, _ request: CampaignCanvasActionRequest) -> Void

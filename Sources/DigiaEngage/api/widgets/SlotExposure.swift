@@ -63,7 +63,7 @@ struct CarouselStepScope<Content: View>: View {
 
     var body: some View {
         content(gate)
-            .background(SlotExposureReader { [gate] in gate.exposed = $0 })
+            .background(SlotExposureReader(onChange: { [gate] in gate.exposed = $0 }))
             .onChange(of: payload) { [gate] in gate.payload = $0 }
     }
 }
@@ -76,16 +76,19 @@ struct SlotExposureReader: UIViewRepresentable {
     /// shade pull (resign-active only) keeps the slot's turn. The carousel's Step Viewed gate keeps the default, which is the
     /// analytics rule: exposed only while the app is active.
     var staysThroughInactive = false
+    var onSafeAreaChange: ((UIEdgeInsets) -> Void)?
 
     func makeUIView(context _: Context) -> SlotExposureView {
         let view = SlotExposureView(staysThroughInactive: staysThroughInactive)
         view.isUserInteractionEnabled = false
         view.onChange = onChange
+        view.onSafeAreaChange = onSafeAreaChange
         return view
     }
 
     func updateUIView(_ view: SlotExposureView, context _: Context) {
         view.onChange = onChange
+        view.onSafeAreaChange = onSafeAreaChange
         view.check()
     }
 }
@@ -102,6 +105,8 @@ enum SlotExposureGeometry {
 
 final class SlotExposureView: UIView {
     var onChange: ((Bool) -> Void)?
+    var onSafeAreaChange: ((UIEdgeInsets) -> Void)?
+    private var reportedSafeArea: UIEdgeInsets?
     private var exposed = false
     private var scrollObservations: [NSKeyValueObservation] = []
 
@@ -139,7 +144,20 @@ final class SlotExposureView: UIView {
         check()
     }
 
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        if onSafeAreaChange != nil { check() }
+    }
+
     func check() {
+        if let window, onSafeAreaChange != nil {
+            let next = slotSafeAreaOverlap(
+                slot: convert(bounds, to: window), window: window.bounds, insets: window.safeAreaInsets)
+            if next != reportedSafeArea {
+                reportedSafeArea = next
+                DispatchQueue.main.async { [weak self] in self?.onSafeAreaChange?(next) }
+            }
+        }
         let state = Self.applicationState()
         let next = (staysThroughInactive ? state != .background : state == .active) && isHalfVisible()
         guard next != exposed else { return }
@@ -188,4 +206,15 @@ final class SlotExposureView: UIView {
             ancestor = view.superview
         }
     }
+}
+
+/// Only the system-covered part of the slot is inset. An ancestor's scroll clip never moves its controls.
+func slotSafeAreaOverlap(slot: CGRect, window: CGRect, insets: UIEdgeInsets) -> UIEdgeInsets {
+    let visible = slot.intersection(window)
+    guard !visible.isEmpty, !visible.isNull else { return .zero }
+    return UIEdgeInsets(
+        top: min(max(window.minY + insets.top - visible.minY, 0), visible.height),
+        left: min(max(window.minX + insets.left - visible.minX, 0), visible.width),
+        bottom: min(max(visible.maxY - window.maxY + insets.bottom, 0), visible.height),
+        right: min(max(visible.maxX - window.maxX + insets.right, 0), visible.width))
 }

@@ -16,7 +16,7 @@ internal import DigiaVideoEngine
 /// playhead is kept: no black frame, no restart) and tells the host once it has (``ReelsPlayerHost/onHandoverJoined``).
 ///
 /// **Embedded (D16).** With `embedded` the same player is the `inSlot` player: at the slot's size, in the page, never full
-/// screen. No close, no escape action, no safe area, no marketer's chrome canvas (only the campaign's authored mute, or the SDK's top right, D22a); a tap toggles the
+/// screen. No close, no escape action, no marketer's chrome canvas (only the campaign's authored mute, or the SDK's top right, D22a); a tap toggles the
 /// sound. It holds players only while the slot is ``ReelsEmbedded/active``; an idle slot gives every player back and shows
 /// posters, and the settled reel resumes where it was when it plays again.
 ///
@@ -30,6 +30,7 @@ struct ReelsEmbedded {
     var active: Bool
     var started: Bool
     var tap: () -> Bool
+    var safeInsets = EdgeInsets()
 }
 
 struct ReelsPlayer: View {
@@ -105,7 +106,10 @@ struct ReelsPlayer: View {
             .onAppear {
                 model.setContext(variables: variables, campaignKey: campaignKey)
                 model.setPlaybackAllowed(playbackAllowed)
-                if let embedded { model.setEmbedded(started: embedded.started, tap: embedded.tap) }
+                if let embedded {
+                    model.setEmbedded(started: embedded.started, tap: embedded.tap)
+                    model.setSafeInsets(embedded.safeInsets)
+                }
                 model.playerAppeared()
                 if embedded?.active == true { model.slotActivated() }
                 if embedded?.active ?? true {
@@ -131,6 +135,9 @@ struct ReelsPlayer: View {
                     model.releasePlayers()
                     model.stopVolumeWatch()
                 }
+            }
+            .onChange(of: embedded?.safeInsets) { insets in
+                if let insets { model.setSafeInsets(insets) }
             }
             .onChange(of: embedded?.started) { started in
                 if let started, let embedded { model.setEmbedded(started: started, tap: embedded.tap) }

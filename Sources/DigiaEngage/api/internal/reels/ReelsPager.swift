@@ -107,7 +107,7 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
     private let namespace: String?
     private let environment: StoryLayerEnvironment
     private let content: ReelsPageContent
-    /// The pager of the `inSlot` player (D16): it is not full screen, so it publishes no safe area, and a drag that cannot
+    /// The pager of the `inSlot` player (D16): it is not full screen, so its parent supplies the safe area, and a drag that cannot
     /// move it passes to the host (``ReelsPagerCollectionView``).
     let embedded: Bool
     private(set) var collectionView: UICollectionView!
