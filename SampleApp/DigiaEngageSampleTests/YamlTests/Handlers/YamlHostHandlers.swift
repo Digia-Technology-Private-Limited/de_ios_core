@@ -7,7 +7,7 @@ import UIKit
 /// commands that drive the host app rather than the SDK's public calls.
 /// Mirrors `handlers/host.dart`.
 let yamlHostHandlers: [String: YamlHandler] = [
-    "mountSlot": { try await mount($0, "slot", $1["key"] as? String ?? "") },
+    "mountSlot": { YamlReelsHostHeight.record($1); try await mount($0, "slot", $1["key"] as? String ?? "") },
     "unmountSlot": { try await unmount($0, "slot", $1["key"] as? String ?? "") },
     "mountAnchor": { try await mount($0, "anchor", $1["key"] as? String ?? "") },
     "unmountAnchor": { try await unmount($0, "anchor", $1["key"] as? String ?? "") },

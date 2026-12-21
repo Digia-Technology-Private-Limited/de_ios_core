@@ -679,7 +679,7 @@ private func matchesWanted(_ got: Any, _ want: Any?) -> Bool {
     if args.keys.allSatisfy({ $0 == "key" }) {
         throw world.reelsFail(
             "assertReelsPreview: nothing to check",
-            expected: "at least one of tiles, index, playing, muted, seekBar, overlay, poster, positionPercent, image, muteControl, heightRatio")
+            expected: "at least one of tiles, index, playing, muted, seekBar, overlay, poster, positionPercent, image, muteControl, heightRatio, slotHeight")
     }
     guard world.mounts.slotMounted(key) else {
         throw world.reelsFail("no slot \"\(key)\" is mounted", expected: "a mountSlot before this step")
@@ -692,7 +692,7 @@ private func matchesWanted(_ got: Any, _ want: Any?) -> Bool {
 }
 
 private let slotPlayerKeys: Set<String> = [
-    "index", "playing", "muted", "seekBar", "overlay", "poster", "positionPercent", "image", "muteControl", "muteControlAt", "closeControl", "heightRatio",
+    "index", "playing", "muted", "seekBar", "overlay", "poster", "positionPercent", "image", "muteControl", "muteControlAt", "closeControl", "heightRatio", "slotHeight",
 ]
 
 @MainActor private func checkSlot(_ world: YamlWorld, _ key: String, _ args: [String: Any]) -> YamlTestFailure? {
@@ -730,6 +730,13 @@ private let slotPlayerKeys: Set<String> = [
         let ratio = Double(bounds.height / max(bounds.width, 1))
         if abs(ratio - want) > 0.01 {
             return fail("the slot is \(String(format: "%.3f", ratio)) as tall as it is wide", "heightRatio: \(want)", "heightRatio: \(String(format: "%.3f", ratio))")
+        }
+    }
+    // D25: the player's laid-out height in points, within 1 (the host's fixed height with `adaptToSlotHeight`, else today's rule).
+    if let want = args["slotHeight"] as? Double ?? (args["slotHeight"] as? Int).map(Double.init) {
+        let height = Double(pager.convert(pager.bounds, to: window).height)
+        if abs(height - want) > 1 {
+            return fail("the slot player is \(String(format: "%.1f", height)) pt tall", "slotHeight: \(want)", "slotHeight: \(String(format: "%.1f", height))")
         }
     }
     if args.keys.contains(where: { ["seekBar", "image", "muteControl", "muteControlAt", "closeControl", "overlay", "poster", "playButton", "userPaused", "playButtonAt", "seekBarAt", "seekBarRect"].contains($0) }) {

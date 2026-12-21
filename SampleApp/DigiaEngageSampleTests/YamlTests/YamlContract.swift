@@ -21,6 +21,13 @@ struct YamlContract {
         for source in [file] + (FileManager.default.fileExists(atPath: fragment.path) ? [fragment] : []) {
             try readEntries(from: source, into: &commands)
         }
+        // D25: the reels drivers read the map form of `mountSlot` (`hostHeight`, points); `commands.yaml` is Flutter's contract
+        // and stays as it is, so the key is added here, only when the reels fragment is present.
+        if let mount = commands["mountSlot"], FileManager.default.fileExists(atPath: fragment.path) {
+            var args = mount.args
+            args["hostHeight"] = "json"
+            commands["mountSlot"] = YamlCommandSpec(name: mount.name, main: mount.main, args: args, required: mount.required)
+        }
         return YamlContract(commands: commands)
     }
 
