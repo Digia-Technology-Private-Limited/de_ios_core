@@ -643,7 +643,7 @@ private struct FloaterStoryHeroLayer: View {
                     SDKInstance.shared.floaterStoryOrchestrator.complete()
                 // The window's tap already reports the open as an experience click, so a second
                 // one here would double-count it.
-                case .storyOpened, .carouselSlideViewed:
+                case .storyOpened, .carouselSlideViewed, .carouselRailViewed:
                     break
                 }
             })

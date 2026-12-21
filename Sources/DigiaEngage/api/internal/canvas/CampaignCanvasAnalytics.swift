@@ -19,6 +19,9 @@ import SwiftUI
 enum CanvasInteraction: Equatable {
     /// A slide settled into view. `auto` distinguishes autoplay from a deliberate swipe.
     case carouselSlideViewed(index: Int, total: Int, auto: Bool)
+    /// A start-aligned carousel (#489) came to rest, or appeared, with `visible` wholly on screen,
+    /// leading to trailing. The host reports each slide that was not on screen at the previous rest.
+    case carouselRailViewed(visible: [Int], total: Int, auto: Bool)
     /// The story viewer was opened, at `index`.
     case storyOpened(index: Int, total: Int)
     /// A story page became visible.
