@@ -764,13 +764,14 @@ enum CampaignCanvasRendererRegistry {
         // (`EnvironmentValues.reelsInlineHost`). It draws nothing, and cannot be hit, without that host or with
         // `showRail` off. See `ReelsRail`.
         "reelsRail": { widget, _, _ in
-            guard case .reelsRail(_, let showRail, let ratio, let spacing, let radius) = widget else {
+            guard case .reelsRail(_, let showRail, let ratio, let spacing, let radius, let playVideoCards) = widget else {
                 return AnyView(EmptyView())
             }
             return AnyView(
                 ReelsRail(
                     showRail: showRail,
-                    metrics: ReelsRailMetrics(aspectRatio: ratio, spacing: spacing, cornerRadius: radius)))
+                    metrics: ReelsRailMetrics(aspectRatio: ratio, spacing: spacing, cornerRadius: radius),
+                    playVideoCards: playVideoCards))
         },
         "storyProgress": { widget, dark, _ in
             guard

@@ -379,6 +379,8 @@ struct ReelsInSlotPlayer: View {
 struct ReelsRail: View {
     let showRail: Bool
     let metrics: ReelsRailMetrics
+    /// D31: false keeps every tile on its still (no tile plays, borrows or warms a player); a tap still opens the player.
+    var playVideoCards = true
 
     @Environment(\.reelsInlineHost) private var host
     @Environment(\.digiaCampaignKey) private var campaignKey
@@ -400,7 +402,8 @@ struct ReelsRail: View {
                         fallbackDurationMs: { _ in reelsRailTileMs },
                         poolKeyOf: { reelsPoolKey(namespace: namespace, index: $0) },
                         usesNegativeCache: true,
-                        holdForHandover: host.handoverPending
+                        holdForHandover: host.handoverPending,
+                        playVideos: playVideoCards
                     ) { index, handover in
                         _ = host.open(index, handover.map { ReelsHandedOver(index: index, handover: $0) })
                     }

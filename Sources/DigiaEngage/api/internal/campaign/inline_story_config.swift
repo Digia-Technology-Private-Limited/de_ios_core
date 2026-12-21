@@ -286,6 +286,8 @@ struct InlineStoryConfig: Equatable {
     var defaultDuration: Int = 5000
     var restartOnCompleted: Bool = false
     var startMuted: Bool = false
+    /// D31 `playVideoCards`: false keeps the strip's video cards on their stills.
+    var playVideoCards: Bool = true
     var card: StoryCardConfig = StoryCardConfig()
     /// Set only for `previewMode: "singleImage"` with a usable `previewImage`; otherwise the strip.
     var previewImage: StoryPreviewImageConfig?
@@ -307,6 +309,7 @@ struct InlineStoryConfig: Equatable {
             defaultDuration: json.positiveInt("defaultDuration") ?? 5000,
             restartOnCompleted: json.bool("restartOnCompleted", default: false),
             startMuted: json.bool("startMuted", default: false),
+            playVideoCards: railPlaysVideoCards(json["playVideoCards"]),
             card: StoryCardConfig.fromJson(json.object("card")),
             previewImage: json.string("previewMode", default: "") == "singleImage"
                 ? StoryPreviewImageConfig.fromJson(json.object("previewImage"))

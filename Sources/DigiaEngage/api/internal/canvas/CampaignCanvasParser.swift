@@ -161,6 +161,7 @@ struct CampaignCanvasParser {
         // exactly as a media story item does.
         let fallbackSeconds = max(0.1, propertyNumber(props["defaultDurationSeconds"]) ?? 5)
 
+        let playVideoCards = railPlaysVideoCards(props["playVideoCards"])
         var pages: [CampaignCanvasStoryPage] = []
         for page in rawPages {
             guard let canvasJSON = propertyObject(page["canvas"]),
@@ -181,7 +182,8 @@ struct CampaignCanvasParser {
                     duration: seconds > 0 ? seconds : fallbackSeconds,
                     canvas: canvas,
                     thumbnailPoster: VideoPoster.from(propertyObject(page["thumbnailPoster"])),
-                    railPosterUrl: page["thumbnailType"] as? String == "video" ? railPosterUrlOf(page["railPosterUrl"]) : nil
+                    railPosterUrl: page["thumbnailType"] as? String == "video" ? railPosterUrlOf(page["railPosterUrl"]) : nil,
+                    playVideoCards: playVideoCards
                 )
             )
         }
@@ -219,7 +221,8 @@ struct CampaignCanvasParser {
             showRail: isJSONBool(props["showRail"]) ? isJSONTrue(props["showRail"]) : true,
             cardAspectRatio: CGFloat(ratio > 0 ? ratio : Self.reelsRailAspectRatio),
             cardSpacing: CGFloat(spacing >= 0 ? spacing : Self.reelsRailSpacing),
-            cardCornerRadius: CGFloat(radius >= 0 ? radius : Self.reelsRailCornerRadius)
+            cardCornerRadius: CGFloat(radius >= 0 ? radius : Self.reelsRailCornerRadius),
+            playVideoCards: railPlaysVideoCards(props["playVideoCards"])
         )
     }
 

@@ -761,7 +761,7 @@ private let slotPlayerKeys: Set<String> = [
           let config = SDKInstance.shared.inlineController.getCanvasConfig(key)
     else { return 0 }
     for child in config.canvas.children {
-        guard case let .widget(_, rect, .reelsRail(_, showRail, ratio, spacing, _)) = child, showRail, rect.height > 0 else { continue }
+        guard case let .widget(_, rect, .reelsRail(_, showRail, ratio, spacing, _, _)) = child, showRail, rect.height > 0 else { continue }
         guard let rail = reelsRailScroll(in: window, within: frame) else { return 0 }
         // One tile and its gap per reel: the scroll view's content is the leading gap, then every tile followed by its gap.
         let scale = rail.bounds.height / rect.height
@@ -779,7 +779,7 @@ private let slotPlayerKeys: Set<String> = [
 @MainActor func reelsRailTilePoint(key: String, index: Int, slotFrame: CGRect, in window: UIWindow) -> CGPoint? {
     guard let config = SDKInstance.shared.inlineController.getCanvasConfig(key) else { return nil }
     for child in config.canvas.children {
-        guard case let .widget(_, rect, .reelsRail(_, showRail, ratio, spacing, radius)) = child, showRail, rect.height > 0,
+        guard case let .widget(_, rect, .reelsRail(_, showRail, ratio, spacing, radius, _)) = child, showRail, rect.height > 0,
               let rail = reelsRailScroll(in: window, within: slotFrame)
         else { continue }
         let metrics = ReelsRailMetrics(aspectRatio: ratio, spacing: spacing, cornerRadius: radius)

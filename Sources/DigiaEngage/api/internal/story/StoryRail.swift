@@ -23,6 +23,13 @@ func storyPoolKey(namespace: String?, index: Int) -> String {
     return "\(namespace)/story-\(index)"
 }
 
+/// D31 `playVideoCards`: whether a rail's video cards play. Optional boolean, true when missing or not a boolean; only a JSON
+/// boolean `false` turns it off. Never traps.
+func railPlaysVideoCards(_ raw: Any?) -> Bool {
+    guard let number = raw as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return true }
+    return number.boolValue
+}
+
 /// What the rail decided for one card. A lone video loops its window in place; a rotation hands over instead.
 struct StoryRailDecision: Equatable {
     let play: Bool
@@ -46,6 +53,9 @@ struct StoryRailState: Equatable {
     var skipped: Set<Int> = []
     var activeIndex: Int? = nil
     var restartGeneration = 0
+    /// D31 "Play video cards": false makes every card a still, so no card is ever eligible, takes a turn, borrows a player or
+    /// warms one. True is the rotation as above.
+    var playsVideos = true
 
     /// Test-only: the YAML driver sets this for the whole run so goldens never
     /// depend on thumbnail playback timing (mirrors Android blanking story
@@ -68,7 +78,7 @@ struct StoryRailState: Equatable {
     func visibilityChanged(items: [StoryItemConfig], visibility: StoryRailVisibility) -> StoryRailState {
         var updated = self
         updated.slotVisible = visibility.slotVisible
-        updated.eligible = updateStoryRailEligibility(
+        updated.eligible = !playsVideos ? [] : updateStoryRailEligibility(
             current: eligible,
             slotVisible: visibility.slotVisible,
             visibleFractions: visibility.cardFractions,
@@ -121,7 +131,7 @@ struct StoryRailState: Equatable {
     }
 
     func decision(index: Int) -> StoryRailDecision {
-        let scheduled = playable.contains(index) && activeIndex == index
+        let scheduled = playsVideos && playable.contains(index) && activeIndex == index
             && !Self.thumbnailPlaybackDisabledForTesting
         return StoryRailDecision(
             play: scheduled && lifecycleActive && !overlayVisible && slotVisible,
@@ -247,6 +257,8 @@ struct StoryRail: View {
     /// the rail neither yields to the viewer nor passes the turn on (a window that ends, a skip or a failure in that
     /// stretch must not let the tile go of the player the page is about to take, P4r2-01).
     let holdForHandover: Bool
+    /// D31: the "Play video cards" switch. Off, every card keeps its still and the rail never plays, borrows or warms a video.
+    let playVideos: Bool
     let onOpen: @MainActor (Int, StoryHandover?) -> Void
 
     @State private var playback: StoryRailState
@@ -284,6 +296,7 @@ struct StoryRail: View {
         poolKeyOf: ((Int) -> String)? = nil,
         usesNegativeCache: Bool = false,
         holdForHandover: Bool = false,
+        playVideos: Bool = true,
         onOpen: @escaping @MainActor (Int, StoryHandover?) -> Void
     ) {
         self.items = items
@@ -296,8 +309,11 @@ struct StoryRail: View {
         self.poolKeyOf = poolKeyOf
         self.usesNegativeCache = usesNegativeCache
         self.holdForHandover = holdForHandover
+        self.playVideos = playVideos
         self.onOpen = onOpen
-        _playback = State(initialValue: StoryRailState())
+        var initial = StoryRailState()
+        initial.playsVideos = playVideos
+        _playback = State(initialValue: initial)
     }
 
     var body: some View {
@@ -357,6 +373,7 @@ struct StoryRail: View {
         .onChange(of: StoryRailConfigurationIdentity(items: items)) { _ in
             // New stories: a fresh schedule, keeping only what the host reports.
             var fresh = StoryRailState()
+            fresh.playsVideos = playVideos
             fresh.lifecycleActive = playback.lifecycleActive
             fresh.overlayVisible = playback.overlayVisible
             fresh.restartGeneration = playback.restartGeneration &+ 1
