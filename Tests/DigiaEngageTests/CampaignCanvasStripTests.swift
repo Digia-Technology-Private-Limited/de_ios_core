@@ -200,4 +200,54 @@ struct CampaignCanvasStripTests {
         #expect(items[1].thumbnail == nil)
         #expect(items[2].thumbnail == nil)
     }
+
+    // Fails if the canvas parser stops reading a video page's `railPosterUrl` (the override loses), reads it for an image
+    // page (the image row), or `canvasStoryItem` stops copying it (the override never reaches the tile).
+    @Test("a canvas story page's tile draws railPosterUrl, else thumbnailPoster, else the generated poster; the viewer never does")
+    func storyPageRailPosterChain() throws {
+        let video = "https://x/a.mp4"
+        let posters = VideoPosters.from([video: ["url": "https://x/generated.jpg"]])
+        func page(_ type: String, rail: Any?, own: Bool) -> [String: Any] {
+            var page: [String: Any] = [
+                "thumbnailType": type, "thumbnailUrl": video, "thumbnailFit": "contain", "pageFit": "cover",
+                "canvas": nestedCanvas(height: 732),
+            ]
+            if let rail { page["railPosterUrl"] = rail }
+            if own {
+                page["thumbnailPoster"] = [
+                    "url": "https://x/own.jpg",
+                    "placeholder": ["type": "blurhash", "blurHash": "LEHV6nWB2yk8pyo0adR*.7kCMdnj"],
+                ]
+            }
+            return page
+        }
+        let parsed = try CampaignCanvasParser().parse(canvas(with: storyWidget(pages: [
+            page("video", rail: "https://x/rail.jpg", own: true),
+            page("video", rail: "http://x/rail.jpg", own: true),
+            page("video", rail: "HTTPS://x/rail.jpg", own: false),
+            page("video", rail: 9, own: false),
+            page("video", rail: nil, own: false),
+            page("image", rail: "https://x/rail.jpg", own: true),
+        ])))
+        guard case .story(_, let pages, _, _, _, _, _, _, _) = try #require(firstWidget(parsed)) else {
+            Issue.record("not a story")
+            return
+        }
+        let items = pages.map(canvasStoryItem)
+        let rail = RailPosterProbe.image("https://x/rail.jpg", fit: .contain)
+        // The page's own poster carries a BlurHash; the override never borrows it (the tile's placeholder stays nil).
+        let own = StoryThumbnailConfig.image(
+            source: "https://x/own.jpg", fit: .contain,
+            placeholder: ImagePlaceholder(type: .blurhash, blurHash: "LEHV6nWB2yk8pyo0adR*.7kCMdnj"))
+        let generated = RailPosterProbe.image("https://x/generated.jpg", fit: .contain)
+        #expect(RailPosterProbe.tile(items[0], posters) == rail)
+        #expect(RailPosterProbe.viewer(items[0], posters) == own)
+        #expect(RailPosterProbe.tile(items[1], posters) == own)
+        #expect(RailPosterProbe.tile(items[2], posters) == rail)
+        #expect(RailPosterProbe.viewer(items[2], posters) == generated)
+        #expect(RailPosterProbe.tile(items[3], posters) == generated)
+        #expect(RailPosterProbe.tile(items[4]) == nil)
+        #expect(items[5].railPosterUrl == nil)
+        #expect(RailPosterProbe.tile(items[5], posters) == nil)
+    }
 }

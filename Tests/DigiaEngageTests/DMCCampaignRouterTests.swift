@@ -157,4 +157,85 @@ struct DMCCampaignRouterTests {
 
         #expect(reason(verdict) == .invalidConfig)
     }
+
+    // MARK: - Reels
+
+    private func reelsJson(_ key: String, entry: String, extra: [String: Any] = [:]) -> [String: Any] {
+        var template: [String: Any] = [
+            "templateType": "reels",
+            "entry": ["kind": entry == "direct" || entry == "floating" ? entry : "inline",
+                      "inlineStyle": entry] as [String: Any],
+            "reels": [["id": "r1", "videoUrl": "https://cdn.test/r1.mp4"]],
+        ]
+        template["slotKey"] = "reels_slot"
+        template["teaser"] = [
+            "designWidth": 360,
+            "canvas": ["version": 2, "canvasWidth": 360, "canvasHeight": 200, "children": [Any]()] as [String: Any],
+        ] as [String: Any]
+        template["card"] = [
+            "designWidth": 360,
+            "canvas": ["version": 2, "canvasWidth": 360, "canvasHeight": 200, "children": [Any]()] as [String: Any],
+        ] as [String: Any]
+        for (name, value) in extra { template[name] = value }
+        return ["id": "\(key)-id", "campaignKey": key, "campaignType": "reels", "templateConfig": template]
+    }
+
+    private func invalidReelsJson(_ key: String) -> [String: Any] {
+        reelsJson(key, entry: "direct", extra: ["reels": [Any]()])
+    }
+
+    // Pins `surfaceArrival` for a reels campaign: each entry claims the surface its sibling types claim.
+    @Test("a reels entry is routed by its kind", arguments: [
+        ("direct", SurfaceKind.reels),
+        ("floating", .floaterCollapsed),
+        ("inSlot", .inline(slot: "reels_slot")),
+        ("canvas", .inline(slot: "reels_slot")),
+    ])
+    func reelsArrival(entry: String, expected: SurfaceKind) throws {
+        let campaign = try #require(try CampaignModel.fromJson(reelsJson("rl", entry: entry)))
+        #expect(campaign.surfaceArrival == expected)
+    }
+
+    @Test("a direct reels campaign is busy under a nudge and shows over a collapsed floater")
+    func directReelsAgainstOccupants() throws {
+        let nudge = FakeSurfaces([occupant(.nudge)])
+        let busy = router(nudge, screen: "Home")
+            .route(try request(CepDriver(pluginId: "p"), reelsJson("rl", entry: "direct")))
+        #expect(reason(busy) == .surfaceBusy)
+        #expect(nudge.started == nil)
+
+        let floater = FakeSurfaces([occupant(.floaterCollapsed)])
+        let shown = router(floater, screen: "Home")
+            .route(try request(CepDriver(pluginId: "p"), reelsJson("rl", entry: "direct")))
+        #expect(shown.isAccepted)
+    }
+
+    // The inline entries replace nothing that was displayed: a displayed occupant of the slot blocks them.
+    @Test("an inline reels entry is busy against a displayed occupant of its slot", arguments: ["inSlot", "canvas"])
+    func inlineReelsAgainstSlotOccupant(style: String) throws {
+        let held = SurfaceOccupant(
+            kind: .inline(slot: "reels_slot"), campaignKey: "held", cepCampaignId: "cep-held",
+            isLiveTest: false, hasDisplayed: true)
+        let surfaces = FakeSurfaces([held])
+        let verdict = router(surfaces, screen: "Home")
+            .route(try request(CepDriver(pluginId: "p"), reelsJson("rl", entry: style)))
+        #expect(reason(verdict) == .surfaceBusy)
+    }
+
+    // An unrenderable reels campaign has no surface, so the cap and the surface rule leave it alone and the
+    // trigger reports the real cause (`invalid_reels`) instead of `frequency_capped` or `surface_busy`.
+    @Test("an unrenderable reels campaign reaches start past the cap, the suppression and a blocker")
+    func invalidReelsIsExemptFromGates() throws {
+        let surfaces = FakeSurfaces([occupant(.nudge)])
+        var gates = router(surfaces, screen: "Home", capped: true)
+        gates.campaignsSuppressed = { true }
+        let verdict = gates.route(try request(CepDriver(pluginId: "p"), invalidReelsJson("bad")))
+
+        #expect(verdict.isAccepted)
+        #expect(surfaces.started?.campaign.campaignKey == "bad")
+        // A valid one is stopped by the same gates.
+        let capped = router(FakeSurfaces([]), screen: "Home", capped: true)
+            .route(try request(CepDriver(pluginId: "p"), reelsJson("rl", entry: "direct")))
+        #expect(reason(capped) == .frequencyCapped)
+    }
 }

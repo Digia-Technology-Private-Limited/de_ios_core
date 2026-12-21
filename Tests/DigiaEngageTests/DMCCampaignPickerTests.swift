@@ -235,7 +235,108 @@ struct DMCCampaignPickerTests {
                 attributes: [:], device: [:]) == nil)
     }
 
+    // Fails if `CampaignModel.inlineSlotKey` is nil for an inline reels entry: both fall into the single overlay
+    // contest, one loses to the other by key (D24-8) and `inlineWinners` is empty.
+    @Test("two inline reels in two slots on one trigger both win their slot")
+    func twoInlineReelsTwoSlots() {
+        let decision = Self.pick([
+            Self.reels("reels_b", "inSlot", slot: "home_banner_2", 600),
+            Self.reels("reels_a", "inSlot", slot: "home_banner", 600),
+        ])
+        #expect(decision.winner == nil)
+        #expect(Self.slots(decision) == ["home_banner:reels_a", "home_banner_2:reels_b"])
+    }
+
+    // Fails if an inline reels canvas entry is left out of `inlineSlotKey` (the `.inlineCanvas` branch).
+    @Test("an inline reels canvas entry takes its slot beside an overlay")
+    func inlineReelsCanvasBesideNudge() {
+        let decision = Self.pick([
+            Self.campaign("nudge_a", 600),
+            Self.reels("reels_c", "canvas", slot: "home_banner", 600),
+        ])
+        #expect(decision.winner?.campaignKey == "nudge_a")
+        #expect(Self.slots(decision) == ["home_banner:reels_c"])
+    }
+
+    // Fails if `inlineSlotKey` reports a slot for a direct or floating entry: it would leave the overlay contest.
+    @Test("a direct or floating reels still competes as one overlay")
+    func directReelsStaysOverlay() {
+        let decision = Self.pick([
+            Self.reels("reels_direct", "direct", slot: nil, 600),
+            Self.reels("reels_float", "floating", slot: nil, 600),
+            Self.reels("reels_slot", "inSlot", slot: "home_banner", 600),
+        ])
+        #expect(Self.order(decision) == ["reels_direct", "reels_float"])
+        #expect(Self.slots(decision) == ["home_banner:reels_slot"])
+    }
+
+    // Fails if the same-slot tie no longer resolves to one winner for inline reels.
+    @Test("two inline reels in one slot resolve to one winner by key")
+    func inlineReelsSameSlotTie() {
+        let decision = Self.pick([
+            Self.reels("reels_b", "inSlot", slot: "home_banner", 600),
+            Self.reels("reels_a", "inSlot", slot: "home_banner", 600),
+        ])
+        #expect(Self.slots(decision) == ["home_banner:reels_a"])
+    }
+
+    // Fails if the target-screen check still applies to an inline reels entry (it skips on an unset screen).
+    @Test("an inline reels entry skips the target-screen check")
+    func inlineReelsIgnoresScreens() {
+        var withScreens = Self.reelsJson("reels_s", "inSlot", slot: "home_banner", 600)
+        var rule = withScreens["rule"] as! [String: Any]
+        rule["screens"] = ["only_here"]
+        withScreens["rule"] = rule
+        let decision = Self.pick([try! CampaignModel.fromJson(withScreens)!], currentScreen: "other")
+        #expect(Self.slots(decision) == ["home_banner:reels_s"])
+    }
+
+    // D24-r1-02. Fails if the pick-time cap check skips every campaign with a slot key again (not only `campaignType == "inline"`): the
+    // capped reels (priority 700) would win the slot, the router would drop it as capped, and the banner (600) would never show.
+    @Test("a capped inline reels does not win its slot over an inline banner; a capped inline banner is still not cap-checked")
+    func cappedInlineReelsLosesSlot() {
+        let reels = Self.reels("reels_hi", "inSlot", slot: "home_banner", 700)
+        let banner = Self.inline("banner_lo", "home_banner", 600)
+        let decision = Self.pick([reels, banner], capped: { $0.campaignKey == "reels_hi" })
+        #expect(Self.slots(decision) == ["home_banner:banner_lo"])
+        #expect(decision.inlineWinners.first?.heldBack.isEmpty == true)
+        // The inline banner is exempt from the pick-time cap, as at the router.
+        let exempt = Self.pick([reels, banner], capped: { $0.campaignKey == "banner_lo" })
+        #expect(Self.slots(exempt) == ["home_banner:reels_hi"])
+    }
+
     // MARK: - Fixtures
+
+    static func reelsJson(_ key: String, _ kind: String, slot: String?, _ priority: Any?) -> [String: Any] {
+        var json = campaignJson(key, priority)
+        json["campaignType"] = "reels"
+        json["status"] = "active"
+        let inline = kind == "inSlot" || kind == "canvas"
+        var template: [String: Any] = [
+            "templateType": "reels",
+            "entry": inline ? ["kind": "inline", "inlineStyle": kind] : ["kind": kind],
+            "reels": [["id": "r0", "videoUrl": "https://cdn.test/0.mp4"]],
+        ]
+        if let slot { template["slotKey"] = slot }
+        if kind == "canvas" {
+            template["card"] = [
+                "designWidth": 360,
+                "canvas": ["version": 2, "canvasWidth": 360, "canvasHeight": 200, "children": [Any]()] as [String: Any],
+            ] as [String: Any]
+        }
+        if kind == "floating" {
+            template["teaser"] = [
+                "designWidth": 360,
+                "canvas": ["version": 2, "canvasWidth": 360, "canvasHeight": 500, "children": [Any]()] as [String: Any],
+            ] as [String: Any]
+        }
+        json["templateConfig"] = template
+        return json
+    }
+
+    static func reels(_ key: String, _ kind: String, slot: String?, _ priority: Any?) -> CampaignModel {
+        try! CampaignModel.fromJson(reelsJson(key, kind, slot: slot, priority))!
+    }
 
     static func campaign(
         _ key: String,

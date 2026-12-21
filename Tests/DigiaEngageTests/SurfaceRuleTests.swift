@@ -12,6 +12,7 @@ struct SurfaceRuleTests {
         ("nudge", .nudge),
         ("survey", .survey),
         ("guide", .guide),
+        ("reels", .reels),
         ("floater", .floaterCollapsed),
         ("inline", .inline(slot: slot)),
     ]
@@ -21,6 +22,7 @@ struct SurfaceRuleTests {
         ("nudge", .nudge),
         ("survey", .survey),
         ("guide", .guide),
+        ("reels", .reels),
         ("floaterExpanded", .floaterExpanded),
         ("floaterCollapsed", .floaterCollapsed),
         ("inlineSameSlot", .inline(slot: slot)),
@@ -29,11 +31,12 @@ struct SurfaceRuleTests {
 
     /// S = show, B = busy, R = SR05 (never displayed → replace).
     private static let expected: [String: String] = [
-        "nudge": "SBBBBSSS",
-        "survey": "SBBBBSSS",
-        "guide": "SBBBBSSS",
-        "floater": "SBBBBBSS",
-        "inline": "SSSSSSRS",
+        "nudge": "SBBBBBSSS",
+        "survey": "SBBBBBSSS",
+        "guide": "SBBBBBSSS",
+        "reels": "SBBBBBSSS",
+        "floater": "SBBBBBBSS",
+        "inline": "SSSSSSSRS",
     ]
 
     static let cells: [(String, String)] = arrivals.flatMap { arrival in
