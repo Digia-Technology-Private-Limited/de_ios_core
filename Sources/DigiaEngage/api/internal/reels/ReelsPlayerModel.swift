@@ -149,6 +149,7 @@ final class ReelsPlayerModel: ObservableObject {
     /// for the accumulator, which keeps the first activation.
     func slotActivated() {
         host.onSlotActive()
+        reportFailedLanding(session.index)
     }
 
     /// Starts the plan for the settled reel. Called when the player appears.
