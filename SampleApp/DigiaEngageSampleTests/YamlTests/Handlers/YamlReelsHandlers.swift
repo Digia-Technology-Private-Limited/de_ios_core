@@ -13,6 +13,7 @@ let yamlReelsHandlers: [String: YamlHandler] = [
     "assertReelsPlayer": assertReelsPlayer,
     "assertReelsPreview": assertReelsPreview,
     "wrapReelVideo": wrapReelVideo,
+    "setReelsAudioInterruption": setReelsAudioInterruption,
     "dragSeekBar": dragSeekBar,
     "assertVideoRequests": assertVideoRequests,
     "assertImpressions": assertImpressions,
@@ -414,7 +415,8 @@ private func matchesWanted(_ got: Any, _ want: Any?) -> Bool {
 /// `wrapReelVideo` (D23, commands-reels.yaml): the harness's fake players keep a frozen playhead, so a looping reel video never wraps by itself.
 /// Every video playing in the window (the full-screen player's page or a slot's) is put 600 ms before its end (a seek into the last half second
 /// would be the end of the item, which the engine's loop restarts at once, before any poll read the end), the page's playhead poll gets 300 ms
-/// to read it there, then it restarts at 0, as a real player's repeat does. Fails when no video plays, or the full-screen player does not loop.
+/// to read it there, then it restarts at 0, as a real player's repeat does. For loop analytics, sample the frozen
+/// playhead 100 ms before the end without issuing a seek that would trigger the test player's early wrap.
 @MainActor private func wrapReelVideo(_ world: YamlWorld, _ args: [String: Any]) async throws {
     _ = try world.sdk
     if let showing = SDKInstance.shared.reelsSurface.player, showing.config.player.endBehavior != .loop {
@@ -436,7 +438,14 @@ private func matchesWanted(_ got: Any, _ want: Any?) -> Bool {
     }
     let timescale: CMTimeScale = 600
     for entry in found {
-        entry.player.seek(to: CMTime(seconds: entry.durationS - 0.6, preferredTimescale: timescale), toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: { _ in })
+        if args["nearEnd"] as? Bool == true {
+            guard let fake = entry.player as? YamlFakePlayer else {
+                throw world.reelsFail("nearEnd needs the frozen YAML player")
+            }
+            fake.setPlaybackPosition(entry.durationS - 0.1)
+        } else {
+            entry.player.seek(to: CMTime(seconds: entry.durationS - 0.6, preferredTimescale: timescale), toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: { _ in })
+        }
     }
     // The page's poll runs in real time: give it its turns, and the test's clock the same time.
     try? await Task.sleep(nanoseconds: 300_000_000)
@@ -448,6 +457,22 @@ private func matchesWanted(_ got: Any, _ want: Any?) -> Bool {
     UIView.setAnimationsEnabled(true)
     world.window?.layer.speed = 1
     for entry in found { entry.player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: { _ in }) }
+}
+
+@MainActor private func setReelsAudioInterruption(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    guard let active = args["active"] as? Bool else {
+        throw world.reelsFail("setReelsAudioInterruption needs an active flag")
+    }
+    let type: AVAudioSession.InterruptionType = active ? .began : .ended
+    var info: [AnyHashable: Any] = [AVAudioSessionInterruptionTypeKey: type.rawValue]
+    if active {
+        info[AVAudioSessionInterruptionReasonKey] = AVAudioSession.InterruptionReason.default.rawValue
+    } else {
+        info[AVAudioSessionInterruptionOptionKey] = AVAudioSession.InterruptionOptions.shouldResume.rawValue
+    }
+    NotificationCenter.default.post(name: AVAudioSession.interruptionNotification, object: nil, userInfo: info)
+    await world.settle()
 }
 
 // MARK: - assertReelsPlayer

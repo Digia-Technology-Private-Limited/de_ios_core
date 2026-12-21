@@ -19,7 +19,7 @@ let package = Package(
         .package(url: "https://github.com/pointfreeco/swift-snapshot-testing.git", from: "1.18.0"),
         // The engine's SwiftPM version is its plain SemVer tag (X.Y.Z); its video-engine-X.Y.Z tag is the
         // CocoaPods one. A URL package's identity is its repository name.
-        .package(url: "https://github.com/Digia-Technology-Private-Limited/de-ios-media-cache.git", exact: "1.0.2"),
+        .package(url: "https://github.com/Digia-Technology-Private-Limited/de-ios-media-cache.git", exact: "1.1.0"),
     ],
     targets: [
         // Objective-C only: the one `+load` that starts the launch splash hook. Swift cannot define it.

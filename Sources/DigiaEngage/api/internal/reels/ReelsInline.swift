@@ -160,10 +160,12 @@ final class ReelsSlotTeardown {
 final class ReelsSlotObserver: ReelsPlayerObserver {
     private let stats: ReelsShowingStats
     private let owner: Int
+    private weak var slot: ReelsSlotState?
 
-    init(stats: ReelsShowingStats, owner: Int) {
+    init(stats: ReelsShowingStats, slot: ReelsSlotState) {
         self.stats = stats
-        self.owner = owner
+        self.owner = slot.owner
+        self.slot = slot
     }
 
     private var owns: Bool { stats.isSlotOwner(owner) }
@@ -171,7 +173,12 @@ final class ReelsSlotObserver: ReelsPlayerObserver {
     func onVisit(_ page: Int) { if owns { stats.onVisit(page) } }
     func onFirstFrame(_ page: Int) { if owns { stats.onFirstFrame(page) } }
     func onFrameLost(_ page: Int) { if owns { stats.onFrameLost(page) } }
-    func onFailedLanded(_ page: Int) { if owns { stats.onFailedLanded(page) } }
+    func onFailedLanded(_ page: Int) {
+        // A settled page can fail during composition while the slot is still out of sight.
+        guard owns, slot?.eligible == true else { return }
+        stats.slotActive()
+        stats.onFailedLanded(page)
+    }
     func onPlayingChanged(_ page: Int, playing: Bool) { if owns { stats.onPlayingChanged(page, playing: playing) } }
     func onSeek(_ page: Int) { if owns { stats.onSeek(page) } }
     func onProgress(_ page: Int, positionMs: Int64, durationMs: Int64?) {
@@ -334,7 +341,7 @@ struct ReelsInSlotPlayer: View {
     /// (O50). It ends when the host really tears the slot down (the state is released) or the entry ends.
     private var slotHost: ReelsPlayerHost {
         var host = ReelsPlayerHost()
-        host.observer = showing.stats.map { ReelsSlotObserver(stats: $0, owner: slot.owner) }
+        host.observer = showing.stats.map { ReelsSlotObserver(stats: $0, slot: slot) }
         host.onAction = showing.onAction
         host.onPlayerAppeared = { [stats = showing.stats, owner = slot.owner] in stats?.slotShown(owner: owner) }
         host.onSlotActive = { [stats = showing.stats] in stats?.slotActive() }
@@ -348,7 +355,8 @@ struct ReelsInSlotPlayer: View {
         return ReelsSlotFrame(heightPerWidth: showing.heightPerWidth, adaptToSlotHeight: showing.adaptsToSlotHeight) {
             ReelsPlayer(
                 reels: showing.reels, startIndex: 0, config: config, host: slotHost,
-                embedded: ReelsEmbedded(active: slot.active, started: slot.started, tap: { [slot] in slot.tap() }),
+                embedded: ReelsEmbedded(
+                    active: slot.active, exposed: slot.eligible, started: slot.started, tap: { [slot] in slot.tap() }),
                 memory: showing.memory)
         }
         .background(SlotExposureReader(onChange: { slot.exposed = $0 }, staysThroughInactive: true))
@@ -417,12 +425,12 @@ struct ReelsRail: View {
 /// (D17) is an image tile for the same turn, which plays nothing and so has nothing to hand over.
 func reelRailItem(_ reel: Reel) -> StoryItemConfig {
     if let imageUrl = reel.imageUrl {
-        return StoryItemConfig(type: .image, url: imageUrl, duration: reelsRailTileMs)
+        return StoryItemConfig(type: .image, url: reelsMediaLink(imageUrl), duration: reelsRailTileMs)
     }
     let poster = reelPoster(reel)
     return StoryItemConfig(
         type: .video,
-        url: reel.videoUrl ?? "",
+        url: reelsMediaLink(reel.videoUrl),
         duration: nil,
         thumbnailPlayback: StoryThumbnailPlaybackConfig(
             startTimeMs: 0, durationMode: .fixed, durationMs: Int64(reelsRailTileMs)),

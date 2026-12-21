@@ -18,7 +18,6 @@ struct VideoStoryPage: View {
     let pageKey: String
     let muted: Bool
     let playing: Bool
-    var callPaused = false
     let startMs: Int64?
     /// What a letterbox shows after the first frame (OD-18).
     var groundAfterFirstFrame: Color = .black
@@ -42,7 +41,6 @@ struct VideoStoryPage: View {
                 priority: .viewerPage,
                 muted: muted,
                 playing: playing,
-                suspended: callPaused,
                 groundAfterFirstFrame: groundAfterFirstFrame,
                 startMs: startMs,
                 onReady: onReady,

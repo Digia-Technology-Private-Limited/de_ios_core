@@ -17,12 +17,8 @@ final class ReelsPlayerState: ObservableObject {
     /// centre while the pager moves, so a fling loads the posters it brings in and releases those left behind.
     @Published fileprivate(set) var anchor: Int
     @Published fileprivate(set) var playbackAllowed = true
-    /// Bumped when an audio interruption (a call) ended, while the pages are still held: the settled page claims the person's sound
-    /// choice as its own before it plays again (D24 decision c).
+    /// Bumped on return from lock or Home so the settled page restores the session's sound choice.
     @Published fileprivate(set) var soundResume = 0
-    /// Bumped with it at the end of a call only: the settled page also plays as the person's own play. The return from a lock or the
-    /// background bumps ``soundResume`` alone: it keeps the engine's own check for other audio.
-    @Published fileprivate(set) var soundClaim = 0
     /// The device's safe area, measured by the player above the pager and handed to every page.
     @Published fileprivate(set) var safeInsets = EdgeInsets()
     /// Each page's first-frame state, reported by the page and read at every settle (not remembered from an event
@@ -54,11 +50,7 @@ final class ReelsPlayerModel: ObservableObject {
     private var embeddedStarted = true
     private var embeddedTap: () -> Bool = { false }
     private let lowClass: Bool
-    /// What the host allows (``setPlaybackAllowed(_:)``) and whether an audio interruption holds the pages (``audioInterruptionChanged(_:)``).
-    private var hostAllowed = true
-    private(set) var audioInterrupted = false
-    private var interruption: AudioInterruptionWatch?
-    private var resumeTask: Task<Void, Never>?
+    private var suspension: AudioSuspensionWatch?
     private(set) var plan: ReelsPlan?
     private var lastDriven: DriveKey?
     private let host: ReelsPlayerHost
@@ -102,8 +94,7 @@ final class ReelsPlayerModel: ObservableObject {
     init(
         reels: [Reel], startIndex: Int, config: ReelsPlayerConfig, lowClass: Bool = ReelsWindow.isLowClass,
         host: ReelsPlayerHost = ReelsPlayerHost(), handedOverIndex: Int? = nil, embedded: Bool = false,
-        memory: ReelsSlotMemory? = nil, interruptionCenter: NotificationCenter = .default,
-        callActivity: (any CallActivity)? = nil
+        memory: ReelsSlotMemory? = nil, interruptionCenter: NotificationCenter = .default
     ) {
         self.embedded = embedded
         self.memory = memory
@@ -133,16 +124,13 @@ final class ReelsPlayerModel: ObservableObject {
         if let handedOver { state.mounted = [handedOver] }
         // The sound the person chooses reaches the accumulators (the mute at the end of each visit).
         muteWatch = session.$muted.sink { [weak self, observer] muted in
-            self?.interruption?.cancelPendingMute()
+            self?.suspension?.cancelPendingMute()
             observer?.onMuted(muted)
         }
-        interruption = AudioInterruptionWatch(
-            center: interruptionCenter, calls: callActivity, onChange: { [weak self] began in self?.audioInterruptionChanged(began) },
-            onSuspensionEnd: { [weak self] in self?.suspensionEnded() })
-        if interruption?.isInterrupted == true { audioInterruptionChanged(true) }
+        suspension = AudioSuspensionWatch(center: interruptionCenter) { [weak self] in
+            self?.state.soundResume += 1
+        }
     }
-
-    deinit { resumeTask?.cancel() }
 
     /// The player appeared (an `inSlot` player's composition included, even below the fold): the visit of the settled reel
     /// begins, and the entry hears the player is on screen. Idempotent for the accumulator, which ignores a visit it is in.
@@ -164,6 +152,11 @@ final class ReelsPlayerModel: ObservableObject {
     /// for the accumulator, which keeps the first activation.
     func slotActivated() {
         host.onSlotActive()
+    }
+
+    /// A settled page may already have failed before the inline slot became visible.
+    func slotExposed() {
+        reportFailedLanding(session.index)
     }
 
     /// Starts the plan for the settled reel. Called when the player appears.
@@ -285,54 +278,12 @@ final class ReelsPlayerModel: ObservableObject {
     }
 
     func setPlaybackAllowed(_ allowed: Bool) {
-        hostAllowed = allowed
-        applyPlaybackGate()
-    }
-
-    /// The pages may play while the host allows it (nothing covers the layer, the app is in front, the slot has the turn) and no audio
-    /// interruption holds them (D24 decision c).
-    private func applyPlaybackGate() {
-        let allowed = hostAllowed && !audioInterrupted
         if state.playbackAllowed != allowed {
             // D24-2/3: a shade, Control Center or PiP tap shows up here as an allowed -> not allowed -> allowed pair.
-            log.d("reels_playback_allowed (before=\(state.playbackAllowed), after=\(allowed), interrupted=\(audioInterrupted), \(Self.audioFacts()))")
+            log.d("reels_playback_allowed (before=\(state.playbackAllowed), after=\(allowed), \(Self.audioFacts()))")
             state.playbackAllowed = allowed
         }
     }
-
-    /// A call started or ended (D24 decision c): every page pauses like
-    /// in the background (watch time stops with it) and the session's sound choice is not touched, however the engine reacted to it.
-    /// At the end the settled page first claims the person's sound as its own while it is still held (``ReelsPlayerState/soundResume``),
-    /// then the pages play on a moment later: the claim is never an "another app's audio" refusal, which would mute the session.
-    func audioInterruptionChanged(_ began: Bool) {
-        resumeTask?.cancel()
-        resumeTask = nil
-        log.d("reels_audio_interruption (began=\(began), embedded=\(embedded), sessionMuted=\(session.muted), playbackAllowed=\(state.playbackAllowed))")
-        if began {
-            audioInterrupted = true
-            applyPlaybackGate()
-        } else {
-            guard audioInterrupted else { return }
-            state.soundClaim += 1
-            state.soundResume += 1
-            resumeTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: Self.interruptionResumeDelayNs)
-                guard let self, !Task.isCancelled else { return }
-                audioInterrupted = false
-                resumeTask = nil
-                applyPlaybackGate()
-            }
-        }
-    }
-
-    /// The app came back from a lock or the background: the engine may have muted the playing video's player when the system suspended
-    /// the audio session. The session's sound goes back on it before the pages play; nothing else is claimed.
-    func suspensionEnded() {
-        state.soundResume += 1
-    }
-
-    /// How long the pages stay held after an interruption ended, so the settled page's claim lands before the player plays again.
-    nonisolated(unsafe) static var interruptionResumeDelayNs: UInt64 = 120_000_000
 
     /// The facts that tell a shade pull from another app's audio, for the lines that report a mute (D24-2/3).
     private static func audioFacts() -> String {
@@ -406,7 +357,8 @@ final class ReelsPlayerModel: ObservableObject {
 
     /// What the page at `page` reports into the session and the plan.
     func callbacks(for page: Int) -> ReelsPageCallbacks {
-        ReelsPageCallbacks(
+        let visit = session.pageVisit
+        return ReelsPageCallbacks(
             onFirstFrame: { [weak self] shown in
                 guard let self else { return }
                 if shown {
@@ -444,16 +396,15 @@ final class ReelsPlayerModel: ObservableObject {
             },
             onMutedByOther: { [weak self] in
                 guard let self else { return }
-                // D24-2: the engine silenced this page (another video took the sound, the claim was refused, another app's audio
-                // plays, or an audio interruption began). The session follows only the page on screen.
-                guard !audioInterrupted, page == session.index, !session.muted else { return }
-                interruption?.whenExternalMuteConfirmed { [weak self] in
-                    guard let self, !audioInterrupted, page == session.index else { return }
-                    let before = session.muted
-                    session.mutedByOther(page)
+                // Accept the mute from the settled visit. A confirmed interruption follows the viewer to the next page.
+                guard page == session.index, visit == session.pageVisit, !session.muted, !closed else { return }
+                suspension?.externalMute(pageIsCurrent: { [weak self] in
+                    self?.session.pageVisit == visit
+                }) { [weak self] in
+                    guard let self, !session.muted, !closed else { return }
+                    session.mutedByOther(session.index)
                     log.d(
-                        "reels_muted_by_other (page=\(page), sessionMutedBefore=\(before), "
-                            + "sessionMutedAfter=\(session.muted), playbackAllowed=\(state.playbackAllowed), \(Self.audioFacts()))")
+                        "reels_muted_by_other (page=\(page), playbackAllowed=\(state.playbackAllowed), \(Self.audioFacts()))")
                 }
             },
             onProgress: { [weak self] position, duration in
@@ -546,7 +497,7 @@ final class ReelsPlayerModel: ObservableObject {
             releasesHeavy: !mounts && ReelsWindow.releasesHeavyContent(page, anchor: state.anchor),
             safeInsets: state.safeInsets, resumeHandedOver: page == handedOver && !handoverReported && host.handoverHeld(),
             resumesRemount: page == settled && state.started.contains(page),
-            resumeAtMs: page == settled && state.started.contains(page) ? playhead : nil, soundResume: state.soundResume, soundClaim: state.soundClaim,
+            resumeAtMs: page == settled && state.started.contains(page) ? playhead : nil, soundResume: state.soundResume,
             slotActive: !embedded || state.playbackAllowed)
     }
 }

@@ -146,6 +146,11 @@ class YamlFakePlayer: AVPlayer {
         seeked(to: time)
     }
 
+    // Move the frozen sample without simulating a seek or an item-end notification.
+    func setPlaybackPosition(_ seconds: Double) {
+        seekTargetSeconds = seconds
+    }
+
     private func seeked(to time: CMTime) {
         seekTargetSeconds = time.seconds.isFinite ? max(0, time.seconds) : 0
         seekedSinceLastPlay = true

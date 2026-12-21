@@ -1,13 +1,13 @@
 {
-  "originHash" : "ebe84852cd9c9e9c856eb4c8c45f5a83398415d058d2cde2656135350223a141",
+  "originHash" : "a427569cfbcf947e3f9b516ee25c6db2b6eed91732a2a4e7345cf4dfc7f794f4",
   "pins" : [
     {
       "identity" : "de-ios-media-cache",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/Digia-Technology-Private-Limited/de-ios-media-cache.git",
       "state" : {
-        "revision" : "f740e744d5ca19b92e7c3f610b1a2bbf75c39e73",
-        "version" : "1.0.2"
+        "revision" : "b3b6d9ca1b1e557bcee427ec7b85f5b153f021db",
+        "version" : "1.1.0"
       }
     },
     {

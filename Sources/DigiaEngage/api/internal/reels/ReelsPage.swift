@@ -38,11 +38,8 @@ struct ReelsPageInput {
     /// there, so it seeks the parked player or another one the pool re-pointed to the key (a lost slot turn) alike; "keep the
     /// parked player's playhead" (a nil start) holds only while that same player is still parked.
     var resumeAtMs: Int64?
-    /// Changes when an audio interruption (a call) ended and the pages are still held: the settled page puts the person's sound choice
-    /// back on its player and claims the sound as the person's own before it plays again (D24 decision c).
+    /// Changes on return from lock or Home to restore sound if iOS muted the player during suspension.
     var soundResume = 0
-    /// Changes with it when a call ended: the page also plays as the person's own play, not only puts the sound back on its player.
-    var soundClaim = 0
     /// The player may play now: always, in the full-screen player (which keeps its frames while covered); the `inSlot` player only
     /// while the slot is active. An image page has no player to give back, so it counts as shown only while this holds (D17).
     var slotActive = true
@@ -86,6 +83,14 @@ typealias ReelsPageContent = @MainActor (ReelsPageInput, ReelsPageCallbacks) -> 
 func reelsPoolKey(namespace: String?, index: Int) -> String {
     guard let namespace, !namespace.isEmpty else { return "reel-\(index)" }
     return "\(namespace)/reel-\(index)"
+}
+
+/// Reel media requires a remote HTTPS URL. An empty load URL takes the media view's
+/// existing invalid URL path and keeps the authored reel and its poster in place.
+func reelsMediaLink(_ link: String?) -> String {
+    guard let link, let url = mediaUsableURL(link), url.scheme?.lowercased() == "https",
+          let host = url.host, !host.isEmpty else { return "" }
+    return link
 }
 
 /// The minimal page: the dark ground or the reel's poster and, on a page that holds a player, the video; an
