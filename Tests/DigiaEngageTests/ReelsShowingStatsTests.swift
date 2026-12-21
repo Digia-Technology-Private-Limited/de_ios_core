@@ -481,6 +481,60 @@ final class ReelsShowingStatsTests {
         #expect(completions == 0)
     }
 
+    private var completedEvents: [ReelsEvent.Completed] { sent.compactMap { $0 as? ReelsEvent.Completed } }
+
+    // Fails if a failed reel the person landed on stops counting (`completeIfAllSeen` reading only `viewedReels`), if Completed
+    // goes more than once, or if its `item_total` or clock change (D29).
+    @Test("D29: landing on all three reels, one of them failed, completes once")
+    func failedLandedCompletes() {
+        let s = stats(itemTotal: 3)
+        at(0); play(s, 0)
+        at(1_000); s.onVisit(1); s.onFailedLanded(1)
+        #expect(completedEvents.isEmpty, "two of three seen")
+        at(3_000); play(s, 2)
+
+        #expect(completedEvents.count == 1)
+        #expect(completedEvents.first?.itemTotal == 3)
+        #expect(completedEvents.first?.timeToCompleteMs == 3_000, "the same clock: from the showing's Experience Viewed")
+        #expect(completions == 1)
+        s.onVisit(1); s.onFailedLanded(1); s.onVisit(0)
+        #expect(completedEvents.count == 1, "not again")
+    }
+
+    // Fails if a reel the person never landed on counts (the failed one is simply never reported).
+    @Test("D29: not landing on the failed reel does not complete")
+    func neverLandedDoesNotComplete() {
+        let s = stats(itemTotal: 3)
+        play(s, 0); play(s, 2)
+        #expect(completedEvents.isEmpty)
+        #expect(completions == 0)
+    }
+
+    // Fails if a failure report outside the visit's open player counts, or a page outside the list does.
+    @Test("D29: a report while the player is closed, or for a page outside the list, counts for nothing")
+    func failedReportNeedsAnOpenPlayerAndARealPage() {
+        let s = stats(itemTotal: 2)
+        play(s, 0)
+        s.onFailedLanded(7)
+        s.playerClosed()
+        s.onFailedLanded(1)
+        #expect(completedEvents.isEmpty)
+    }
+
+    // Fails if a failed reel sends a Step Viewed, or loses its Step Dismissed (watch_ms 0, as today).
+    @Test("D29: a failed reel sends no Step Viewed, and its Step Dismissed is the unchanged one")
+    func failedReelSendsNoStepViewed() {
+        let s = stats(itemTotal: 2)
+        play(s, 0)
+        s.onVisit(1); s.onFailedLanded(1)
+        s.playerClosed()
+
+        #expect(viewed.map(\.itemIndex) == [1])
+        let failedDismissal = dismissals.first { $0.itemIndex == 2 }
+        #expect(failedDismissal?.watchMs == 0)
+        #expect(completedEvents.count == 1, "reel 1 drew, reel 2 failed and was landed on")
+    }
+
     // Fails if a one-reel campaign never completes, or Completed waits for the showing to be shown after it is.
     @Test("a showing held until shown completes when it is shown, after its Step Viewed")
     func completedHeldUntilShown() {
