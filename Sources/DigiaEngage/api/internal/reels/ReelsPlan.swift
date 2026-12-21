@@ -82,7 +82,7 @@ final class ReelsPlan {
             guard let self else { return }
             // Range support is per server; the playing page's fetch has already recorded its server's answer.
             var rangeSupported = true
-            if let link = reels[settled].videoUrl, let url = mediaUsableURL(link),
+            if let link = reels[settled].videoUrl, let url = mediaUsableURL(reelsMediaLink(link)),
                let info = await services.videoStore.contentInfo(for: url) {
                 rangeSupported = info.byteRangeAccessSupported
             }
@@ -104,7 +104,7 @@ final class ReelsPlan {
             let namespace = namespace
             driver.update(
                 actions: actions,
-                urlOf: { reels[$0].imageUrl ?? reels[$0].videoUrl ?? "" },
+                urlOf: { reelsMediaLink(reels[$0].imageUrl ?? reels[$0].videoUrl) },
                 isVideoOf: { !reels[$0].isImage },
                 keyOf: { reelsPoolKey(namespace: namespace, index: $0) },
                 keepPlayersFor: keep)

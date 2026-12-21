@@ -4,8 +4,8 @@ import Foundation
 private let log = DigiaLogger()
 
 // Ported from Android `ReelsConfig.kt`. A reels campaign (`campaignType == "reels"`) is a vertical,
-// full-screen video player with an entry point. Partial degrades (a reel left out, the cap, a
-// non-boolean `showSeekBar`, an unreadable overlay or chrome, a second rail) are PARSE logs with no
+// full-screen video player with an entry point. Partial degrades (a reel left out, a non-boolean
+// `showSeekBar`, an unreadable overlay or chrome, a second rail) are PARSE logs with no
 // health reason; an unrenderable campaign is `Result.invalid`, which the trigger reports as the one
 // health signal (`invalid_config`, cause `invalid_reels`).
 
@@ -67,7 +67,7 @@ struct ReelsPlayerConfig: Equatable {
 
 struct Reel: Equatable {
     let id: String
-    /// `https` only. Nil for an image reel (D17), which has ``imageUrl`` instead.
+    /// Authored video link, empty if missing. Nil for an image reel.
     let videoUrl: String?
     /// The author's own poster override; nil unless it is an `https` string. Poster order is this,
     /// then ``poster`` (P10).
@@ -77,7 +77,7 @@ struct Reel: Equatable {
     var poster: VideoPoster? = nil
     /// Drawn over the video, transparent: its stored background is ignored. Nil when absent or unreadable.
     let overlay: CampaignCanvas?
-    /// The picture of an image reel (D17), `https` only; nil for a video reel.
+    /// Authored image link, empty if missing. Nil for a video reel.
     var imageUrl: String? = nil
     /// How long an image reel stays on screen, 1 to 60 s (default 5 s); unused by a video.
     var imageDurationMs = 5_000
@@ -89,11 +89,8 @@ struct Reel: Equatable {
     var isImage: Bool { imageUrl != nil }
 }
 
-/// A reels campaign's config. ``reels`` is never empty and holds at most ``ReelsConfig/maxReels``.
+/// A reels campaign's config. ``reels`` is never empty.
 struct ReelsConfig: Equatable {
-    /// The most reels one campaign plays (reels plan §2.2, PRD limits).
-    static let maxReels = 20
-
     var entry: ReelsEntry
     let player: ReelsPlayerConfig
     /// The chrome drawn over every reel; nil means the SDK's own close alone (P9).
@@ -265,8 +262,7 @@ struct ReelsConfig: Equatable {
         return player
     }
 
-    /// The reels that can play, in order. A reel without an id, with a non-`https` link, or
-    /// repeating an earlier id is left out and logged; the cap counts what remains.
+    /// Reels stay in authored order after ID and type filtering. The page handles unusable links.
     private static func parseReels(
         _ json: [String: Any], campaignKey: String, designTokens: DesignTokenCatalog
     ) -> [Reel] {
@@ -291,21 +287,10 @@ struct ReelsConfig: Equatable {
             }
             let isImage = (type as? String) == "image"
             let linkKey = isImage ? "imageUrl" : "videoUrl"
-            guard let link = (item[linkKey] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  isHttps(link)
-            else {
-                skipReel(campaignKey, index, "'\(id)' has no https \(linkKey)")
-                continue
-            }
+            let link = (item[linkKey] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if seen.contains(id) {
                 skipReel(campaignKey, index, "'\(id)' repeats an earlier id")
                 continue
-            }
-            if reels.count == maxReels {
-                log.w(
-                    "More than \(maxReels) reels; the first \(maxReels) are kept",
-                    campaign: campaignKey, stage: .parse)
-                break
             }
             seen.insert(id)
             let overlay = (item["overlay"] as? [String: Any])

@@ -85,6 +85,14 @@ func reelsPoolKey(namespace: String?, index: Int) -> String {
     return "\(namespace)/reel-\(index)"
 }
 
+/// Reel media requires a remote HTTPS URL. An empty load URL takes the media view's
+/// existing invalid URL path and keeps the authored reel and its poster in place.
+func reelsMediaLink(_ link: String?) -> String {
+    guard let link, let url = mediaUsableURL(link), url.scheme?.lowercased() == "https",
+          let host = url.host, !host.isEmpty else { return "" }
+    return link
+}
+
 /// The minimal page: the dark ground or the reel's poster and, on a page that holds a player, the video; an
 /// optional `overlay` slot over it. Enough to exercise the pager; the player draws ``ReelsVideoPage``.
 ///

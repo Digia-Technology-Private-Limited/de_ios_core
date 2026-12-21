@@ -173,6 +173,8 @@ struct MediaVideo: View {
     /// failed with a 4xx (not 408, 429 or 416) or as an invalid URL fails at once, with no borrow and
     /// no request. Only the reels surfaces ask for it; off, the link is tried as always.
     var usesNegativeCache: Bool = false
+    /// Reels end the showing when the transport rejects a URL, including on redirects.
+    var failsOnURLPolicyError: Bool = false
     /// Opts the video in to the engine holding its first-frame report while the start seek (`startMs`) is pending or in flight, so the
     /// still stays until the video is at its start: a player that opens at 0 and is sought a moment later would otherwise show frame 0
     /// and then jump (reels plan D21b, D24-1). Only the reels page asks for it; off, the report is immediate as always.
@@ -301,11 +303,17 @@ private struct MediaVideoContent: View {
     @State private var underPresented = false
     @ObservedObject private var coverState = MediaCoverState.shared
     @Environment(\.mediaCoverExempt) private var coverExempt
+    @Environment(\.mediaServices) private var services
     /// What the view keeps between its mount and its moments, outside the render (no redraw).
     @StateObject private var mount = MediaVideoMount()
     /// The player's layer (or the controller) has a frame to draw. The OS drops it when the app
     /// goes to the background, and it is empty again for a moment after the app returns.
     @State private var layerReady = false
+    @State private var rejectedURL: String?
+
+    private var videoSpec: VideoShowingSpec {
+        video.spec(url: rejectedURL == video.url ? "" : video.url, key: video.playerKey)
+    }
 
     var body: some View {
         let still = MediaVideoStill(thumbnailUrl: video.thumbnailUrl, blurHash: video.blurHash)
@@ -372,7 +380,7 @@ private struct MediaVideoContent: View {
         .onAppear {
             mount.closeAfterFullScreen = false
             mount.suspended = video.suspended
-            let spec = video.spec(url: video.url, key: video.playerKey)
+            let spec = videoSpec
             // The author changed `autoplay` while the view was away: that is the intent now.
             if spec.autoplay != mount.spec?.autoplay { mount.resumePlaying = false }
             mount.spec = spec
@@ -404,8 +412,18 @@ private struct MediaVideoContent: View {
             default: break
             }
         }
+        .onReceive(showing.$player) { player in
+            guard video.failsOnURLPolicyError else { return }
+            let url = video.url
+            let rejected = $rejectedURL
+            let pool = services.videoPool
+            mount.observeURLPolicy(of: player) {
+                if let origin = mediaUsableURL(url) { pool.recordFailure(.invalidURL, for: origin) }
+                rejected.wrappedValue = url
+            }
+        }
         // The new spec comes in the argument: the closure may still see the old properties.
-        .onChange(of: video.spec(url: video.url, key: video.playerKey)) {
+        .onChange(of: videoSpec) {
             // The author turned autoplay on or off: that is the intent now.
             if $0.autoplay != mount.spec?.autoplay { mount.resumePlaying = false }
             mount.spec = $0
@@ -517,7 +535,7 @@ private struct MediaVideoContent: View {
 /// A `MediaVideo` node's own bookkeeping, kept by reference so a moment (an appear, a probe, an
 /// AVKit delegate call) reads what the one before it wrote, with no redraw.
 @MainActor
-final class MediaVideoMount: ObservableObject {
+final class MediaVideoMount: ObservableObject, DigiaVideoPlayerObserver {
     /// Mounted where it could not run with `autoplay` on: the showing was opened paused, and starts
     /// once the view can run (R-28).
     var deferredAutoplay = false
@@ -537,6 +555,25 @@ final class MediaVideoMount: ObservableObject {
     /// again when the view comes back, whatever `autoplay` says, until the author changes
     /// `autoplay` (R-35B). A user's pause before it went stays (#442).
     var resumePlaying = false
+
+    private weak var observedPlayer: DigiaVideoPlayer?
+    private var onURLRejected: (() -> Void)?
+
+    func observeURLPolicy(of player: DigiaVideoPlayer?, onRejected: @escaping () -> Void) {
+        observedPlayer?.remove(observer: self)
+        observedPlayer = player
+        onURLRejected = player == nil ? nil : onRejected
+        guard let player else { return }
+        player.add(observer: self)
+        // A preloaded item can already have failed when the page joins it.
+        if mediaURLRejected(player.avPlayer.currentItem?.error) { onRejected() }
+    }
+
+    func videoPlayer(_ player: DigiaVideoPlayer, didFail failure: VideoFailure, error: Error?) {
+        guard player === observedPlayer, failure == .network,
+              mediaURLRejected(error ?? player.avPlayer.currentItem?.error) else { return }
+        onURLRejected?()
+    }
 
     /// The spec the showing is given: playing again after the view came back (`resumePlaying`),
     /// and paused while a deferred autoplay waits.
