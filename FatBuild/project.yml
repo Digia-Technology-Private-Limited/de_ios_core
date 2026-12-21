@@ -37,7 +37,7 @@ packages:
   # `internal import`, so no engine type is in DigiaEngage's interface and hosts never import it.
   DigiaVideoEngine:
     url: https://github.com/Digia-Technology-Private-Limited/de-ios-media-cache.git
-    exactVersion: "1.0.2"
+    exactVersion: "1.1.0"
 
 settings:
   base:

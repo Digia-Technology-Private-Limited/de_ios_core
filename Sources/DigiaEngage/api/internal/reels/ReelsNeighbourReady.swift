@@ -47,12 +47,13 @@ func reelsNeighbourReadyLog(_ record: ReelsNeighbourReadyRecord) -> String {
         + "frameVsDragMs=\(drag), frameVsSettleMs=\(settle), class=\(record.deviceClass), hold=\(record.hold.rawValue))"
 }
 
-/// "LOW", "MID" or "HIGH" for the log line.
+/// The engine's device class label for the log line.
 func reelsDeviceClassName(_ deviceClass: DeviceClass) -> String {
     switch deviceClass {
     case .low: return "LOW"
     case .mid: return "MID"
     case .high: return "HIGH"
+    @unknown default: return "UNKNOWN"
     }
 }
 
