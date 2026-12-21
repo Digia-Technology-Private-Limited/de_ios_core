@@ -85,10 +85,11 @@ func reelsPoolKey(namespace: String?, index: Int) -> String {
     return "\(namespace)/reel-\(index)"
 }
 
-/// Reel media requires a remote HTTPS URL. An empty load URL takes the media view's
-/// existing invalid URL path and keeps the authored reel and its poster in place.
+/// Validate the remote URL and let the host app's transport policy decide whether
+/// to load it, as with Stories and canvas media. An invalid URL keeps the reel in place.
 func reelsMediaLink(_ link: String?) -> String {
-    guard let link, let url = mediaUsableURL(link), url.scheme?.lowercased() == "https",
+    guard let link, let url = mediaUsableURL(link), let scheme = url.scheme?.lowercased(),
+          scheme == "https" || scheme == "http",
           let host = url.host, !host.isEmpty else { return "" }
     return link
 }
