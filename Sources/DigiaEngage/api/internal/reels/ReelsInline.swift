@@ -171,6 +171,7 @@ final class ReelsSlotObserver: ReelsPlayerObserver {
     func onVisit(_ page: Int) { if owns { stats.onVisit(page) } }
     func onFirstFrame(_ page: Int) { if owns { stats.onFirstFrame(page) } }
     func onFrameLost(_ page: Int) { if owns { stats.onFrameLost(page) } }
+    func onFailedLanded(_ page: Int) { if owns { stats.onFailedLanded(page) } }
     func onPlayingChanged(_ page: Int, playing: Bool) { if owns { stats.onPlayingChanged(page, playing: playing) } }
     func onSeek(_ page: Int) { if owns { stats.onSeek(page) } }
     func onProgress(_ page: Int, positionMs: Int64, durationMs: Int64?) {

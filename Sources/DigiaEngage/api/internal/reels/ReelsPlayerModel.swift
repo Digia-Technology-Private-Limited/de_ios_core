@@ -146,6 +146,13 @@ final class ReelsPlayerModel: ObservableObject {
         // The kept session holds the person's mute, which the entry's own start (an in-slot starts muted) may have overwritten.
         observer?.onMuted(session.muted)
         observer?.onVisit(session.index)
+        reportFailedLanding(session.index)
+    }
+
+    /// D29: the person landed on `page`; when it is in its final failed state the observer hears it (a reel that failed while it was
+    /// a neighbour, or one the session's negative cache already knows).
+    private func reportFailedLanding(_ page: Int) {
+        if session.failedAt(page) { observer?.onFailedLanded(page) }
     }
 
     /// The `inSlot` player is active (at least half exposed, uncovered, started, holding the turn): the entry hears it. Idempotent
@@ -360,6 +367,7 @@ final class ReelsPlayerModel: ObservableObject {
         setAnchor(session.index)
         if changed {
             observer?.onVisit(session.index)
+            reportFailedLanding(session.index)
             // The remount rule belongs to the settled page alone. The reel that is left goes back to its start the next time it
             // is moved to (D24-1).
             state.started.removeAll()
@@ -424,7 +432,10 @@ final class ReelsPlayerModel: ObservableObject {
             onFailed: { [weak self] _ in
                 guard let self else { return }
                 session.reelFailed(page)
-                if page == session.index { drive() }
+                if page == session.index {
+                    observer?.onFailedLanded(page)
+                    drive()
+                }
             },
             onMutedByOther: { [weak self] in
                 guard let self else { return }

@@ -18,6 +18,10 @@ protocol ReelsPlayerObserver: AnyObject {
     /// `page`'s video drew its first frame (an image page: the picture drew). That is its `Step Viewed` when it is the visit's
     /// page (D19). An image page reports it again every time it comes back on screen.
     func onFirstFrame(_ page: Int)
+    /// The person LANDED on `page` (it is the settled page) while it is in its final failed state (D29): "Video unavailable" /
+    /// "Image unavailable", or a link the session knows fails. It counts toward Completed, never as a `Step Viewed`. A retrying
+    /// state is no final one, and a reel that fails off-screen is reported only once the person lands on it.
+    func onFailedLanded(_ page: Int)
     /// `page` has no frame on screen any more (its player went, or the page unmounted).
     func onFrameLost(_ page: Int)
     /// Whether `page` is playing now.
@@ -34,6 +38,7 @@ extension ReelsPlayerObserver {
     func onVisit(_ page: Int) {}
     func onFirstFrame(_ page: Int) {}
     func onFrameLost(_ page: Int) {}
+    func onFailedLanded(_ page: Int) {}
     func onPlayingChanged(_ page: Int, playing: Bool) {}
     func onSeek(_ page: Int) {}
     func onProgress(_ page: Int, positionMs: Int64, durationMs: Int64?) {}
@@ -65,7 +70,8 @@ struct ReelsShowingTotals: Equatable {
 /// `Step Dismissed` carries that visit's own `watch_ms`, `max_percent` and `loops`, and the mute at its end. A reel that never drew
 /// sends its `Step Dismissed` and no `Step Viewed`.
 ///
-/// **Completed:** once per showing, when every reel has had a `Step Viewed` at least once, in any order (D19); `onCompleted` runs
+/// **Completed:** once per showing, when every reel has had a `Step Viewed` at least once, in any order (D19), or was landed on
+/// in its final failed state (D29: a broken reel never blocks it; it sends no `Step Viewed`); `onCompleted` runs
 /// with it, where the surface feeds the frequency's "stop after completed". `time_to_complete_ms` starts at the later of the
 /// first time the player is in use and the showing's `Experience Viewed` (``markShown()``): a floating or canvas entry's first
 /// tap that opens the player (``opened()``; not its impression, so the wait before the tap is not counted), a `direct` player's
@@ -133,6 +139,8 @@ final class ReelsShowingStats: ReelsPlayerObserver {
     private var completed = false
 
     private var viewedReels: Set<Int> = []
+    /// The reels the person landed on in their final failed state in this showing (D29).
+    private var failedLanded: Set<Int> = []
     private var framesOn: Set<Int> = []
     private var playingPages: Set<Int> = []
 
@@ -263,6 +271,12 @@ final class ReelsShowingStats: ReelsPlayerObserver {
         }
     }
 
+    func onFailedLanded(_ page: Int) {
+        guard open, (0..<itemTotal).contains(page) else { return }
+        failedLanded.insert(page)
+        completeIfAllSeen()
+    }
+
     func onFrameLost(_ page: Int) {
         framesOn.remove(page)
         if let current = visit, current.page == page {
@@ -359,7 +373,12 @@ final class ReelsShowingStats: ReelsPlayerObserver {
         let page = visit.page
         viewedReels.insert(page)
         emit(ReelsEvent.StepViewed(displayStyle: displayStyle, itemIndex: page + 1, itemTotal: itemTotal, reelId: reelIdOf(page)))
-        if !completed, itemTotal > 0, viewedReels.count >= itemTotal {
+        completeIfAllSeen()
+    }
+
+    /// Every reel has been seen (drew, or was landed on failed): the showing's `Completed`, once.
+    private func completeIfAllSeen() {
+        if !completed, itemTotal > 0, viewedReels.union(failedLanded).count >= itemTotal {
             completed = true
             emit { [self] in
                 let now = clock()
