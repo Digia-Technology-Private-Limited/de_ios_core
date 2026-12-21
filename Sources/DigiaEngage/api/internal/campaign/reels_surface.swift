@@ -180,8 +180,10 @@ final class ReelsSurface: ObservableObject, CampaignSurface {
         switch config.entry {
         case .direct: return startDirect(request, config)
         case .floating(let floater): return startFloating(request, floater)
-        case .inSlot(let slotKey, _):
-            return startInline(request) { sdk.inlineSurface.startReelsSlot(request, InlineReelsSlotConfig(slotKey: slotKey)) }
+        case .inSlot(let slotKey, _, let adapts):
+            return startInline(request) {
+                sdk.inlineSurface.startReelsSlot(request, InlineReelsSlotConfig(slotKey: slotKey, adaptToSlotHeight: adapts))
+            }
         case .inlineCanvas(let card):
             return startInline(request) { sdk.inlineSurface.startCanvas(request, card) }
         }
@@ -203,12 +205,13 @@ final class ReelsSurface: ObservableObject, CampaignSurface {
             return nil
         }
         var heightPerWidth: CGFloat?
-        if case .inSlot(_, let ratio) = config.entry { heightPerWidth = ratio }
+        var adaptsToSlotHeight = false
+        if case .inSlot(_, let ratio, let adapts) = config.entry { heightPerWidth = ratio; adaptsToSlotHeight = adapts }
         let variables = buildVariableContext(schemas: campaign.variableSchemas, cepVars: payload.variables)
         let entry = entryOf(payload)
         let stats = entry?.stats
         return ReelsSlotShowing(
-            reels: config.reels, player: config.player, variables: variables, heightPerWidth: heightPerWidth, stats: stats,
+            reels: config.reels, player: config.player, variables: variables, heightPerWidth: heightPerWidth, adaptsToSlotHeight: adaptsToSlotHeight, stats: stats,
             memory: entry?.slotMemory ?? ReelsSlotMemory(),
             onAction: { [weak self] page, request in
                 self?.reportClick(stats, variables: variables, payload: payload, page: page, request: request)
@@ -456,7 +459,7 @@ final class ReelsSurface: ObservableObject, CampaignSurface {
     /// The slot key of `payload`'s inline entry (its snapshot), or nil when it is not an inline reels entry.
     func inlineSlotKeyOf(_ payload: CEPTriggerPayload) -> String? {
         switch reelsConfig(payload)?.entry {
-        case .inSlot(let key, _)?: key
+        case .inSlot(let key, _, _)?: key
         case .inlineCanvas(let card)?: card.slotKey
         default: nil
         }

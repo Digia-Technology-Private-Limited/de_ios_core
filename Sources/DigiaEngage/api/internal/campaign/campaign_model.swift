@@ -208,7 +208,7 @@ struct CampaignModel: Equatable {
         // direct and floating reels stay overlay competitors.
         case .reels(let value):
             switch value.entry {
-            case .inSlot(let slotKey, _): return slotKey
+            case .inSlot(let slotKey, _, _): return slotKey
             case .inlineCanvas(let card): return card.slotKey
             case .direct, .floating: return nil
             }

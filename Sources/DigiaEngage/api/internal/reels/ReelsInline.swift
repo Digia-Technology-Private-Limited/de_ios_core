@@ -88,6 +88,8 @@ struct ReelsSlotShowing {
     let variables: VariableContext
     /// The slot height over its width the campaign sets (D17), nil when it sets none (full width at 9:16).
     var heightPerWidth: CGFloat?
+    /// D25: the entry's `adaptToSlotHeight` flag; the slot then takes the height its host offers (see ``reelsSlotHeight``).
+    var adaptsToSlotHeight = false
     /// The numbers of the entry's showing (I9), nil when the entry has no snapshot.
     var stats: ReelsShowingStats?
     /// What the entry keeps across the slot view's own life (D24-r1-03): the settled reel, its playhead and the D23 flags.
@@ -251,13 +253,19 @@ final class ReelsSlotState: ObservableObject {
 /// campaign's). A SwiftUI proposal cannot tell a height the host fixed from the room a stack has left, so a slot never takes more
 /// than its own height (Android's fixed-height slot may be taller: a recorded difference). An unbounded host (a scroll view)
 /// keeps the campaign's height.
+///
+/// D25 `adaptToSlotHeight` on: the slot takes the OFFERED height when it is finite, so it can be TALLER than the campaign's
+/// height. SwiftUI cannot tell a height the host fixed from the room a stack proposes, so a slot in a stack takes the room left
+/// over. An unbounded offer keeps the campaign's height. On iOS 15 (no `Layout`) the flag is ignored: the aspect-ratio fallback
+/// below cannot read the offered height, so it keeps today's size.
 private struct ReelsSlotFrame<Content: View>: View {
     var heightPerWidth: CGFloat?
+    var adaptToSlotHeight = false
     @ViewBuilder let content: Content
 
     var body: some View {
         if #available(iOS 16, *) {
-            ReelsSlotLayout(heightPerWidth: heightPerWidth) { content }
+            ReelsSlotLayout(heightPerWidth: heightPerWidth, adaptToSlotHeight: adaptToSlotHeight) { content }
         } else {
             Color.clear.aspectRatio(1 / (heightPerWidth ?? reelsSlotDefaultHeightPerWidth), contentMode: .fit)
                 .frame(maxWidth: .infinity).overlay { content }
@@ -271,10 +279,12 @@ private let reelsSlotDefaultHeightPerWidth: CGFloat = 1 / 0.5625
 @available(iOS 16, *)
 private struct ReelsSlotLayout: Layout {
     var heightPerWidth: CGFloat?
+    var adaptToSlotHeight = false
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? 360
-        let height = reelsSlotHeight(width: width, offeredHeight: proposal.height, heightPerWidth: heightPerWidth)
+        let height = reelsSlotHeight(width: width, offeredHeight: proposal.height, heightPerWidth: heightPerWidth,
+            adaptToSlotHeight: adaptToSlotHeight)
         return CGSize(width: width, height: height)
     }
 
@@ -286,10 +296,15 @@ private struct ReelsSlotLayout: Layout {
 
 /// The height of a slot `width` wide: the campaign's (`heightPerWidth`, D17) or else 9:16, unless the slot offers less. An
 /// unbounded offer (nil, or infinite: a scroll view) keeps the whole height. The old 9:16 cap goes away when the campaign sets one.
-func reelsSlotHeight(width: CGFloat, offeredHeight: CGFloat?, heightPerWidth: CGFloat? = nil) -> CGFloat {
+///
+/// `adaptToSlotHeight` (D25) on: a finite offer is the height, larger or smaller than the campaign's (never negative); an
+/// unbounded one still keeps the campaign's. Off is the rule above, unchanged.
+func reelsSlotHeight(
+    width: CGFloat, offeredHeight: CGFloat?, heightPerWidth: CGFloat? = nil, adaptToSlotHeight: Bool = false
+) -> CGFloat {
     let wanted = width * (heightPerWidth ?? reelsSlotDefaultHeightPerWidth)
     guard let offeredHeight, offeredHeight.isFinite else { return wanted }
-    return max(min(offeredHeight, wanted), 0)
+    return max(adaptToSlotHeight ? offeredHeight : min(offeredHeight, wanted), 0)
 }
 
 /// The `inSlot` player (D16): the full-screen player's session, plan, pager, page and seek bar at the slot's size
@@ -329,7 +344,7 @@ struct ReelsInSlotPlayer: View {
         let covered = underPresented || coverState.covered(exempt: coverExempt)
         var config = showing.player
         config.startMuted = true
-        return ReelsSlotFrame(heightPerWidth: showing.heightPerWidth) {
+        return ReelsSlotFrame(heightPerWidth: showing.heightPerWidth, adaptToSlotHeight: showing.adaptsToSlotHeight) {
             ReelsPlayer(
                 reels: showing.reels, startIndex: 0, config: config, host: slotHost,
                 embedded: ReelsEmbedded(active: slot.active, started: slot.started, tap: { [slot] in slot.tap() }),

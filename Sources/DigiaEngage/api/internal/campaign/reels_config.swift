@@ -24,7 +24,10 @@ enum ReelsEntry: Equatable {
     case floating(FloaterStoryConfig)
     /// `inline` / `inSlot`: the reels player inside the slot (D16); it never opens a full-screen one. `heightPerWidth` is the
     /// slot height over its width the campaign sets (D17: `canvasHeight` over `designWidth`), nil when it sets none.
-    case inSlot(slotKey: String, heightPerWidth: CGFloat? = nil)
+    ///
+    /// `adaptToSlotHeight` (D25, `entry.adaptToSlotHeight`): the slot takes the height its host offers instead of capping the
+    /// campaign's. Only a JSON boolean `true` is on; absent, `false`, or any other type is off, and it is read for this entry only.
+    case inSlot(slotKey: String, heightPerWidth: CGFloat? = nil, adaptToSlotHeight: Bool = false)
     /// `inline` / `canvas`: a designed card, with at most one reels rail widget. Carries its own slot key.
     case inlineCanvas(InlineCanvasConfig)
 }
@@ -35,6 +38,8 @@ enum ReelsEntry: Equatable {
 /// of the entry (the rule picker's slot grouping).
 struct InlineReelsSlotConfig: Equatable {
     let slotKey: String
+    /// D25: the entry's `adaptToSlotHeight` flag (see ``ReelsEntry/inSlot(slotKey:heightPerWidth:adaptToSlotHeight:)``).
+    var adaptToSlotHeight = false
 }
 
 /// The slot height range an author can set (D17): design pixels at ``reelsSlotDefaultDesignWidth``, scaled with `designWidth`.
@@ -200,7 +205,9 @@ struct ReelsConfig: Equatable {
             let style = entry["inlineStyle"] as? String
             switch style {
             case "inSlot":
-                return .ok(.inSlot(slotKey: slotKey, heightPerWidth: slotHeightPerWidth(entry, campaignKey: campaignKey)))
+                return .ok(.inSlot(
+                    slotKey: slotKey, heightPerWidth: slotHeightPerWidth(entry, campaignKey: campaignKey),
+                    adaptToSlotHeight: strictBool(entry["adaptToSlotHeight"]) == true))
             case "canvas":
                 // The card is the inline canvas payload; its slot key sits beside it.
                 guard var cardJson = json["card"] as? [String: Any] else {

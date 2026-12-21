@@ -374,7 +374,7 @@ struct ReelsConfigTests {
         for (fields, expected) in cases {
             let config = try reelsConfig(try parse(
                 entry: "{\"kind\":\"inline\",\"inlineStyle\":\"inSlot\",\(fields)}", extra: ",\"slotKey\":\"s\""))
-            guard case .inSlot(_, let ratio) = config.entry else {
+            guard case .inSlot(_, let ratio, _) = config.entry else {
                 Issue.record("expected the inSlot entry for \(fields)")
                 continue
             }

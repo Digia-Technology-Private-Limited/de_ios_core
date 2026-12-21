@@ -40,6 +40,16 @@ final class InlineCampaignController: ObservableObject {
         reelsSlotConfigs[placementKey]
     }
 
+    /// D25: the campaign `placementKey` shows is a reels `inSlot` entry with `adaptToSlotHeight` on.
+    func slotAdaptsToHeight(_ placementKey: String) -> Bool {
+        reelsSlotConfigs[placementKey]?.adaptToSlotHeight ?? false
+    }
+
+    /// ``slotAdaptsToHeight(_:)`` as it changes, current value first, without repeats.
+    func slotAdaptsToHeightChanges(_ placementKey: String) -> AnyPublisher<Bool, Never> {
+        $reelsSlotConfigs.map { $0[placementKey]?.adaptToSlotHeight ?? false }.removeDuplicates().eraseToAnyPublisher()
+    }
+
     func setCampaign(_ placementKey: String, payload: CEPTriggerPayload) {
         let previous = campaigns[placementKey]
         var next = campaigns
