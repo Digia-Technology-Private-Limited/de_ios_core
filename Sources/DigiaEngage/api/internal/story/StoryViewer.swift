@@ -49,7 +49,7 @@ final class StoryViewerSession: ObservableObject {
     let onDismiss: @MainActor () -> Void
 
     @Published private(set) var currentIndex: Int
-    @Published var muted: Bool
+    @Published var muted: Bool { didSet { suspension?.cancelPendingMute() } }
     /// Remounts the current page (a replay restarts its video from 0).
     @Published private(set) var replayTick = 0
 
@@ -142,8 +142,11 @@ final class StoryViewerSession: ObservableObject {
     /// itself muted, but only for the page on screen. The next page takes the sound while the one
     /// it replaces is still told, and that loss is not the viewer's.
     func pageMutedByOther(index: Int) {
-        guard index == currentIndex, suspension?.isSuspended != true else { return }
-        muted = true
+        guard index == currentIndex, !muted else { return }
+        suspension?.whenExternalMuteConfirmed { [weak self] in
+            guard let self, index == currentIndex, !muted else { return }
+            muted = true
+        }
     }
 
     /// The page at `index` has its media up: a later remount of it may resume again.
