@@ -6,11 +6,20 @@ import UIKit
 
 @testable import DigiaEngage
 
+@MainActor
+final class HostedCallActivity: CallActivity {
+    var hasLiveCall = false {
+        didSet { changes.forEach { $0() } }
+    }
+    private var changes: [@MainActor () -> Void] = []
+
+    func observe(_ changed: @escaping @MainActor () -> Void) { changes.append(changed) }
+}
+
 extension HostedUITests {
 /// D24 items 2 and 3: pulling the notification centre or Control Center (the app stays in front but resigns active), and the
-/// system's other audio events, over a real reels player. The shade pull must never mute an unmuted reel; a real audio
-/// interruption (a call, Siri, an alarm, another app taking the session) pauses the reel for its duration without touching the
-/// session's sound (D24 decision c), and another app's audio that merely plays beside ours still mutes it.
+/// system's other audio events, over a real reels player. A call holds the reel and preserves
+/// its sound choice. Other media interruptions use the engine's mute and continue behavior.
 @Suite("Reels shade pull and interruptions", .serialized, .tags(.component, .media))
 @MainActor
 struct ShadePullSoundTests {
@@ -147,11 +156,15 @@ struct ShadePullSoundTests {
     // `watch_ms` follows: a report of "not playing" for the call and "playing" after it (D24 decision c).
     @Test("an audio interruption pauses the reel without muting the session; its end plays on from the same place with its sound", arguments: [false, true])
     func interruptionPausesAndResumes(shouldResume: Bool) async throws {
+        let calls = HostedCallActivity()
+        AudioInterruptionWatch.callActivityForTesting = calls
+        defer { AudioInterruptionWatch.callActivityForTesting = nil }
         let (rig, log, player) = try await unmutedRig()
         defer { rig.tearDown() }
         let playingBefore = log.playing.count
 
         interruption(.began)
+        calls.hasLiveCall = true
         #expect(await rig.wait(1) { !player.isPlaying }, "the reel is paused for the call")
         #expect(log.playing.count > playingBefore && log.playing.last == false, "its watch time stops: \(log.playing)")
         let pausedAt = player.positionMs
@@ -160,7 +173,13 @@ struct ShadePullSoundTests {
         #expect(player.positionMs < pausedAt + 150, "the playhead stands still while the call lasts")
         #expect(!log.changes.contains(true), "the session was not muted by the interruption: \(log.changes)")
 
+        post(UIApplication.didEnterBackgroundNotification)
+        post(UIApplication.willEnterForegroundNotification)
+        post(UIApplication.didBecomeActiveNotification)
         interruption(.ended, resume: shouldResume)
+        await rig.pause(0.4)
+        #expect(!player.isPlaying, "returning and an audio end both leave the live call held")
+        calls.hasLiveCall = false
         #expect(await rig.wait(2) { player.isPlaying }, "it plays on when the call ends")
         #expect(log.playing.last == true, "and its watch time counts again")
         #expect(player.positionMs >= pausedAt - 100 && player.positionMs < pausedAt + 1_500, "from where it paused: \(pausedAt) then \(player.positionMs)")
@@ -172,11 +191,24 @@ struct ShadePullSoundTests {
         #expect(player.positionMs > resumed + 200, "the playhead advances")
     }
 
+    @Test("a foreground media interruption without an end keeps the reel advancing muted")
+    func unmatchedMediaInterruption() async throws {
+        let (rig, log, player) = try await unmutedRig()
+        defer { rig.tearDown() }
+        interruption(.began)
+        try #require(await rig.wait(2) { player.avPlayer.isMuted && log.changes.last == true })
+        let position = player.positionMs
+        #expect(await rig.wait(2) { player.positionMs > position + 200 })
+    }
+
     // Fails if the resume stops claiming the sound as the person's own (`ReelsVideoPage` `claimSoundAfterInterruption`, the page's play
     // with `showAgain`): another app's audio still reported as playing when the call ends is read by the engine as "another app's audio
     // is playing, play muted" (AV-03), the session is muted by it, and the reel resumes silent although the person had its sound on.
     @Test("a call that ends while other audio is still reported does not mute the session: the resume is the person's own play")
     func resumeClaimsTheSound() async throws {
+        let calls = HostedCallActivity()
+        AudioInterruptionWatch.callActivityForTesting = calls
+        defer { AudioInterruptionWatch.callActivityForTesting = nil }
         let (rig, log, player) = try await unmutedRig()
         defer { rig.tearDown() }
         let session = MediaServices.current.videoPool.soundSession
@@ -184,9 +216,11 @@ struct ShadePullSoundTests {
         defer { session.operations.isOtherAudioPlaying = before }
 
         interruption(.began)
+        calls.hasLiveCall = true
         try #require(await rig.wait(1) { !player.isPlaying })
         session.operations.isOtherAudioPlaying = { true }
         interruption(.ended, resume: true)
+        calls.hasLiveCall = false
 
         #expect(await rig.wait(2) { player.isPlaying }, "it plays on")
         #expect(!player.avPlayer.isMuted, "with its sound")
@@ -197,6 +231,9 @@ struct ShadePullSoundTests {
     // session's choice back, which for a muted session is muted), or leaves it paused.
     @Test("a muted reel stays muted through a call")
     func mutedReelThroughACall() async throws {
+        let calls = HostedCallActivity()
+        AudioInterruptionWatch.callActivityForTesting = calls
+        defer { AudioInterruptionWatch.callActivityForTesting = nil }
         let log = MuteLog()
         let rig = try ReelsHostedRig(observer: log)
         defer { rig.tearDown() }
@@ -204,8 +241,10 @@ struct ShadePullSoundTests {
         let player = try #require(rig.player())
 
         interruption(.began)
+        calls.hasLiveCall = true
         try #require(await rig.wait(1) { !player.isPlaying })
         interruption(.ended, resume: true)
+        calls.hasLiveCall = false
         #expect(await rig.wait(2) { player.isPlaying })
         #expect(player.avPlayer.isMuted)
     }
@@ -214,6 +253,9 @@ struct ShadePullSoundTests {
     // call forgets where the tap left the reel.
     @Test("a reel the person paused stays paused through a call")
     func tapPausedReelThroughACall() async throws {
+        let calls = HostedCallActivity()
+        AudioInterruptionWatch.callActivityForTesting = calls
+        defer { AudioInterruptionWatch.callActivityForTesting = nil }
         let (rig, _, player) = try await unmutedRig()
         defer { rig.tearDown() }
         let centre = CGPoint(x: rig.size.width / 2, y: rig.size.height / 2)
@@ -221,8 +263,10 @@ struct ShadePullSoundTests {
         try #require(await rig.wait { !player.isPlaying }, "the tap paused it")
 
         interruption(.began)
+        calls.hasLiveCall = true
         await rig.pause(0.3)
         interruption(.ended, resume: true)
+        calls.hasLiveCall = false
         await rig.pause(0.8)
         #expect(!player.isPlaying, "still the person's pause")
         #expect(!player.avPlayer.isMuted, "with the person's sound")
@@ -231,13 +275,18 @@ struct ShadePullSoundTests {
     // Fails if the interruption's pause leaves the reel frozen when it comes inside a shade pull (the gates are independent).
     @Test("an interruption during a shade pull pauses the reel and the end plays it on")
     func interruptionInsideShade() async throws {
+        let calls = HostedCallActivity()
+        AudioInterruptionWatch.callActivityForTesting = calls
+        defer { AudioInterruptionWatch.callActivityForTesting = nil }
         let (rig, _, player) = try await unmutedRig()
         defer { rig.tearDown() }
 
         post(UIApplication.willResignActiveNotification)
         interruption(.began)
+        calls.hasLiveCall = true
         #expect(await rig.wait(1) { !player.isPlaying }, "paused for the call")
         interruption(.ended, resume: true)
+        calls.hasLiveCall = false
         post(UIApplication.didBecomeActiveNotification)
         #expect(await rig.wait(2) { player.isPlaying }, "plays on")
     }
@@ -338,6 +387,9 @@ struct ShadePullSoundTests {
     // pauses where it is for the call and plays on after it, unmuted, with the button still saying the sound is on.
     @Test("an in-slot reel the person unmuted pauses for a call and plays on after it with its sound")
     func inSlotThroughACall() async throws {
+        let calls = HostedCallActivity()
+        AudioInterruptionWatch.callActivityForTesting = calls
+        defer { AudioInterruptionWatch.callActivityForTesting = nil }
         let rig = try await ReelsInlineHostedRig(style: "inSlot", count: 3, host: .swiftUIScroll, metered: nil, startMuted: true, overlay: nil, chrome: nil)
         defer { rig.tearDown() }
         _ = try rig.deliver()
@@ -346,6 +398,7 @@ struct ShadePullSoundTests {
         try await rig.wait("it has its sound") { rig.player(0)?.avPlayer.isMuted == false }
 
         interruption(.began)
+        calls.hasLiveCall = true
         try await rig.wait("the call pauses the slot's reel") { rig.player(0)?.isPlaying == false }
         let at = rig.player(0)?.positionMs ?? 0
         try await rig.harness.settle(0.6)
@@ -353,6 +406,7 @@ struct ShadePullSoundTests {
         #expect(rig.harness.element(text: "Mute reels") != nil, "the session's sound is the person's still: the button says it is on")
 
         interruption(.ended, resume: true)
+        calls.hasLiveCall = false
         try await rig.wait("it plays on") { rig.player(0)?.isPlaying == true }
         #expect((rig.player(0)?.positionMs ?? 0) >= at - 100, "from where it paused, not from 0")
         #expect(rig.player(0)?.avPlayer.isMuted == false)
