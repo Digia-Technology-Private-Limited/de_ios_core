@@ -2,6 +2,24 @@
 
 All notable changes to Digia Engage (iOS) are documented in this file.
 
+## [4.8.0] - 2026-12-22
+
+### New Features
+
+- Added Reels campaigns for vertical videos and timed images that open directly, from floating teasers or inline canvases, or play inside a slot.
+- Reels support swipe navigation, custom playback controls, looping, auto-advance, VoiceOver, and Reduce Motion.
+- Reels in `DigiaSlot` can size to the height offered by the host with `adaptToSlotHeight`.
+- Canvas carousels can use `slideAlignment: start` to align the first slide with the leading edge and the last with the trailing edge.
+- Story and Reels rails can show still cards and use custom rail posters.
+
+### Improvements
+
+- The full-screen Story viewer keeps the display awake and restores the viewer's sound choice after unlocking or returning from Home.
+- Story analytics now report watch time on step dismissal and foreground engagement time on completion.
+
+### Bug Fixes
+- Slots clipped by their host now count visibility against the area the host can show, preventing missed carousel impressions.
+
 ## [4.7.1] - 2026-12-14
 
 ### Bug Fixes
