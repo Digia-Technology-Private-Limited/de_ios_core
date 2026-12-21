@@ -323,6 +323,7 @@ struct ReelsInSlotPlayer: View {
     @Environment(\.storySlowNetwork) private var slowOverride
     @ObservedObject private var coverState = MediaCoverState.shared
     @StateObject private var slot = ReelsSlotState()
+    @State private var slotSafeInsets = EdgeInsets()
     @State private var underPresented = false
     /// Re-reads the network class while the slot is on screen.
     @State private var networkPoll = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
@@ -348,10 +349,13 @@ struct ReelsInSlotPlayer: View {
         return ReelsSlotFrame(heightPerWidth: showing.heightPerWidth, adaptToSlotHeight: showing.adaptsToSlotHeight) {
             ReelsPlayer(
                 reels: showing.reels, startIndex: 0, config: config, host: slotHost,
-                embedded: ReelsEmbedded(active: slot.active, started: slot.started, tap: { [slot] in slot.tap() }),
+                embedded: ReelsEmbedded(
+                    active: slot.active, started: slot.started, tap: { [slot] in slot.tap() }, safeInsets: slotSafeInsets),
                 memory: showing.memory)
         }
-        .background(SlotExposureReader(onChange: { slot.exposed = $0 }, staysThroughInactive: true))
+        .background(SlotExposureReader(onChange: { slot.exposed = $0 }, staysThroughInactive: true, onSafeAreaChange: { insets in
+            slotSafeInsets = EdgeInsets(top: insets.top, leading: insets.left, bottom: insets.bottom, trailing: insets.right)
+        }))
         .background(MediaHostCoverProbe { underPresented = $0 })
         .onChange(of: covered) { slot.covered = $0 }
         .onAppear {
