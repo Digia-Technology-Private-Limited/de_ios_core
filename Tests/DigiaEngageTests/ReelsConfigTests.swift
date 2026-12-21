@@ -248,7 +248,7 @@ struct ReelsConfigTests {
             return
         }
         let spacings: [CGFloat] = widgets(card.canvas).compactMap {
-            if case .reelsRail(_, _, _, let spacing, _) = $0 { return spacing }
+            if case .reelsRail(_, _, _, let spacing, _, _) = $0 { return spacing }
             return nil
         }
         #expect(spacings == [20])
