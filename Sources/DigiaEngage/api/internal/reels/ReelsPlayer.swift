@@ -28,6 +28,8 @@ internal import DigiaVideoEngine
 /// first tap (posters only, no player, no download); `tap`: the slot's own part of a tap (take the slot turn, mark started); it returns whether the slot was playing before the tap.
 struct ReelsEmbedded {
     var active: Bool
+    /// The settled failure can be visible while another slot holds the playback turn.
+    var exposed: Bool
     var started: Bool
     var tap: () -> Bool
 }
@@ -120,6 +122,9 @@ struct ReelsPlayer: View {
             .keepsScreenAwake(embedded == nil, awake: awake)
             .onChange(of: layerPlaybackAllowed) { _ in model.setPlaybackAllowed(playbackAllowed) }
             .onChange(of: applicationActive) { _ in model.setPlaybackAllowed(playbackAllowed) }
+            .onChange(of: embedded?.exposed) { exposed in
+                if exposed == true { model.slotExposed() }
+            }
             .onChange(of: embedded?.active) { active in
                 guard let active else { return }
                 model.setPlaybackAllowed(active)

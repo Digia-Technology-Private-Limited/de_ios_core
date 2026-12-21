@@ -149,6 +149,10 @@ final class ReelsPlayerModel: ObservableObject {
     /// for the accumulator, which keeps the first activation.
     func slotActivated() {
         host.onSlotActive()
+    }
+
+    /// A settled page may already have failed before the inline slot became visible.
+    func slotExposed() {
         reportFailedLanding(session.index)
     }
 

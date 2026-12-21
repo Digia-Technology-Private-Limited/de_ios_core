@@ -175,7 +175,7 @@ final class ReelsSlotObserver: ReelsPlayerObserver {
     func onFrameLost(_ page: Int) { if owns { stats.onFrameLost(page) } }
     func onFailedLanded(_ page: Int) {
         // A settled page can fail during composition while the slot is still out of sight.
-        guard owns, slot?.active == true else { return }
+        guard owns, slot?.eligible == true else { return }
         stats.slotActive()
         stats.onFailedLanded(page)
     }
@@ -355,7 +355,8 @@ struct ReelsInSlotPlayer: View {
         return ReelsSlotFrame(heightPerWidth: showing.heightPerWidth, adaptToSlotHeight: showing.adaptsToSlotHeight) {
             ReelsPlayer(
                 reels: showing.reels, startIndex: 0, config: config, host: slotHost,
-                embedded: ReelsEmbedded(active: slot.active, started: slot.started, tap: { [slot] in slot.tap() }),
+                embedded: ReelsEmbedded(
+                    active: slot.active, exposed: slot.eligible, started: slot.started, tap: { [slot] in slot.tap() }),
                 memory: showing.memory)
         }
         .background(SlotExposureReader(onChange: { slot.exposed = $0 }, staysThroughInactive: true))
