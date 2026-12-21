@@ -95,12 +95,7 @@ struct ReelsVideoPage: View {
         .onAppear { callbacks.onPlayingChanged(playingNow) }
         .onChange(of: playingNow) { callbacks.onPlayingChanged($0) }
         .onDisappear { callbacks.onPlayingChanged(false) }
-        // An audio interruption (a call) ended and the page is still held (D24 decision c): the engine muted the playing video's player when
-        // it began, which is not the person's choice. The session's sound goes back on the player, and the sound is claimed as the person's
-        // own play, so that another app's audio still settling is not read as a refusal (it would mute the session); this runs before the
-        // page plays again.
         .onChange(of: input.soundResume) { _ in restoreSoundAfterSuspension() }
-        .onChange(of: input.soundClaim) { _ in claimSoundAfterInterruption() }
         .onChange(of: input.isSettled) { settled in
             // A reel starts from 0 each time it is moved to (D24-1, as stories): when a page stops being the settled one its held
             // player (the neighbour hold keeps the playhead) goes back to 0 while it is paused, so a swipe back lands on frame 0
@@ -118,18 +113,11 @@ struct ReelsVideoPage: View {
         }
     }
 
-    /// The session's sound goes back on the page's player, which the engine muted when the system interrupted or suspended the audio session.
+    /// The session's sound goes back on the page's player, which the engine may have muted during audio session suspension.
     private func restoreSoundAfterSuspension() {
         guard input.isSettled, input.mountsPlayer, !failed, !input.muted,
               let player = services.videoPool.heldPlayer(for: input.playerKey) else { return }
         player.setMuted(false)
-    }
-
-    /// The end of a call: a reel that plays on claims the sound with its play as the person's own; one the person paused stays paused.
-    private func claimSoundAfterInterruption() {
-        guard input.isSettled, input.mountsPlayer, !failed, !input.muted, !gate.userPaused,
-              services.videoPool.heldPlayer(for: input.playerKey) != nil else { return }
-        showAgain += 1
     }
 
     // MARK: Video

@@ -49,7 +49,7 @@ final class StoryViewerSession: ObservableObject {
     let onDismiss: @MainActor () -> Void
 
     @Published private(set) var currentIndex: Int
-    @Published var muted: Bool { didSet { interruption?.cancelPendingMute() } }
+    @Published var muted: Bool
     /// Remounts the current page (a replay restarts its video from 0).
     @Published private(set) var replayTick = 0
 
@@ -70,13 +70,9 @@ final class StoryViewerSession: ObservableObject {
     /// the pool still holds its player where it was left (OD-22). Cleared once that page is ready,
     /// so a later remount of it (a rotation) still resumes.
     private var arrivedIndex: Int?
-    /// A call holds the viewer like the background does: the
-    /// page's video pauses, its clock freezes and no foreground time counts, and the viewer's mute is not touched (D24 decision c).
-    @Published private(set) var audioInterrupted = false
-    /// Bumped when an interruption ended while the viewer is still held: the page's player gets the viewer's sound back before it plays.
+    /// Bumped on return from lock or Home so the page restores the viewer's sound choice.
     @Published private(set) var soundResume = 0
-    private var interruption: AudioInterruptionWatch?
-    private var resumeTask: Task<Void, Never>?
+    private var suspension: AudioSuspensionWatch?
 
     init(
         stories: [StoryItemConfig],
@@ -88,7 +84,6 @@ final class StoryViewerSession: ObservableObject {
         reporter: StoryViewerReporter,
         now: TimeInterval = StoryPageTimer.clock,
         interruptionCenter: NotificationCenter = .default,
-        callActivity: (any CallActivity)? = nil,
         onDismiss: @escaping @MainActor () -> Void
     ) {
         self.stories = stories
@@ -103,30 +98,8 @@ final class StoryViewerSession: ObservableObject {
         self.foregroundSince = now
         self.currentIndex = clamped
         self.muted = startMuted
-        interruption = AudioInterruptionWatch(
-            center: interruptionCenter, calls: callActivity, onChange: { [weak self] began in self?.audioInterruptionChanged(began) },
-            onSuspensionEnd: { [weak self] in self?.soundResume += 1 })
-        if interruption?.isInterrupted == true { audioInterruptionChanged(true) }
-    }
-
-    deinit { resumeTask?.cancel() }
-
-    /// A call started or ended; the page plays on a moment after the end, once ``soundResume`` has put the
-    /// viewer's sound back on the player the engine muted.
-    func audioInterruptionChanged(_ began: Bool) {
-        resumeTask?.cancel()
-        resumeTask = nil
-        if began {
-            audioInterrupted = true
-        } else {
-            guard audioInterrupted else { return }
-            soundResume += 1
-            resumeTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: ReelsPlayerModel.interruptionResumeDelayNs)
-                guard let self, !Task.isCancelled else { return }
-                audioInterrupted = false
-                resumeTask = nil
-            }
+        suspension = AudioSuspensionWatch(center: interruptionCenter) { [weak self] in
+            self?.soundResume += 1
         }
     }
 
@@ -169,14 +142,8 @@ final class StoryViewerSession: ObservableObject {
     /// itself muted, but only for the page on screen. The next page takes the sound while the one
     /// it replaces is still told, and that loss is not the viewer's.
     func pageMutedByOther(index: Int) {
-        // The engine mutes the playing video when the audio session is interrupted: not the viewer's choice (D24 decision c).
-        guard index == currentIndex, !audioInterrupted, interruption?.engineMuteIsTheSystems != true else { return }
+        guard index == currentIndex, suspension?.isSuspended != true else { return }
         muted = true
-    }
-
-    func confirmPageMute(index: Int) {
-        guard index == currentIndex, !audioInterrupted, !muted else { return }
-        interruption?.whenExternalMuteConfirmed { [weak self] in self?.pageMutedByOther(index: index) }
     }
 
     /// The page at `index` has its media up: a later remount of it may resume again.
@@ -526,10 +493,10 @@ struct StoryViewer<Chrome: View>: View {
         )
     }
 
-    private var running: Bool { applicationActive && !held && playbackAllowed && !session.audioInterrupted }
+    private var running: Bool { applicationActive && !held && playbackAllowed }
 
-    /// What the analytics' foreground time counts: a hold still does. Not while an audio interruption holds the viewer.
-    private var foreground: Bool { applicationActive && playbackAllowed && !session.audioInterrupted }
+    /// Foreground time counts while a finger holds the story on screen.
+    private var foreground: Bool { applicationActive && playbackAllowed }
 
     /// Whether nothing covers the viewer: the entry point's own signal and the layer's.
     private var playbackAllowed: Bool { entry.playbackAllowed && layerPlaybackAllowed }
@@ -609,8 +576,6 @@ struct StoryViewer<Chrome: View>: View {
             applicationActive = true
         }
         .onChange(of: holding) { held = $0 }
-        // The engine muted the playing video's player when the interruption began; the viewer's sound goes back on it while the page is
-        // still held, so it plays on with the viewer's choice (D24 decision c).
         .onChange(of: session.soundResume) { _ in
             if !session.muted { player?.player.setMuted(false) }
         }
@@ -638,7 +603,6 @@ struct StoryViewer<Chrome: View>: View {
                 pageKey: session.pageKey(index: index, namespace: campaignKey),
                 muted: session.muted,
                 playing: running,
-                callPaused: session.audioInterrupted,
                 startMs: session.startMs(for: index),
                 groundAfterFirstFrame: entry.videoGroundAfterFirstFrame,
                 onReady: { ready in
@@ -657,7 +621,7 @@ struct StoryViewer<Chrome: View>: View {
                     if unrecoverable { brokenPages.insert(index) } else { brokenPages.remove(index) }
                 },
                 onLost: { giveUp(index) },
-                onMutedByOther: { session.confirmPageMute(index: index) }
+                onMutedByOther: { session.pageMutedByOther(index: index) }
             )
         } else {
             ImageStoryPage(item: item) {}
