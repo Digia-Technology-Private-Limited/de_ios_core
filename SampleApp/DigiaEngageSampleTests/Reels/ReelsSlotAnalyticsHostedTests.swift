@@ -134,6 +134,42 @@ struct ReelsSlotAnalyticsHostedTests {
         #expect(ms < 2_000, "from the scroll-in, not from the 3 s before it: \(ms)")
     }
 
+    // The empty image link fails during composition, before the slot can play. The same settled page
+    // must count when it becomes visible, without drawing a frame or counting again on a second exposure.
+    @Test("a failed single reel completes only when its slot scrolls into view")
+    func failedReelCompletesOnExposure() async throws {
+        let rig = try await ReelsInlineHostedRig(
+            style: "inSlot", count: 1, host: .belowTheFold(2_000), metered: false, imageAt: [0], imageUrl: "")
+        defer { rig.tearDown() }
+        let otherSlot = ReelsSlotState()
+        otherSlot.exposed = true
+        _ = try rig.deliver()
+        try await rig.wait("the below-fold image failed") {
+            rig.harness.records.contains {
+                $0.campaignKey == ReelsInlineHostedRig.campaignKey
+                    && $0.extras["media_kind"] == "image" && $0.extras["cause"] == "invalid_url"
+            }
+        }
+        let scroll = try #require(Self.scrollView(in: rig.window))
+        #expect(try slotCentre(rig).y > rig.window.bounds.maxY, "the composed pager is below the viewport")
+        #expect(try await wire(rig, "Digia Experience Completed").isEmpty, "a below-fold failure has not been landed on")
+
+        let exposed = CGPoint(x: 0, y: 2_000 - 200)
+        scroll.setContentOffset(exposed, animated: false)
+        try await rig.wait("the failed page is visible") { rig.harness.element(id: "ReelFailure") != nil }
+        try await rig.harness.settle(0.5)
+        #expect(otherSlot.active, "viewing the failure did not need the playback turn")
+        #expect(try await wire(rig, "Digia Experience Completed").count == 1)
+        #expect(try await wire(rig, "Digia Step Viewed").isEmpty)
+
+        scroll.setContentOffset(.zero, animated: false)
+        try await rig.harness.settle(0.5)
+        scroll.setContentOffset(exposed, animated: false)
+        try await rig.harness.settle(0.5)
+        #expect(try await wire(rig, "Digia Experience Completed").count == 1)
+        #expect(try await wire(rig, "Digia Step Viewed").isEmpty)
+    }
+
     private static func scrollView(in view: UIView) -> UIScrollView? {
         if let scroll = view as? UIScrollView, scroll.contentSize.height > 1_000 { return scroll }
         return view.subviews.lazy.compactMap { scrollView(in: $0) }.first

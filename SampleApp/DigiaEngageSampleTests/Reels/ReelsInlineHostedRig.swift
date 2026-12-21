@@ -42,7 +42,6 @@ final class ReelsInlineHostedRig {
     }
 
     let harness: SdkHarness
-    let folder: URL
     let style: String
     /// The Reduce Motion reader the rig replaced, put back by ``tearDown()`` (D24-r1-19): the seam is global.
     private let previousReduceMotion = ReelsPagerViewController.reduceMotion
@@ -54,7 +53,7 @@ final class ReelsInlineHostedRig {
     init(
         style: String, count: Int = 3, poster: Bool = false, host: Host = .plain, metered: Bool? = nil,
         startMuted: Bool = true, overlay: CampaignCanvas? = nil, imageAt: Set<Int> = [],
-        slotEntry: [String: Any] = [:], chrome: [String: Any]? = nil, volume: (any VolumeObserving)? = nil
+        imageUrl: String? = nil, slotEntry: [String: Any] = [:], chrome: [String: Any]? = nil, volume: (any VolumeObserving)? = nil
     ) async throws {
         self.style = style
         // The simulator of the automation runs with Reduce Motion on, which makes a requested move jump (D22b): the hosted tests pin the
@@ -62,14 +61,7 @@ final class ReelsInlineHostedRig {
         ReelsPagerViewController.reduceMotion = { false }
         let workspace = try #require(FixtureLoader.workspaceURL())
         let assets = workspace.appendingPathComponent("testkit/mock-server/assets")
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("reels-inline-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        self.folder = folder
-        let videos = try (0 ..< count).map { index in
-            let target = folder.appendingPathComponent("reel-\(index).mp4")
-            try FileManager.default.copyItem(at: assets.appendingPathComponent("movie.mp4"), to: target)
-            return target.absoluteString
-        }
+        let videos = (0 ..< count).map { "https://testkit.local/assets/movie.mp4?reel=\($0)" }
         let posterUrl = poster ? assets.appendingPathComponent("strawberry.jpg").absoluteString : nil
         harness = try await SdkHarness.start(campaigns: [])
         let network = metered.map { FixedNetwork(metered: $0) }
@@ -115,7 +107,7 @@ final class ReelsInlineHostedRig {
                 }
             }
         }
-        let picture = assets.appendingPathComponent("strawberry.jpg").absoluteString
+        let picture = imageUrl ?? assets.appendingPathComponent("strawberry.jpg").absoluteString
         var campaigns = [try Self.campaign(
             style: style, videos: videos, poster: posterUrl, startMuted: startMuted, overlay: overlay,
             imageAt: imageAt, picture: picture, slotEntry: slotEntry, chrome: chrome)]
@@ -126,10 +118,10 @@ final class ReelsInlineHostedRig {
                     key: Self.secondCampaignKey, slotKey: Self.secondSlotKey))
         }
         sdk.setCampaignsForTesting(campaigns)
+        MediaServices.override(videoSession: YamlTestkitURLProtocol.mediaSession())
     }
 
-    /// The campaign, parsed as the SDK parses it (with `https` links, which the parser requires), then pointed at the
-    /// local files.
+    /// The campaign, parsed as the SDK parses it and pointed at the hosted fixtures.
     private static func campaign(
         style: String, videos: [String], poster: String?, startMuted: Bool = true, overlay: CampaignCanvas? = nil,
         key: String = campaignKey, slotKey: String = slotKey, imageAt: Set<Int> = [], picture: String = "",
@@ -140,7 +132,7 @@ final class ReelsInlineHostedRig {
             // `slotEntry`: the inSlot entry's own fields (D17: `canvasHeight`, `designWidth`).
             "entry": ["kind": "inline", "inlineStyle": style == "inSlot" ? "inSlot" : "canvas"].merging(slotEntry) { _, new in new },
             "player": ["startMuted": startMuted],
-            "reels": videos.indices.map { ["id": "r\($0)", "videoUrl": "https://cdn.test/\($0).mp4"] },
+            "reels": videos.indices.map { ["id": "r\($0)", "videoUrl": videos[$0]] },
         ]
         if let chrome { template["chrome"] = chrome }
         if style == "canvas" || style == "canvasButton" {
@@ -230,8 +222,8 @@ final class ReelsInlineHostedRig {
     func tearDown() {
         ReelsPagerViewController.reduceMotion = previousReduceMotion
         harness.tearDown()
-        try? FileManager.default.removeItem(at: folder)
         TouchSynthesizer.drainRunLoop(for: 0.2)
+        MediaServices.reset()
     }
 }
 
