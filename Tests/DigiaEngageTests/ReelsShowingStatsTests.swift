@@ -67,23 +67,16 @@ final class ReelsShowingStatsTests {
         #expect(dismissals.first?.watchMs == onStretches)
     }
 
-    // Fails if a loop is counted from any backward move of the playhead, or the seek flag is not honoured: a backward scrub is
-    // no loop. Wraps count, also two in a row.
-    @Test("loops count playhead wraps and not scrubs")
-    func loops() {
+    // A backward scrub from the loop window would count as a wrap without the seek flag.
+    @Test("a backward scrub from the end does not count as a loop")
+    func backwardScrubDoesNotCountAsALoop() {
         let s = stats()
         play(s, 0)
-        s.onProgress(0, positionMs: 1_000, durationMs: 10_000)
-        s.onProgress(0, positionMs: 9_800, durationMs: 10_000)
-        s.onProgress(0, positionMs: 200, durationMs: 10_000)  // wrapped: 1
         s.onProgress(0, positionMs: 9_900, durationMs: 10_000)
-        s.onSeek(0); s.onProgress(0, positionMs: 500, durationMs: 10_000)  // a backward scrub from the very end: not a loop (the near-end clause alone would count it)
-        s.onProgress(0, positionMs: 700, durationMs: 10_000)
-        s.onProgress(0, positionMs: 9_900, durationMs: 10_000)
-        s.onProgress(0, positionMs: 100, durationMs: 10_000)  // wrapped: 2
+        s.onSeek(0); s.onProgress(0, positionMs: 500, durationMs: 10_000)
         s.onVisit(1)
 
-        #expect(dismissals.first?.loops == 2)
+        #expect(dismissals.first?.loops == 0)
     }
 
     // Fails if a playhead that restarts in the middle with no seek (a remount, a recovery) counts as a loop: only a wrap from the
@@ -135,20 +128,6 @@ final class ReelsShowingStatsTests {
 
         #expect(dismissals.first?.loops == 0)
         #expect(dismissals.first?.maxPercent == 99)
-    }
-
-    // Fails if a looping reel watched to its end does not read 100: the poll never reads the last 100 ms before the wrap.
-    @Test("a wrap makes the max percent 100")
-    func wrapIsAFullWatch() {
-        let s = stats()
-        play(s, 0)
-        s.onProgress(0, positionMs: 0, durationMs: 8_000)
-        s.onProgress(0, positionMs: 7_950, durationMs: 8_000)
-        s.onProgress(0, positionMs: 50, durationMs: 8_000)
-        s.onVisit(1)
-
-        #expect(dismissals.first?.loops == 1)
-        #expect(dismissals.first?.maxPercent == 100)
     }
 
     // Fails if max_percent is the last position instead of the maximum, or is sent when the length is unknown.

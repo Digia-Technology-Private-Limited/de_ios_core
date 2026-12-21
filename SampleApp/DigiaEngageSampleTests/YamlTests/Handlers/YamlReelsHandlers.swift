@@ -18,6 +18,9 @@ let yamlReelsHandlers: [String: YamlHandler] = [
     "assertImpressions": assertImpressions,
     "setLinkMetered": setLinkMetered,
     "assertHostScroll": assertHostScroll,
+    "scrollToReelsExposure": scrollToReelsExposure,
+    "activateReelsControl": activateReelsControl,
+    "setReelsVolumeLevel": setReelsVolumeLevel,
 ]
 
 // MARK: - Per-file state
@@ -35,12 +38,41 @@ final class YamlLinkNetwork: SlowNetworkSource, @unchecked Sendable {
 /// other test (their slots keep the process's own network source).
 nonisolated(unsafe) var yamlReelsLinkOverride: (any SlowNetworkSource)?
 
+@MainActor
+final class YamlReelsVolume: VolumeObserving {
+    private final class Observation {
+        let onChange: @MainActor (Float, Float) -> Void
+        init(_ onChange: @escaping @MainActor (Float, Float) -> Void) { self.onChange = onChange }
+    }
+
+    private let observations = NSHashTable<Observation>.weakObjects()
+    private var level: Int
+
+    init(level: Int) { self.level = level }
+
+    func observe(_ onChange: @escaping @MainActor (Float, Float) -> Void) -> AnyObject {
+        let observation = Observation(onChange)
+        observations.add(observation)
+        return observation
+    }
+
+    func set(_ level: Int) {
+        let previous = self.level
+        self.level = level
+        guard previous != level else { return }
+        for observation in observations.allObjects {
+            observation.onChange(Float(previous) / 10, Float(level) / 10)
+        }
+    }
+}
+
 /// What the reels driver remembers between the steps of one test file.
 @MainActor
 final class YamlReelsDriver {
     static let shared = YamlReelsDriver()
 
     let link = YamlLinkNetwork()
+    var volume: YamlReelsVolume?
     /// The pager page the last `assertReelsPlayer` step saw, so a step that sees another one lets the visit's effects land.
     var seenPage: Int?
     /// Where the host's scroll was when the last `assertHostScroll` step passed.
@@ -62,6 +94,7 @@ final class YamlReelsDriver {
 
     func end() {
         yamlReelsLinkOverride = nil
+        volume = nil
         seenPage = nil
         hostOffset = nil
     }
@@ -436,7 +469,14 @@ private func matchesWanted(_ got: Any, _ want: Any?) -> Bool {
     }
     let timescale: CMTimeScale = 600
     for entry in found {
-        entry.player.seek(to: CMTime(seconds: entry.durationS - 0.6, preferredTimescale: timescale), toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: { _ in })
+        if args["nearEnd"] as? Bool == true {
+            guard let fake = entry.player as? YamlFakePlayer else {
+                throw world.reelsFail("nearEnd needs the frozen YAML player")
+            }
+            fake.setPlaybackPosition(entry.durationS - 0.1)
+        } else {
+            entry.player.seek(to: CMTime(seconds: entry.durationS - 0.6, preferredTimescale: timescale), toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: { _ in })
+        }
     }
     // The page's poll runs in real time: give it its turns, and the test's clock the same time.
     try? await Task.sleep(nanoseconds: 300_000_000)
@@ -938,6 +978,52 @@ private let slotPlayerKeys: Set<String> = [
         .filter { !($0 is ReelsPagerCollectionView) && !$0.isHidden && $0.window != nil }
         .filter { $0.contentSize.height > $0.bounds.height + 1 }
         .max { $0.contentSize.height - $0.bounds.height < $1.contentSize.height - $1.bounds.height }
+}
+
+@MainActor private func activateReelsControl(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    guard let label = args["label"] as? String, let window = world.window,
+          let showing = SDKInstance.shared.reelsSurface.player,
+          let pager = fullScreenPager(world), case let .at(page) = pageOf(pager, count: showing.config.reels.count),
+          let pageCell = cell(pager, page: page),
+          let control = labelled(in: pageCell, [label], inside: window.bounds),
+          control.accessibilityActivate() else {
+        throw world.reelsFail("Reels accessibility action could not be activated", expected: args["label"] as? String)
+    }
+    await world.settle()
+}
+
+@MainActor private func setReelsVolumeLevel(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    guard let level = args["level"] as? Int, (0...10).contains(level) else {
+        throw world.reelsFail("volume level must be between 0 and 10")
+    }
+    let driver = YamlReelsDriver.shared
+    if let volume = driver.volume {
+        volume.set(level)
+    } else {
+        driver.volume = YamlReelsVolume(level: level)
+    }
+    await world.settle()
+}
+
+@MainActor private func scrollToReelsExposure(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    guard let key = args["key"] as? String, let percent = args["percent"] as? Int,
+          (1...99).contains(percent), let window = world.window, let host = hostScroll(world),
+          let pager = slotPager(world, key) else {
+        throw world.reelsFail("exposure requires a below-fold reel in a scrolling host and percent from 1 to 99")
+    }
+    let frame = pager.convert(pager.bounds, to: window)
+    let bottom = host.convert(host.bounds, to: window).maxY
+    let visible = frame.height * CGFloat(percent) / 100
+    let delta = frame.minY + visible - bottom
+    host.setContentOffset(CGPoint(x: host.contentOffset.x, y: host.contentOffset.y + delta), animated: false)
+    await world.settle()
+    let after = pager.convert(pager.bounds, to: window)
+    guard abs(bottom - after.minY - visible) <= 1 else {
+        throw world.reelsFail("host could not expose \(percent)% of slot \(key)")
+    }
 }
 
 @MainActor private func assertHostScroll(_ world: YamlWorld, _ args: [String: Any]) async throws {
