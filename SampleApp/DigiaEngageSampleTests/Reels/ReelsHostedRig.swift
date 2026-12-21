@@ -19,8 +19,7 @@ final class ReelsHostedRig {
     var firstFrames: [Bool] = []
     /// With `recordsPage`: every first-frame event with its page and whether the pager was moving when it fired.
     var pageEvents: [(page: Int, shown: Bool, moving: Bool)] = []
-    let urls: [String]
-    let folder: URL
+    private let usesFixtureVideo: Bool
     /// The Reduce Motion reader the rig replaced, put back by ``tearDown()`` (D24-r1-19): the seam is global.
     private let previousReduceMotion = ReelsPagerViewController.reduceMotion
     /// The page the session is on (the last `onVisit`; the first reel before any), for a test that has no observer of its own.
@@ -41,21 +40,14 @@ final class ReelsHostedRig {
         // The simulator of the automation runs with Reduce Motion on, which makes a requested move jump (D22b): the hosted tests pin the
         // sliding move, as it is on a phone with the setting off (the one test of the jump sets its own).
         ReelsPagerViewController.reduceMotion = { false }
-        let workspace = try #require(FixtureLoader.workspaceURL())
-        let movie = workspace.appendingPathComponent("testkit/mock-server/assets/movie.mp4")
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("reels-touch-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let urls = try override ?? (0 ..< (reelsOverride == nil ? count : 0)).map { index in
-            let target = folder.appendingPathComponent("reel-\(index).mp4")
-            try FileManager.default.copyItem(at: movie, to: target)
-            return target.absoluteString
-        }
-        self.folder = folder
-        self.urls = urls
+        usesFixtureVideo = override == nil && reelsOverride == nil
+        // D33 requires the hosted fixture to enter the real player as an HTTPS URL.
+        let urls = override ?? (0 ..< count).map { "https://testkit.local/assets/movie.mp4?reel=\($0)" }
         let reels = reelsOverride ?? urls.enumerated().map { index, url in
             Reel(id: "r\(index)", videoUrl: url, posterUrl: posterUrl, overlay: index == 0 || overlayOnEveryReel ? overlay : nil)
         }
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        if usesFixtureVideo { MediaServices.override(videoSession: YamlTestkitURLProtocol.mediaSession()) }
         window = UIWindow(windowScene: scene)
         window.frame = scene.screen.bounds
         var host = ReelsPlayerHost()
@@ -110,8 +102,8 @@ final class ReelsHostedRig {
         ReelsPagerViewController.reduceMotion = previousReduceMotion
         window.rootViewController = nil
         window.isHidden = true
-        try? FileManager.default.removeItem(at: folder)
         TouchSynthesizer.drainRunLoop(for: 0.2)
+        if usesFixtureVideo { MediaServices.reset() }
     }
 
     func player(_ index: Int = 0) -> DigiaVideoPlayer? {

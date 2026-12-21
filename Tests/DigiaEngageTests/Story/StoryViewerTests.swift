@@ -263,42 +263,50 @@ struct StoryViewerTests {
         #expect(inline.completed.isEmpty)
     }
 
-    // Guards `guard index == currentIndex` in `StoryViewerSession.pageMutedByOther`: the next page
-    // takes the sound while the page it replaces is still told it lost it, and that must not mute
-    // the viewer the person left on.
+    // A delayed mute from the page being left must not affect the new page.
     @Test("a page that is no longer on screen losing the sound does not mute the viewer; the page on screen does")
-    func onlyThePageOnScreenMutesTheViewer() {
+    func onlyThePageOnScreenMutesTheViewer() async throws {
         let viewer = session([Self.video(), Self.video()])
+        viewer.pageMutedByOther(index: 0)
         viewer.advance(now: 1)
         #expect(viewer.currentIndex == 1)
-
-        viewer.pageMutedByOther(index: 0)
+        try await Task.sleep(nanoseconds: 450_000_000)
         #expect(!viewer.muted, "the page left behind")
 
         viewer.pageMutedByOther(index: 1)
+        try await Task.sleep(nanoseconds: 450_000_000)
         #expect(viewer.muted, "the page on screen")
     }
 
-    // Guards the suspension check in pageMutedByOther. A lock preserves the viewer's sound
-    // choice, and another app's audio can still mute the viewer after it returns.
-    @Test("the engine's mute for a lock does not mute the viewer, and the return from it puts the sound back")
-    func lockMuteIsNotTheViewers() {
+    // Drive both delivery orders explicitly. Finishing suspension before the classification
+    // window closes must also clear any pending mute from that suspension.
+    @Test("a suspension mute preserves story sound in either observer order", arguments: [true, false])
+    func lockMuteIsNotTheViewers(engineFirst: Bool) async throws {
         let center = NotificationCenter()
         let viewer = session([Self.video()], center: center)
-        viewer.muted = false
+        if engineFirst { viewer.pageMutedByOther(index: 0) }
         center.post(
             name: AVAudioSession.interruptionNotification, object: nil,
             userInfo: [
                 AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue,
                 AVAudioSessionInterruptionReasonKey: AVAudioSession.InterruptionReason.appWasSuspended.rawValue,
             ])
-        viewer.pageMutedByOther(index: 0)
-        #expect(!viewer.muted, "the engine's mute for the lock is not the viewer's")
-
+        if !engineFirst { viewer.pageMutedByOther(index: 0) }
         center.post(name: UIApplication.willEnterForegroundNotification, object: nil)
         #expect(viewer.soundResume == 1, "the return asks for the sound to be put back on the player")
+        try await Task.sleep(nanoseconds: 450_000_000)
+        #expect(!viewer.muted, "the quick return did not commit the suspension mute")
+    }
+
+    @Test("a new story sound choice cancels the engine's pending mute")
+    func userSoundChoiceCancelsPendingMute() async throws {
+        let viewer = session([Self.video()])
         viewer.pageMutedByOther(index: 0)
-        #expect(viewer.muted, "another app's audio after the return mutes the viewer as before")
+        #expect(!viewer.muted, "the surface is still classifying the engine mute")
+        viewer.muted = true
+        viewer.muted = false
+        try await Task.sleep(nanoseconds: 450_000_000)
+        #expect(!viewer.muted)
     }
 
     // Guards `if !isCompleted { reporter.onDismissed(...) }` in `reportDismissalIfOpen`.

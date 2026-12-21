@@ -28,12 +28,20 @@ struct ShadePullSoundTests {
 
     /// A lock or the home button as the device delivers it: resign active, background, and an audio interruption that began because the app
     /// was suspended (`variant`), which may never end. Then the return.
-    private func leaveApp(_ variant: String) {
+    private func leaveApp(_ variant: String) async throws {
         post(UIApplication.willResignActiveNotification)
-        post(UIApplication.didEnterBackgroundNotification)
+        let beganFirst = variant == "plainBeforeBackground"
+        if !beganFirst { post(UIApplication.didEnterBackgroundNotification) }
         var info: [AnyHashable: Any] = [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue]
-        if variant != "plain" { info[AVAudioSessionInterruptionReasonKey] = AVAudioSession.InterruptionReason.appWasSuspended.rawValue }
+        if variant == "suspended" || variant == "endedNoResume" {
+            info[AVAudioSessionInterruptionReasonKey] = AVAudioSession.InterruptionReason.appWasSuspended.rawValue
+        }
         post(AVAudioSession.interruptionNotification, info)
+        if beganFirst {
+            // Deliver the lifecycle event on a later main-actor turn.
+            try await Task.sleep(nanoseconds: 50_000_000)
+            post(UIApplication.didEnterBackgroundNotification)
+        }
     }
 
     private func returnToApp(_ variant: String) {
@@ -131,8 +139,12 @@ struct ShadePullSoundTests {
         post(UIApplication.didBecomeActiveNotification)
 
         #expect(await rig.wait(1) { player.isPlaying }, "plays on")
-        #expect(await rig.wait(1) { player.avPlayer.isMuted }, "muted beside the other app's audio")
-        #expect(log.changes.last == true)
+        #expect(await rig.wait(1) { player.avPlayer.isMuted && log.changes.last == true }, "muted beside the other app's audio")
+        let during = player.positionMs
+        #expect(await rig.wait(1) { player.positionMs > during + 200 }, "the playhead advances beside the other app's audio")
+        session.operations.isOtherAudioPlaying = { false }
+        await rig.pause(0.4)
+        #expect(player.avPlayer.isMuted && log.changes.last == true)
     }
 
     // Removing onMutedByOther's session mute in ReelsPlayerModel leaves the icon and observer unmuted.
@@ -147,6 +159,7 @@ struct ShadePullSoundTests {
         let before = log.changes.count
 
         interruption(.began)
+        #expect(player.avPlayer.isMuted, "the engine mutes synchronously")
         #expect(await rig.wait(1) { player.avPlayer.isMuted && shows("Unmute reels") })
         #expect(Array(log.changes.dropFirst(before)) == [true], "the engine's mute reached the session")
         #expect(player.isPlaying)
@@ -192,16 +205,29 @@ struct ShadePullSoundTests {
         try await rig.wait("the reel plays again") { rig.player(0)?.isPlaying == true }
         try await rig.wait("with its sound") { rig.player(0)?.avPlayer.isMuted == false }
         #expect(rig.harness.element(text: "Mute reels") != nil, "and the button still says it is on")
+
+        let player = try #require(rig.player(0))
+        interruption(.began)
+        #expect(player.avPlayer.isMuted, "the engine mutes synchronously")
+        let during = player.positionMs
+        try await rig.wait("the muted slot keeps playing") {
+            player.positionMs > during + 200 && rig.harness.element(text: "Unmute reels") != nil
+        }
+        interruption(.ended, resume: true)
+        try await rig.harness.settle(0.4)
+        #expect(player.isPlaying && player.avPlayer.isMuted)
+        try await rig.harness.tap(text: "Unmute reels")
+        try await rig.wait("the tap restores sound") { !player.avPlayer.isMuted }
     }
 
     // A lock or Home can suspend the audio session without delivering an end. The lifecycle return
     // still resumes the reel from the same place with the person's sound choice.
-    @Test("the background and back resumes the reel at the same place with its sound, whatever interruption the lock delivered", arguments: ["suspended", "plain", "endedNoResume"])
+    @Test("the background and back resumes the reel at the same place with its sound, whatever interruption the lock delivered", arguments: ["suspended", "plain", "plainBeforeBackground", "endedNoResume"])
     func backgroundTripResumes(variant: String) async throws {
         let (rig, log, player) = try await unmutedRig()
         defer { rig.tearDown() }
 
-        leaveApp(variant)
+        try await leaveApp(variant)
         try #require(await rig.wait(1) { !player.isPlaying }, "paused in the background")
         let held = player.positionMs
         await rig.pause(0.4)
@@ -224,7 +250,7 @@ struct ShadePullSoundTests {
         try TouchSynthesizer.tap(at: CGPoint(x: rig.size.width / 2, y: rig.size.height / 2), in: rig.window)
         try #require(await rig.wait { !player.isPlaying })
 
-        leaveApp("suspended")
+        try await leaveApp("suspended")
         await rig.pause(0.3)
         returnToApp("suspended")
         await rig.pause(0.8)
@@ -232,8 +258,8 @@ struct ShadePullSoundTests {
     }
 
     // Fails if the in-slot reel stays frozen after a lock whose interruption never ended.
-    @Test("an in-slot reel resumes after a lock trip with the interruption left open")
-    func inSlotBackgroundTrip() async throws {
+    @Test("an in-slot reel resumes after a lock trip with the interruption left open", arguments: ["suspended", "plain", "plainBeforeBackground"])
+    func inSlotBackgroundTrip(variant: String) async throws {
         let rig = try await ReelsInlineHostedRig(style: "inSlot", count: 3, host: .swiftUIScroll, metered: nil, startMuted: true, overlay: nil, chrome: nil)
         defer { rig.tearDown(); SlotExposureView.applicationState = { UIApplication.shared.applicationState } }
         _ = try rig.deliver()
@@ -242,10 +268,10 @@ struct ShadePullSoundTests {
         try await rig.wait("it has its sound") { rig.player(0)?.avPlayer.isMuted == false }
 
         SlotExposureView.applicationState = { .background }
-        leaveApp("suspended")
+        try await leaveApp(variant)
         try await rig.wait("the background gives the slot's players back") { rig.player(0) == nil }
         SlotExposureView.applicationState = { .active }
-        returnToApp("suspended")
+        returnToApp(variant)
         try await rig.wait("the reel plays again") { rig.player(0)?.isPlaying == true }
         try await rig.wait("with its sound") { rig.player(0)?.avPlayer.isMuted == false }
         #expect(rig.harness.element(text: "Mute reels") != nil)
