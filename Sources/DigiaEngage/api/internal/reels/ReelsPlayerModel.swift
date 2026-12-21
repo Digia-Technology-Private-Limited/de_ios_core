@@ -102,7 +102,8 @@ final class ReelsPlayerModel: ObservableObject {
     init(
         reels: [Reel], startIndex: Int, config: ReelsPlayerConfig, lowClass: Bool = ReelsWindow.isLowClass,
         host: ReelsPlayerHost = ReelsPlayerHost(), handedOverIndex: Int? = nil, embedded: Bool = false,
-        memory: ReelsSlotMemory? = nil, interruptionCenter: NotificationCenter = .default
+        memory: ReelsSlotMemory? = nil, interruptionCenter: NotificationCenter = .default,
+        callActivity: (any CallActivity)? = nil
     ) {
         self.embedded = embedded
         self.memory = memory
@@ -131,10 +132,14 @@ final class ReelsPlayerModel: ObservableObject {
         self.handedOver = handedOver
         if let handedOver { state.mounted = [handedOver] }
         // The sound the person chooses reaches the accumulators (the mute at the end of each visit).
-        muteWatch = session.$muted.sink { [observer] muted in observer?.onMuted(muted) }
+        muteWatch = session.$muted.sink { [weak self, observer] muted in
+            self?.interruption?.cancelPendingMute()
+            observer?.onMuted(muted)
+        }
         interruption = AudioInterruptionWatch(
-            center: interruptionCenter, onChange: { [weak self] began in self?.audioInterruptionChanged(began) },
+            center: interruptionCenter, calls: callActivity, onChange: { [weak self] began in self?.audioInterruptionChanged(began) },
             onSuspensionEnd: { [weak self] in self?.suspensionEnded() })
+        if interruption?.isInterrupted == true { audioInterruptionChanged(true) }
     }
 
     deinit { resumeTask?.cancel() }
@@ -295,7 +300,7 @@ final class ReelsPlayerModel: ObservableObject {
         }
     }
 
-    /// A phone call, Siri, an alarm or another app took the audio session (`began`), or gave it back (D24 decision c): every page pauses like
+    /// A call started or ended (D24 decision c): every page pauses like
     /// in the background (watch time stops with it) and the session's sound choice is not touched, however the engine reacted to it.
     /// At the end the settled page first claims the person's sound as its own while it is still held (``ReelsPlayerState/soundResume``),
     /// then the pages play on a moment later: the claim is never an "another app's audio" refusal, which would mute the session.
@@ -441,17 +446,15 @@ final class ReelsPlayerModel: ObservableObject {
                 guard let self else { return }
                 // D24-2: the engine silenced this page (another video took the sound, the claim was refused, another app's audio
                 // plays, or an audio interruption began). The session follows only the page on screen.
-                let before = session.muted
-                // An audio interruption (a call) is not another app's audio: the engine's mute of the playing video is not the person's
-                // choice and not the session's (D24 decision c). The pages are held for it and play on with the session's choice.
-                if audioInterrupted || interruption?.engineMuteIsTheSystems == true {
-                    log.d("reels_muted_by_other (page=\(page), ignored: audio interruption, sessionMuted=\(before))")
-                    return
+                guard !audioInterrupted, page == session.index, !session.muted else { return }
+                interruption?.whenExternalMuteConfirmed { [weak self] in
+                    guard let self, !audioInterrupted, page == session.index else { return }
+                    let before = session.muted
+                    session.mutedByOther(page)
+                    log.d(
+                        "reels_muted_by_other (page=\(page), sessionMutedBefore=\(before), "
+                            + "sessionMutedAfter=\(session.muted), playbackAllowed=\(state.playbackAllowed), \(Self.audioFacts()))")
                 }
-                session.mutedByOther(page)
-                log.d(
-                    "reels_muted_by_other (page=\(page), onScreen=\(page == session.index), sessionMutedBefore=\(before), "
-                        + "sessionMutedAfter=\(session.muted), playbackAllowed=\(state.playbackAllowed), \(Self.audioFacts()))")
             },
             onProgress: { [weak self] position, duration in
                 guard let self else { return }

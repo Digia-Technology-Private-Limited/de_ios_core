@@ -49,7 +49,7 @@ final class StoryViewerSession: ObservableObject {
     let onDismiss: @MainActor () -> Void
 
     @Published private(set) var currentIndex: Int
-    @Published var muted: Bool
+    @Published var muted: Bool { didSet { interruption?.cancelPendingMute() } }
     /// Remounts the current page (a replay restarts its video from 0).
     @Published private(set) var replayTick = 0
 
@@ -70,7 +70,7 @@ final class StoryViewerSession: ObservableObject {
     /// the pool still holds its player where it was left (OD-22). Cleared once that page is ready,
     /// so a later remount of it (a rotation) still resumes.
     private var arrivedIndex: Int?
-    /// An audio interruption (a call, Siri, an alarm, another app taking the session) holds the viewer like the background does: the
+    /// A call holds the viewer like the background does: the
     /// page's video pauses, its clock freezes and no foreground time counts, and the viewer's mute is not touched (D24 decision c).
     @Published private(set) var audioInterrupted = false
     /// Bumped when an interruption ended while the viewer is still held: the page's player gets the viewer's sound back before it plays.
@@ -88,6 +88,7 @@ final class StoryViewerSession: ObservableObject {
         reporter: StoryViewerReporter,
         now: TimeInterval = StoryPageTimer.clock,
         interruptionCenter: NotificationCenter = .default,
+        callActivity: (any CallActivity)? = nil,
         onDismiss: @escaping @MainActor () -> Void
     ) {
         self.stories = stories
@@ -103,13 +104,14 @@ final class StoryViewerSession: ObservableObject {
         self.currentIndex = clamped
         self.muted = startMuted
         interruption = AudioInterruptionWatch(
-            center: interruptionCenter, onChange: { [weak self] began in self?.audioInterruptionChanged(began) },
+            center: interruptionCenter, calls: callActivity, onChange: { [weak self] began in self?.audioInterruptionChanged(began) },
             onSuspensionEnd: { [weak self] in self?.soundResume += 1 })
+        if interruption?.isInterrupted == true { audioInterruptionChanged(true) }
     }
 
     deinit { resumeTask?.cancel() }
 
-    /// The audio session was interrupted (`began`) or given back; the page plays on a moment after the end, once ``soundResume`` has put the
+    /// A call started or ended; the page plays on a moment after the end, once ``soundResume`` has put the
     /// viewer's sound back on the player the engine muted.
     func audioInterruptionChanged(_ began: Bool) {
         resumeTask?.cancel()
@@ -170,6 +172,11 @@ final class StoryViewerSession: ObservableObject {
         // The engine mutes the playing video when the audio session is interrupted: not the viewer's choice (D24 decision c).
         guard index == currentIndex, !audioInterrupted, interruption?.engineMuteIsTheSystems != true else { return }
         muted = true
+    }
+
+    func confirmPageMute(index: Int) {
+        guard index == currentIndex, !audioInterrupted, !muted else { return }
+        interruption?.whenExternalMuteConfirmed { [weak self] in self?.pageMutedByOther(index: index) }
     }
 
     /// The page at `index` has its media up: a later remount of it may resume again.
@@ -631,6 +638,7 @@ struct StoryViewer<Chrome: View>: View {
                 pageKey: session.pageKey(index: index, namespace: campaignKey),
                 muted: session.muted,
                 playing: running,
+                callPaused: session.audioInterrupted,
                 startMs: session.startMs(for: index),
                 groundAfterFirstFrame: entry.videoGroundAfterFirstFrame,
                 onReady: { ready in
@@ -649,7 +657,7 @@ struct StoryViewer<Chrome: View>: View {
                     if unrecoverable { brokenPages.insert(index) } else { brokenPages.remove(index) }
                 },
                 onLost: { giveUp(index) },
-                onMutedByOther: { session.pageMutedByOther(index: index) }
+                onMutedByOther: { session.confirmPageMute(index: index) }
             )
         } else {
             ImageStoryPage(item: item) {}

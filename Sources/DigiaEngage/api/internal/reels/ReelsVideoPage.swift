@@ -220,7 +220,7 @@ struct ReelsVideoPage: View {
     private func pageTap(failed: Bool) {
         guard !failed else { return }
         if input.mountsPlayer, services.videoPool.heldPlayer(for: input.playerKey) == nil {
-            showAgain += 1
+            if input.playing { showAgain += 1 }
         } else if env.embedded {
             if env.onTap?() == true { gate.tap() }
         } else {

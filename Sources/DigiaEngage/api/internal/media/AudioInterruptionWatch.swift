@@ -1,112 +1,153 @@
 import AVFoundation
+import CallKit
 import Foundation
 import UIKit
 
-/// Hears `AVAudioSession.interruptionNotification`: a phone call, Siri, an alarm or another app taking the audio session (D24 decision c).
-/// The surfaces that pause on it (the reels player, full screen and in the slot, and the story viewer) own one; the session's sound
-/// choice is not touched here. A lock or the home button is not a call: the interruption it delivers (reason `appWasSuspended`, or one that
-/// begins while the app is in the background) is ignored, and any interruption left open ends when the app comes back from the background. Another app's audio that merely plays beside ours (the secondary audio hint) is no interruption.
-///
-/// ``isInterrupted`` is set at the moment the notification is posted, on the posting thread, before any observer that hops to the main
-/// queue (the engine's own, which mutes a playing video: `VideoShowing.interruptionBegan`) has run: the surface reads it to tell that
-/// mute from another app's audio and leaves the person's sound choice alone. `onChange` runs on the main actor: `true` when an
-/// interruption began, `false` when it ended (an end with no begin is ignored).
-final class AudioInterruptionWatch: @unchecked Sendable {
-    private let lock = NSLock()
-    private var interrupted = false
-    /// The app is in the background (`didEnterBackground` until `willEnterForeground`): an interruption that begins there is the lock or the
-    /// home button suspending the app, not a call the person is in.
-    private var inBackground = false
-    /// The app went to the background since the interruption began (or while it lasted): its return ends it, whether or not the system
-    /// delivers an end (a lock delivers none).
-    private var sawBackground = false
-    /// The app was suspended or sent to the background and has not come back: the engine mutes a playing video when the system interrupts
-    /// the session for that, which is not the person's choice either.
-    private var suspended = false
-    private var observers: [NSObjectProtocol] = []
+@MainActor
+protocol CallActivity: AnyObject {
+    var hasLiveCall: Bool { get }
+    func observe(_ changed: @escaping @MainActor () -> Void)
+}
+
+@MainActor
+private final class SystemCallActivity: NSObject, CallActivity, CXCallObserverDelegate {
+    private let observer = CXCallObserver()
+    private var changed: (@MainActor () -> Void)?
+
+    // Ringing, dialing, connected and held calls all count until CallKit reports their end.
+    var hasLiveCall: Bool { observer.calls.contains { !$0.hasEnded } }
+
+    func observe(_ changed: @escaping @MainActor () -> Void) {
+        self.changed = changed
+        observer.setDelegate(self, queue: .main)
+    }
+
+    nonisolated func callObserver(_ callObserver: CXCallObserver, callChanged call: CXCall) {
+        MainActor.assumeIsolated { changed?() }
+    }
+}
+
+/// CallKit owns the playback hold. Audio-session notifications also cover Siri, alarms and
+/// suspension, so they only prompt a fresh call-state read and help classify the engine's mute.
+@MainActor
+final class AudioInterruptionWatch {
+    // CallKit and AVAudioSession can report the same event separately. Leave the engine muted
+    // during this window before treating its mute as a change to the surface's sound choice.
+    private static let muteClassificationDelayNs: UInt64 = 300_000_000
+
+    private final class AudioEvents: @unchecked Sendable {
+        private let lock = NSLock()
+        private var suspended = false
+        private var lastBegin: UInt64?
+
+        func began(suspension: Bool) {
+            lock.withLock {
+                suspended = suspended || suspension
+                lastBegin = DispatchTime.now().uptimeNanoseconds
+            }
+        }
+
+        func markSuspended() { lock.withLock { suspended = true } }
+
+        func takeSuspension() -> Bool {
+            lock.withLock {
+                defer { suspended = false }
+                return suspended
+            }
+        }
+
+        var isSuspended: Bool { lock.withLock { suspended } }
+        var beganAt: UInt64? { lock.withLock { lastBegin } }
+    }
+
+    private let audio = AudioEvents()
+    private let calls: any CallActivity
+    private let onChange: @MainActor (Bool) -> Void
     private let center: NotificationCenter
+    nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
+    private(set) var isInterrupted = false
+    private var callRevision = 0
+    private var muteTask: Task<Void, Never>?
 
-    /// An interruption is in progress.
-    var isInterrupted: Bool { lock.withLock { interrupted } }
-
-    /// The engine's mute of a playing video right now is the system's doing (a call, a lock, the background), not another app's audio and not
-    /// the person's choice.
-    var engineMuteIsTheSystems: Bool { lock.withLock { interrupted || suspended } }
+    // Hosted tests open surfaces through SwiftUI, which can construct them on a separate task.
+    static var callActivityForTesting: (any CallActivity)?
 
     init(
-        center: NotificationCenter = .default, onChange: @escaping @MainActor (Bool) -> Void,
+        center: NotificationCenter = .default,
+        calls: (any CallActivity)? = nil,
+        onChange: @escaping @MainActor (Bool) -> Void,
         onSuspensionEnd: @escaping @MainActor () -> Void = {}
     ) {
         self.center = center
-        @Sendable func onMain(_ work: @escaping @MainActor @Sendable () -> Void) {
-            if Thread.isMainThread {
-                MainActor.assumeIsolated { work() }
-            } else {
-                DispatchQueue.main.async { work() }
+        self.calls = calls ?? Self.callActivityForTesting ?? SystemCallActivity()
+        self.onChange = onChange
+        self.calls.observe { [weak self] in self?.refreshCallState() }
+        isInterrupted = self.calls.hasLiveCall
+
+        observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: nil) {
+            [weak self, audio] note in
+            if (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.began.rawValue {
+                audio.began(suspension: Self.isSuspension(note))
             }
-        }
-        let publish: @Sendable (Bool) -> Void = { value in onMain { onChange(value) } }
-        observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: nil) { [weak self] note in
-            guard let self, let began = Self.began(note) else { return }
-            // The app being suspended is an interruption of the session too (reason `appWasSuspended`, which a lock delivers), but not a call.
-            if began, Self.isSuspension(note) {
-                lock.withLock { suspended = true }
-                return
-            }
-            let changed = lock.withLock { () -> Bool in
-                if began, inBackground { return false }
-                guard interrupted != began else { return false }
-                interrupted = began
-                if !began { sawBackground = false }
-                return true
-            }
-            if changed { publish(began) }
+            Self.onMain { [weak self] in self?.refreshCallState() }
         })
-        // A lock or the home button delivers an interruption that may never end: coming back from the background ends it.
-        observers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil) { [weak self] _ in
-            guard let self else { return }
-            lock.withLock {
-                inBackground = true
-                sawBackground = true
-                suspended = true
-            }
+        observers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil) {
+            [audio] _ in audio.markSuspended()
         })
         for name in [UIApplication.willEnterForegroundNotification, UIApplication.didBecomeActiveNotification] {
             observers.append(center.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
-                guard let self else { return }
-                let (ended, wasSuspended) = lock.withLock { () -> (Bool, Bool) in
-                    inBackground = false
-                    let wasSuspended = suspended
-                    suspended = false
-                    guard sawBackground else { return (false, wasSuspended) }
-                    sawBackground = false
-                    guard interrupted else { return (false, wasSuspended) }
-                    interrupted = false
-                    return (true, wasSuspended)
+                Self.onMain { [weak self] in
+                    guard let self else { return }
+                    refreshCallState()
+                    if audio.takeSuspension(), !isInterrupted { onSuspensionEnd() }
                 }
-                if ended { publish(false) }
-                if wasSuspended, !ended { onMain { onSuspensionEnd() } }
             })
         }
     }
 
     deinit {
+        muteTask?.cancel()
         observers.forEach { center.removeObserver($0) }
     }
 
-    /// True for `.began`, false for `.ended`, nil for a notification that says neither.
-    static func began(_ note: Notification) -> Bool? {
-        guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
-              let type = AVAudioSession.InterruptionType(rawValue: raw) else { return nil }
-        switch type {
-        case .began: return true
-        case .ended: return false
-        @unknown default: return nil
+    private func refreshCallState() {
+        let active = calls.hasLiveCall
+        guard active != isInterrupted else { return }
+        isInterrupted = active
+        callRevision &+= 1
+        onChange(active)
+    }
+
+    /// Read CallKit's current snapshot even when its delegate callback is still queued.
+    var engineMuteIsTheSystems: Bool { audio.isSuspended || isInterrupted || calls.hasLiveCall }
+
+    func whenExternalMuteConfirmed(_ apply: @escaping @MainActor () -> Void) {
+        guard !engineMuteIsTheSystems else { return }
+        let revision = callRevision
+        muteTask?.cancel()
+        muteTask = Task { @MainActor [weak self] in
+            // This turn also lets the audio observer record .began if the engine received it first.
+            if let beganAt = self?.audio.beganAt {
+                let deadline = beganAt + Self.muteClassificationDelayNs
+                let now = DispatchTime.now().uptimeNanoseconds
+                if deadline > now { try? await Task.sleep(nanoseconds: deadline - now) }
+            }
+            guard let self, !Task.isCancelled, revision == callRevision, !engineMuteIsTheSystems else { return }
+            apply()
         }
     }
 
-    /// The interruption began because the app was suspended (a lock, the home button), not because another audio session took over.
-    static func isSuspension(_ note: Notification) -> Bool {
+    func cancelPendingMute() { muteTask?.cancel() }
+
+    private nonisolated static func onMain(_ work: @escaping @MainActor @Sendable () -> Void) {
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { work() }
+        } else {
+            DispatchQueue.main.async { work() }
+        }
+    }
+
+    private nonisolated static func isSuspension(_ note: Notification) -> Bool {
         if let raw = note.userInfo?[AVAudioSessionInterruptionReasonKey] as? UInt,
            AVAudioSession.InterruptionReason(rawValue: raw) == .appWasSuspended { return true }
         return (note.userInfo?[AVAudioSessionInterruptionWasSuspendedKey] as? Bool) == true

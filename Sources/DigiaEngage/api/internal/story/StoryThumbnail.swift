@@ -159,6 +159,7 @@ struct StoryVideoSurface: View {
     let priority: PoolPriority
     let muted: Bool
     let playing: Bool
+    var suspended = false
     var loop = false
     var groundAfterFirstFrame: Color = .black
     var bare = false
@@ -195,6 +196,7 @@ struct StoryVideoSurface: View {
                 loop: loop,
                 muted: muted,
                 autoplay: playing,
+                suspended: suspended,
                 groundAfterFirstFrame: groundAfterFirstFrame,
                 bare: bare,
                 playerKey: poolKey,
