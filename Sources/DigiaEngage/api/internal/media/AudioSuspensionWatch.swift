@@ -5,6 +5,8 @@ import UIKit
 /// Preserves the surface's sound choice when iOS suspends its audio session for lock or Home.
 @MainActor
 final class AudioSuspensionWatch {
+    private static let muteClassificationDelayNs: UInt64 = 300_000_000
+
     private final class Suspension: @unchecked Sendable {
         private let lock = NSLock()
         private var suspended = false
@@ -25,7 +27,7 @@ final class AudioSuspensionWatch {
     private let center: NotificationCenter
     nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
 
-    var isSuspended: Bool { suspension.isSuspended }
+    private var muteTask: Task<Void, Never>?
 
     init(center: NotificationCenter, onEnd: @escaping @MainActor () -> Void) {
         self.center = center
@@ -41,13 +43,37 @@ final class AudioSuspensionWatch {
         for name in [UIApplication.willEnterForegroundNotification, UIApplication.didBecomeActiveNotification] {
             observers.append(center.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
                 Self.onMain { [weak self] in
-                    if self?.suspension.end() == true { onEnd() }
+                    guard let self, suspension.end() else { return }
+                    cancelPendingMute()
+                    onEnd()
                 }
             })
         }
     }
 
-    deinit { observers.forEach { center.removeObserver($0) } }
+    deinit {
+        muteTask?.cancel()
+        observers.forEach { center.removeObserver($0) }
+    }
+
+    /// The engine is already muted. Give the suspension observers time to classify the cause
+    /// before applying that mute to the surface's saved choice.
+    func whenExternalMuteConfirmed(_ apply: @escaping @MainActor () -> Void) {
+        guard !suspension.isSuspended else { return }
+        cancelPendingMute()
+        muteTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: Self.muteClassificationDelayNs)
+            guard let self, !Task.isCancelled else { return }
+            muteTask = nil
+            guard !suspension.isSuspended else { return }
+            apply()
+        }
+    }
+
+    func cancelPendingMute() {
+        muteTask?.cancel()
+        muteTask = nil
+    }
 
     private nonisolated static func onMain(_ work: @escaping @MainActor @Sendable () -> Void) {
         if Thread.isMainThread {

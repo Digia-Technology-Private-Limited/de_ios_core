@@ -123,7 +123,10 @@ final class ReelsPlayerModel: ObservableObject {
         self.handedOver = handedOver
         if let handedOver { state.mounted = [handedOver] }
         // The sound the person chooses reaches the accumulators (the mute at the end of each visit).
-        muteWatch = session.$muted.sink { [observer] muted in observer?.onMuted(muted) }
+        muteWatch = session.$muted.sink { [weak self, observer] muted in
+            self?.suspension?.cancelPendingMute()
+            observer?.onMuted(muted)
+        }
         suspension = AudioSuspensionWatch(center: interruptionCenter) { [weak self] in
             self?.state.soundResume += 1
         }
@@ -394,10 +397,13 @@ final class ReelsPlayerModel: ObservableObject {
                 guard let self else { return }
                 // D24-2: the engine silenced this page (another video took the sound, the claim was refused, another app's audio
                 // plays, or an audio interruption began). The session follows only the page on screen.
-                guard self.suspension?.isSuspended != true, page == session.index, !session.muted else { return }
-                session.mutedByOther(page)
-                log.d(
-                    "reels_muted_by_other (page=\(page), playbackAllowed=\(state.playbackAllowed), \(Self.audioFacts()))")
+                guard page == session.index, !session.muted, !closed else { return }
+                suspension?.whenExternalMuteConfirmed { [weak self] in
+                    guard let self, page == session.index, !session.muted, !closed else { return }
+                    session.mutedByOther(page)
+                    log.d(
+                        "reels_muted_by_other (page=\(page), playbackAllowed=\(state.playbackAllowed), \(Self.audioFacts()))")
+                }
             },
             onProgress: { [weak self] position, duration in
                 guard let self else { return }
