@@ -106,6 +106,9 @@ final class EngageEventEmitter {
 
     private var timerImpressedStateByCampaign: [String: String] = [:]
 
+    /// Showings that converted, until their `Experience Dismissed` says so.
+    private var converted: Set<String> = []
+
     init(
         cep: PresentationSink,
         digia: DigiaAnalyticsSink,
@@ -124,9 +127,35 @@ final class EngageEventEmitter {
         sink(for: payload).toCep(event, payload: payload)
     }
 
-    /// Rich analytics signal to Digia only.
-    func toDigia(_ event: EngageAnalyticsEvent, payload: CEPTriggerPayload) {
-        sink(for: payload).toDigia(event, payload: payload)
+    /// Rich analytics signal to Digia only. `isPrimary` says that a step click hit a button the author
+    /// marked primary, where the event itself cannot.
+    func toDigia(_ event: EngageAnalyticsEvent, payload: CEPTriggerPayload, isPrimary: Bool = false) {
+        sink(for: payload).toDigia(withConversion(event, payload, isPrimary), payload: payload)
+    }
+
+    private func withConversion(
+        _ event: EngageAnalyticsEvent, _ payload: CEPTriggerPayload, _ isPrimary: Bool
+    ) -> EngageAnalyticsEvent {
+        let properties = event.properties
+        // A game opened from an entry shares the entry's delivery, but is a showing of its own.
+        let isGame = event.eventName == "Digia Game Played" || properties["display_style"] as? String == GameEvent.displayStyle
+        let showing = (payload.presentationId ?? payload.cepCampaignId) + (isGame ? "/game" : "")
+        switch event.eventName {
+        case "Digia Experience Viewed":
+            converted.remove(showing)
+        case "Digia Experience Clicked":
+            // Starting a survey is no conversion, only finishing it is.
+            if properties["cta_role"] as? String != "secondary", !(event is SurveyEvent.Clicked) { converted.insert(showing) }
+        case "Digia Step Clicked":
+            if isPrimary || (event as? ReelsEvent.StepClicked)?.ctaRole == "primary" { converted.insert(showing) }
+        case "Digia Experience Completed", "Digia Game Played":
+            // A floating video that starts at full size sends Completed on every close.
+            if !(event is FloaterEvent.Completed) { converted.insert(showing) }
+        case "Digia Experience Dismissed":
+            return ShowingEndedEvent(event: event, converted: converted.remove(showing) != nil)
+        default: break
+        }
+        return event
     }
 
     /// Fires a coarse CEP signal and its rich Digia counterpart together.

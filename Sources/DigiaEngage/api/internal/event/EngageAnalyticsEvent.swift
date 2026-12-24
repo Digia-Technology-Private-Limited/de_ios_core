@@ -83,6 +83,15 @@ struct TimerAnalyticsEvent: EngageAnalyticsEvent {
     }
 }
 
+/// The end of a showing, with whether it converted.
+struct ShowingEndedEvent: EngageAnalyticsEvent {
+    let event: EngageAnalyticsEvent
+    let converted: Bool
+
+    var eventName: String { event.eventName }
+    var properties: [String: Any] { event.properties.merging(["converted": converted]) { current, _ in current } }
+}
+
 // ── Nudge (bottom_sheet / dialog; distinguished by displayStyle) ─────────────
 
 enum NudgeEvent {
@@ -151,7 +160,7 @@ enum SplashEvent {
         let dwellMs: Int64
 
         var eventName: String { "Digia Experience Dismissed" }
-        var properties: [String: Any] { ["dismiss_reason": dismissReason, "dwell_ms": dwellMs] }
+        var properties: [String: Any] { ["dismiss_reason": dismissReason, "dwell_ms": dwellMs, "converted": false] }
     }
 }
 
