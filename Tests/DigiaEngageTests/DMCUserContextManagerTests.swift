@@ -8,6 +8,7 @@ private final class ContextServer: NetworkClient, @unchecked Sendable {
     private var bodies: [[String: Any]] = []
     private var reply: () throws -> [String: Any] = { [:] }
     private var raw: Data?
+    private var hold: (@Sendable () async -> Void)?
 
     var sent: [[String: Any]] { lock.withLock { bodies } }
 
@@ -20,18 +21,32 @@ private final class ContextServer: NetworkClient, @unchecked Sendable {
         lock.withLock { raw = Data(text.utf8) }
     }
 
+    /// Runs `wait` before the next reply leaves.
+    func holdNextReply(_ wait: @escaping @Sendable () async -> Void) {
+        lock.withLock { hold = wait }
+    }
+
+    /// Whether replies repeat `attributeChangesId`: true once the changes are stored, false is null for
+    /// "not stored", and nil leaves the field out, as a backend that does not know it does.
+    var confirms: Bool? {
+        get { lock.withLock { confirming } }
+        set { lock.withLock { confirming = newValue } }
+    }
+    private var confirming: Bool?
+
     func fail() {
         lock.withLock { reply = { throw URLError(.notConnectedToInternet) } }
     }
 
     func execute(request: NetworkRequest) async throws -> NetworkResponse {
-        if let data = request.body, let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            lock.withLock { bodies.append(json) }
-        }
+        let json = request.body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+        lock.withLock { bodies.append(json) }
         if let raw = lock.withLock({ raw }) {
             return NetworkResponse(statusCode: 200, headers: [:], body: raw, isSuccessful: true)
         }
-        let body = try lock.withLock { reply }()
+        var body = try lock.withLock { reply }()
+        if let confirms { body["attributeChangesId"] = confirms ? json["attributeChangesId"] : NSNull() }
+        if let wait = lock.withLock({ defer { hold = nil }; return hold }) { await wait() }
         // The envelope the backend really replies with.
         let data = try JSONSerialization.data(withJSONObject: ["isSuccess": true, "data": ["response": body]])
         return NetworkResponse(statusCode: 200, headers: [:], body: data, isSuccessful: true)
@@ -100,7 +115,7 @@ struct DMCUserContextManagerTests {
         #expect(!server.sent.contains { $0["userId"] as? String == "u2" })
         #expect(server.sent.last?["userId"] as? String == "u3")
         #expect(same(server.sent.last?["attributes"], ["plan": "gold"]))
-        #expect(manager.attributes["plan"] as? String == "gold")
+        #expect(manager.attributes.map["plan"] as? String == "gold")
     }
 
     @Test("a user change that lands after the one that overtook it is not applied")
@@ -127,7 +142,7 @@ struct DMCUserContextManagerTests {
         await manager.onUserIdChanged("u1")
 
         manager.configure(restoredUserId: "u1") // relaunch
-        #expect(manager.attributes["a_attr"] == nil)
+        #expect(manager.attributes.map["a_attr"] == nil)
     }
 
     // dmc-case: dmc.user_context.attributes_merge_fast
@@ -140,7 +155,7 @@ struct DMCUserContextManagerTests {
         await manager.setUserAttributes(["cart": "3"])
 
         // A screen sending 'cart' must not clear the 'plan' another screen set.
-        #expect(same(manager.attributes, ["plan": "pro", "cart": "3"]))
+        #expect(same(manager.attributes.map, ["plan": "pro", "cart": "3"]))
         #expect(same(server.sent.last?["attributes"], ["plan": "pro", "cart": "3"]))
     }
 
@@ -152,7 +167,400 @@ struct DMCUserContextManagerTests {
         _ = relaunched.mergeAttributes(["plan": "gold"])
         relaunched.configure(restoredUserId: "u1")
 
-        #expect(same(relaunched.attributes, ["city": "Pune", "plan": "gold"]))
+        #expect(same(relaunched.attributes.map, ["city": "Pune", "plan": "gold"]))
+    }
+
+    // MARK: Attribute changes
+
+    /// The changes in a request, as `name op`, sorted. Nil without the field.
+    private func changes(_ request: [String: Any]?) -> [String]? {
+        (request?["attributeChanges"] as? [[String: Any]])?.map { "\($0["name"]!) \($0["op"]!)" }.sorted()
+    }
+
+    /// The server in production replaces its whole map with `attributes`, so that field must hold what
+    /// 4.8.0 sent: the whole saved map when it changed, else nothing.
+    @Test("attributes is sent as 4.8.0 sent it, whether or not the server confirms changes", arguments: [true, false, nil])
+    func attributesAsReleased(confirms: Bool?) async {
+        server.confirms = confirms
+        var now: Int64 = 1_000_000
+        func launch() -> UserContextManager {
+            let manager = UserContextManager(storage: storage, networkClient: server, nowMs: { now })
+            manager.configure(restoredUserId: "u1")
+            return manager
+        }
+        var manager = launch()
+        await manager.setUserAttributes(["plan": "gold", "city": "Pune"])
+        #expect(same(server.sent.last?["attributes"], ["plan": "gold", "city": "Pune"]))
+        await manager.setUserAttributes(["city": "Delhi"])
+        #expect(same(server.sent.last?["attributes"], ["plan": "gold", "city": "Delhi"]))
+        #expect(server.sent.count == 2)
+
+        manager = launch()
+        await manager.refresh()
+        await manager.setUserAttributes(["plan": "gold"])
+        #expect(server.sent.count == 2, "nothing new")
+
+        now += 3_600_000
+        await manager.refresh()
+        #expect(server.sent.count == 3)
+        #expect(server.sent.last?["attributes"] == nil, "expired, map unchanged")
+
+        manager.dropPreviousUser(nil)
+        await manager.onUserIdChanged(nil)
+        manager.dropPreviousUser("u1")
+        await manager.onUserIdChanged("u1")
+        #expect(server.sent.last?["attributes"] == nil, "nothing set since the login")
+        await manager.setUserAttributes(["plan": "silver"])
+        #expect(same(server.sent.last?["attributes"], ["plan": "silver"]))
+        #expect(server.sent.allSatisfy { changes($0) != nil })
+    }
+
+    @Test("a value changed and changed back before the first reply is sent again", arguments: [nil, true])
+    func changedBackBeforeReply(confirms: Bool?) async {
+        server.confirms = confirms
+        let manager = manager()
+        await manager.onUserIdChanged("u1")
+        await manager.setUserAttributes(["plan": "gold"])
+        let (sent, markSent) = AsyncStream.makeStream(of: Void.self)
+        let (released, release) = AsyncStream.makeStream(of: Void.self)
+        server.holdNextReply {
+            markSent.finish()
+            for await _ in released {}
+        }
+        let silver = Task { await manager.setUserAttributes(["plan": "silver"]) }
+        for await _ in sent {}
+        let (silverDone, markSilverDone) = AsyncStream.makeStream(of: Void.self)
+        server.holdNextReply { for await _ in silverDone {} }
+        let gold = Task { await manager.setUserAttributes(["plan": "gold"]) }
+        for _ in 0..<200 where server.sent.count < 4 { try? await Task.sleep(nanoseconds: 1_000_000) }
+        #expect(server.sent.last?["attributes"] == nil, "the phone knows gold as sent")
+        release.finish()
+        await silver.value
+        markSilverDone.finish()
+        await gold.value
+
+        await manager.refresh()
+        #expect(same(server.sent.last?["attributes"], ["plan": "gold"]))
+    }
+
+    @Test("a user without attributes makes no request while the context is valid")
+    func noAttributesNoRepeat() async {
+        let manager = manager()
+        await manager.onUserIdChanged("u1")
+        await manager.refresh()
+        #expect(server.sent.count == 1)
+    }
+
+    @Test("a set equal to the imported value is sent once, not on every screen")
+    func importedEqualIsSentOnce() async {
+        server.confirms = true
+        let manager = manager(reply: ["attributes": ["city": "Pune"], "attributeInfo": ["city": ["source": "imported"]]])
+        await manager.onUserIdChanged("u1", userHash: "h")
+        await manager.setUserAttributes(["city": "Pune"])
+        #expect(changes(server.sent.last) == ["city set"])
+        let count = server.sent.count
+        await manager.setUserAttributes(["city": "Pune"])
+        #expect(server.sent.count == count)
+
+        manager.removeAttribute("city")
+        await manager.refresh()
+        #expect(changes(server.sent.last) == ["city remove"])
+        await manager.setUserAttributes(["city": "Pune"])
+        #expect(changes(server.sent.last) == ["city set"])
+    }
+
+    @Test("a late reply does not repeat a removal the app did not ask for")
+    func lateReplyAfterRemovalElsewhere() async {
+        server.confirms = true
+        let manager = manager()
+        await manager.onUserIdChanged("u1", userHash: "h")
+        let (sent, markSent) = AsyncStream.makeStream(of: Void.self)
+        let (released, release) = AsyncStream.makeStream(of: Void.self)
+        server.holdNextReply {
+            markSent.finish()
+            for await _ in released {}
+        }
+        let older = Task { await manager.setUserAttributes(["tier": "gold"]) }
+        for await _ in sent {}
+        server.respond(with: ["attributeInfo": [String: Any](), "removedAttributes": ["tier"]])
+        await manager.refresh(force: true)
+        release.finish()
+        await older.value
+        await manager.refresh(force: true)
+        #expect(server.sent.allSatisfy { changes($0)?.contains("tier remove") == false })
+    }
+
+    @Test("a waiting change that the app repeats after a restart keeps its time")
+    func repeatedPendingKeepsTime() async {
+        server.confirms = false
+        var now: Int64 = 1_000_000
+        func launch() -> UserContextManager {
+            let manager = UserContextManager(storage: storage, networkClient: server, nowMs: { now })
+            manager.configure(restoredUserId: "u1")
+            return manager
+        }
+        await launch().setUserAttributes(["plan": "gold"])
+        now += 5_000
+        let relaunched = launch()
+        await relaunched.setUserAttributes(["plan": "gold"])
+        await relaunched.refresh(force: true)
+        let sent = server.sent.last?["attributeChanges"] as? [[String: Any]]
+        #expect(sent?.first?["ageMs"] as? Int == 5_000)
+    }
+
+    @Test("a value set right after a logout is in the map that is sent for the next user")
+    func setAfterLogoutIsSent() async {
+        let manager = manager()
+        await manager.onUserIdChanged("u1")
+        manager.dropPreviousUser(nil)
+        _ = manager.mergeAttributes(["plan": "gold"])
+        await manager.onUserIdChanged(nil) // lands only now
+        manager.dropPreviousUser("u2")
+        await manager.onUserIdChanged("u2")
+        #expect(same(server.sent.last?["attributes"], ["plan": "gold"]))
+    }
+
+    @Test("a name removed on another phone leaves this one too, unless it was set again, and causes no request")
+    func removedElsewhere() async {
+        server.confirms = true
+        let manager = manager()
+        await manager.onUserIdChanged("u1", userHash: "h")
+        await manager.setUserAttributes(["plan": "gold", "tier": "a", "city": "Pune"])
+        server.respond(with: ["attributes": ["city": "Pune"], "removedAttributes": ["plan", "tier"]])
+        server.holdNextReply { await MainActor.run { _ = manager.mergeAttributes(["tier": "b"]) } }
+        await manager.refresh(force: true)
+        #expect(same(manager.attributes.map, ["tier": "b", "city": "Pune"]))
+
+        server.respond(with: ["removedAttributes": ["plan"]])
+        await manager.refresh()
+        let count = server.sent.count
+        server.respond(with: ["removedAttributes": ["tier"]])
+        await manager.refresh(force: true)
+        #expect(same(manager.attributes.map, ["city": "Pune"]))
+        await manager.refresh()
+        #expect(server.sent.count == count + 1)
+    }
+
+    @Test("before configure, a value is compared with the saved context and the restored user's changes", arguments: [true, false])
+    func setBeforeConfigure(confirms: Bool) async {
+        server.confirms = true
+        let reply: [String: Any] = ["attributes": ["plan": "gold"], "attributeInfo": ["plan": ["source": "app"]]]
+        let first = manager(reply: reply)
+        await first.onUserIdChanged("u1", userHash: "h")
+        server.confirms = confirms
+        await first.setUserAttributes(["plan": "silver"])
+
+        // Confirmed: another phone made it gold since. Not confirmed: silver still waits here.
+        let relaunched = UserContextManager(storage: storage, networkClient: server)
+        _ = relaunched.mergeAttributes(["plan": confirms ? "silver" : "gold"])
+        relaunched.configure(restoredUserId: "u1")
+        #expect(relaunched.resolvedValues["plan"] as? String == (confirms ? "silver" : "gold"))
+    }
+
+    @Test("a late reply does not turn an imported value into the app's")
+    func lateReplyKeepsImported() async {
+        server.confirms = true
+        let manager = manager()
+        await manager.onUserIdChanged("u1", userHash: "h")
+        let (sent, markSent) = AsyncStream.makeStream(of: Void.self)
+        let (released, release) = AsyncStream.makeStream(of: Void.self)
+        server.holdNextReply {
+            markSent.finish()
+            for await _ in released {}
+        }
+        let older = Task { await manager.setUserAttributes(["city": "Pune"]) }
+        for await _ in sent {}
+        server.respond(with: ["attributes": ["city": "Delhi"], "attributeInfo": ["city": ["source": "imported"]]])
+        manager.removeAttribute("city")
+        await manager.refresh()
+        let count = server.sent.count
+        release.finish()
+        await older.value
+        for _ in 0..<100 where server.sent.count == count { try? await Task.sleep(nanoseconds: 10_000_000) }
+        #expect(changes(server.sent.last) == ["city remove"])
+    }
+
+    @Test("a change made again while the request was out stays unconfirmed")
+    func changeDuringRequestStays() async {
+        server.confirms = true
+        let manager = manager()
+        await manager.onUserIdChanged("u1")
+        server.holdNextReply { await MainActor.run { _ = manager.mergeAttributes(["plan": "silver"]) } }
+
+        await manager.setUserAttributes(["plan": "gold"])
+        await manager.refresh()
+
+        let change = (server.sent.last?["attributeChanges"] as? [[String: Any]])?.first
+        #expect(change?["value"] as? String == "silver")
+    }
+
+    @Test("the app is killed after the identity changed but before the switch was finished")
+    func killedDuringSwitch() async {
+        server.confirms = false
+        let first = manager()
+        await first.onUserIdChanged("u1")
+        await first.setUserAttributes(["plan": "gold"])
+        first.dropPreviousUser("u2")
+        _ = first.mergeAttributes(["plan": "silver"])
+
+        let relaunched = manager(restoredUserId: "u2")
+        #expect(same(relaunched.resolvedValues, ["plan": "silver"]))
+        relaunched.dropPreviousUser("u1")
+        #expect(same(relaunched.resolvedValues, ["plan": "gold"]))
+    }
+
+    @Test("an older backend's reply does not settle a change its map did not hold")
+    func olderBackendKeepsOthers() async {
+        let manager = manager()
+        await manager.onUserIdChanged("u1")
+        server.fail()
+        await manager.setUserAttributes(["plan": "gold"])
+        manager.removeAttribute("tier")
+        manager.dropPreviousUser(nil)
+        await manager.onUserIdChanged(nil)
+
+        server.respond(with: [:])
+        manager.dropPreviousUser("u1")
+        await manager.onUserIdChanged("u1")
+        await manager.setUserAttributes(["city": "Pune"])
+        await manager.refresh(force: true)
+        #expect(changes(server.sent.last) == ["plan set"], "the map had no tier, so its removal is settled")
+    }
+
+    @Test("a value set for the restored user before configure does not move to the next user")
+    func restoredUserKeepsEarlyValue() {
+        storage.set("u1", forKey: "context_owner")
+        let manager = UserContextManager(storage: storage, networkClient: server)
+        _ = manager.mergeAttributes(["plan": "gold"])
+
+        manager.dropPreviousUser("u2")
+        #expect(manager.resolvedValues.isEmpty)
+        manager.dropPreviousUser("u1")
+        #expect(same(manager.resolvedValues, ["plan": "gold"]))
+    }
+
+    @Test("a quick switch to another user and back does not send that user's attributes as the first one's")
+    func quickSwitchAndBack() async {
+        let manager = manager()
+        await manager.onUserIdChanged("u1")
+        await manager.setUserAttributes(["plan": "gold"])
+
+        manager.dropPreviousUser("u2")
+        _ = manager.mergeAttributes(["plan": "silver"])
+        manager.dropPreviousUser("u1")
+        #expect(self.manager(restoredUserId: "u1").attributes.map.isEmpty, "the app was killed here")
+        await manager.onUserIdChanged("u2")
+        await manager.onUserIdChanged("u1")
+
+        #expect(server.sent.last?["userId"] as? String == "u1")
+        #expect(server.sent.last?["attributes"] == nil)
+        #expect(changes(server.sent.last) == [])
+    }
+
+    @Test("unconfirmed changes are kept for the twenty latest users")
+    func changesOfTwentyUsers() async throws {
+        let manager = manager()
+        for number in 0..<22 {
+            manager.dropPreviousUser("u\(number)")
+            _ = manager.mergeAttributes(["plan": "gold"])
+        }
+        let kept = try JSONSerialization.jsonObject(with: #require(storage.data(forKey: "attribute_changes")))
+        #expect((kept as? [String: Any])?.count == 20)
+        #expect((kept as? [String: Any])?["u21"] != nil)
+        #expect((kept as? [String: Any])?["u0"] == nil)
+    }
+
+    @Test("an attribute the server refused is sent once per launch, not on every screen", arguments: [true, false, nil])
+    func refusedIsSentOnce(confirms: Bool?) async {
+        server.confirms = confirms
+        let manager = manager(reply: ["droppedAttributes": ["plan"]])
+        await manager.onUserIdChanged("u1")
+        await manager.setUserAttributes(["plan": "gold"])
+        let count = server.sent.count
+        await manager.setUserAttributes(["plan": "gold"])
+        #expect(server.sent.count == count)
+        await manager.refresh(force: true)
+        #expect(changes(server.sent.last) == [])
+
+        let relaunched = self.manager(reply: [:], restoredUserId: "u1")
+        await relaunched.setUserAttributes(["plan": "gold"])
+        #expect(changes(server.sent.last) == ["plan set"])
+    }
+
+    @Test("a verified reply without attributeInfo leaves the phone's attributes on top, as in 4.8.0")
+    func verifiedWithoutInfo() async {
+        let manager = manager(reply: ["verified": true, "attributes": ["plan": "gold", "city": "Pune"]])
+        server.confirms = true
+        await manager.onUserIdChanged("u1", userHash: "h")
+        await manager.setUserAttributes(["plan": "silver"])
+
+        #expect(same(manager.resolvedValues, ["plan": "silver", "city": "Pune"]))
+    }
+
+    @Test("a reply to an older request does not replace a newer one, and what changed since is sent again as it is now", arguments: ["a", "b"])
+    func olderReplyIsDropped(carried: String) async {
+        server.confirms = true
+        let manager = manager(reply: ["campaigns": ["old"]])
+        await manager.onUserIdChanged("u1")
+        let (sent, markSent) = AsyncStream.makeStream(of: Void.self)
+        let (released, release) = AsyncStream.makeStream(of: Void.self)
+        server.holdNextReply {
+            markSent.finish()
+            for await _ in released {}
+        }
+        let older = Task { await manager.setUserAttributes(["plan": carried]) }
+        for await _ in sent {}
+        server.respond(with: ["campaigns": ["new"]])
+        await manager.setUserAttributes(["plan": "b"])
+        #expect(server.sent.count == 3)
+        release.finish()
+        await older.value
+        #expect(manager.eligibleCampaigns == ["new"])
+
+        // The server may have received a after b, and then a is what it has now.
+        for _ in 0..<100 where server.sent.count < 4 { try? await Task.sleep(nanoseconds: 10_000_000) }
+        #expect(server.sent.count == (carried == "a" ? 4 : 3))
+        #expect(same(server.sent.last?["attributes"], ["plan": "b"]))
+        let again = server.sent.last?["attributeChanges"] as? [[String: Any]]
+        #expect(again?.first?["value"] as? String == "b")
+    }
+
+    @Test("a late reply from before a logout is ignored, also when the same user is back")
+    func replyFromBeforeLogout() async {
+        let manager = manager()
+        server.confirms = true
+        await manager.onUserIdChanged("u1")
+        let (sent, markSent) = AsyncStream.makeStream(of: Void.self)
+        let (released, release) = AsyncStream.makeStream(of: Void.self)
+        server.holdNextReply {
+            markSent.finish()
+            for await _ in released {}
+        }
+        let older = Task { await manager.setUserAttributes(["plan": "a"]) }
+        for await _ in sent {}
+        await manager.setUserAttributes(["plan": "b"])
+        manager.dropPreviousUser(nil)
+        await manager.onUserIdChanged(nil)
+        manager.dropPreviousUser("u1")
+        await manager.onUserIdChanged("u1")
+
+        release.finish()
+        await older.value
+        await manager.refresh(force: true)
+        #expect(changes(server.sent.last) == [], "the emptied phone must not remove it")
+    }
+
+    @Test("a logout and another login in one tick keep what is set for the new user")
+    func logoutLoginSetInOneTick() async {
+        let manager = manager()
+        await manager.onUserIdChanged("u1")
+        manager.dropPreviousUser(nil)
+        manager.dropPreviousUser("u2")
+        _ = manager.mergeAttributes(["plan": "gold"])
+        await manager.onUserIdChanged(nil)
+        await manager.onUserIdChanged("u2")
+
+        #expect(same(self.manager(restoredUserId: "u2").attributes.map, ["plan": "gold"]))
     }
 
     // dmc-case: dmc.user_context.attributes_merge_fast
@@ -207,11 +615,12 @@ struct DMCUserContextManagerTests {
         await manager.setUserAttributes(["plan": "pro"])
         #expect(manager.eligibleCampaigns == ["c1"])
 
+        manager.dropPreviousUser(nil)
         await manager.onUserIdChanged(nil)
 
         // The anonymous id survives logout, so anything left here would be
         // inherited by whoever logs in next.
-        #expect(manager.attributes.isEmpty)
+        #expect(manager.attributes.map.isEmpty)
         #expect(manager.resolvedAttributes.isEmpty)
         #expect(manager.eligibleCampaigns.isEmpty)
     }
@@ -318,7 +727,7 @@ struct DMCUserContextManagerTests {
             #expect(manager.resolvedAttributes["orders"] == "3")
 
             manager.configure(restoredUserId: "u1")
-            #expect(same(manager.attributes, typed))
+            #expect(same(manager.attributes.map, typed))
         }
 
         // dmc-case: dmc.user_context.typed_attributes_kept_for_rules
@@ -340,7 +749,7 @@ struct DMCUserContextManagerTests {
                 "when": Date(timeIntervalSince1970: 0),
             ])
 
-            #expect(same(manager.attributes, ["ok": "yes"]))
+            #expect(same(manager.attributes.map, ["ok": "yes"]))
             #expect(same(server.sent.last?["attributes"], ["ok": "yes"]))
             let dropped = sink.records.filter { $0.message.contains("dropped") }
             #expect(dropped.count == 4)

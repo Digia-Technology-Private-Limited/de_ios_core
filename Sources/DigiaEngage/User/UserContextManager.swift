@@ -3,9 +3,7 @@ import Foundation
 
 private let log = DigiaLogger("user")
 
-private let attributesKey = "attributes"
 private let contextKey = "context"
-private let sentHashKey = "attributes_sent_hash"
 /// The user the cached context and attributes describe.
 private let ownerKey = "context_owner"
 
@@ -46,7 +44,7 @@ private func userRef(_ userId: String) -> String {
     String(SHA256.hash(data: Data(userId.utf8)).map { String(format: "%02x", $0) }.joined().prefix(16))
 }
 
-private func typedAttributes(_ raw: Any?) -> [String: Any] {
+func typedAttributes(_ raw: Any?) -> [String: Any] {
     guard let map = raw as? [String: Any] else { return [:] }
     return map.compactMapValues(attributeValue)
 }
@@ -66,24 +64,19 @@ struct UserContext {
     var campaigns: [String]
     var attributes: [String: Any]
     var expiresAtMs: Int64
+    /// Where each of `attributes` comes from. Only a server that keeps change times sends it, to a
+    /// verified user, and then `attributes` is everything it knows.
+    var attributeInfo: [String: Any]?
 
     func isExpired(nowMs: Int64) -> Bool { nowMs > expiresAtMs }
 
-    var json: [String: Any] {
-        ["campaigns": campaigns, "attributes": attributes, "expiresAtMs": expiresAtMs]
-    }
-
-    init(campaigns: [String], attributes: [String: Any], expiresAtMs: Int64) {
-        self.campaigns = campaigns
-        self.attributes = attributes
-        self.expiresAtMs = expiresAtMs
-    }
-
+    /// `json` is a `/userContext` reply with `expiresAtMs`, as it is saved.
     init?(json: Any?) {
         guard let map = json as? [String: Any] else { return nil }
         campaigns = (map["campaigns"] as? [Any] ?? []).compactMap { $0 as? String }
         attributes = typedAttributes(map["attributes"])
         expiresAtMs = (map["expiresAtMs"] as? NSNumber)?.int64Value ?? 0
+        attributeInfo = map["attributeInfo"] as? [String: Any]
     }
 }
 
@@ -139,10 +132,21 @@ final class UserContextManager {
     /// Whether this session already reported `userId` as identified without a hash.
     private var missingHashReported = false
 
-    /// The app's accumulated attributes. Calls merge into this rather than
-    /// replacing it: no single call site knows the whole set.
-    private(set) var attributes: [String: Any] = [:]
+    let attributes: UserAttributes
     private var context: UserContext?
+
+    /// Tells whose reply arrives, and in which order they were asked for. User ids are not enough:
+    /// a user who left can be back.
+    struct Ticket { let switches, request: Int }
+    /// How often ``dropPreviousUser(_:)`` emptied the phone.
+    private var switchCount = 0
+    private var requestCount = 0
+    /// The newest request whose reply is applied.
+    private var appliedRequest = 0
+
+    private func outcome(_ ticket: Ticket) -> UserAttributes.Outcome {
+        ticket.switches != switchCount ? .left : ticket.request > appliedRequest ? .newest : .overtaken
+    }
 
     init(
         storage: LocalStorage,
@@ -152,16 +156,12 @@ final class UserContextManager {
         self.storage = storage
         self.networkClient = networkClient
         self.nowMs = nowMs
-        // Read now, not in `configure`, which waits for the campaign download: a call that
-        // sets one attribute before then would otherwise store it as the whole set.
-        attributes = readAttributes()
+        attributes = UserAttributes(storage: storage, nowMs: nowMs, savedOwner: storage.string(forKey: ownerKey))
     }
 
     /// Whatever the backend merged, with any local change the backend has not
     /// seen yet layered on top. Rules compare these typed values.
-    var resolvedValues: [String: Any] {
-        (context?.attributes ?? [:]).merging(attributes) { _, local in local }
-    }
+    var resolvedValues: [String: Any] { attributes.values(over: context) }
 
     /// ``resolvedValues`` as text, for a campaign to interpolate.
     var resolvedAttributes: [String: String] { resolvedValues.mapValues(attributeText) }
@@ -187,34 +187,18 @@ final class UserContextManager {
         announced = false
         userId = restoredUserId
         userHash = restoredUserId == nil ? nil : restoredUserHash
-        if let owner = storage.string(forKey: ownerKey), owner != restoredUserId { clearCache() }
-        if let restoredUserId { storage.set(restoredUserId, forKey: ownerKey) }
-        attributes = readAttributes()
-        context = readContext()
+        attributes.resume(restoredUserId)
+        if let owner = storage.string(forKey: ownerKey), owner != restoredUserId {
+            storage.remove(forKey: contextKey)
+            onContextSettled?()
+        }
+        storage.set(restoredUserId, forKey: ownerKey)
+        context = savedContext
     }
 
-    private func clearCache() {
-        context = nil
-        attributes = [:]
-        clearDisk()
-        onContextSettled?()
-    }
-
-    private func clearDisk() {
-        for key in [contextKey, attributesKey, sentHashKey, ownerKey] { storage.remove(forKey: key) }
-    }
-
-    private func readAttributes() -> [String: Any] {
-        guard let raw = storage.data(forKey: attributesKey),
-              let json = try? JSONSerialization.jsonObject(with: raw) else { return [:] }
-        return typedAttributes(json)
-    }
-
-    private func readContext() -> UserContext? {
-        guard let raw = storage.data(forKey: contextKey),
-              let json = try? JSONSerialization.jsonObject(with: raw) else { return nil }
-        return UserContext(json: json)
-    }
+    private var savedContext: UserContext? { UserContext(json: storage.json(forKey: contextKey)) }
+    /// The last reply. Before `configure` only the disk knows the restored user's.
+    private var lastContext: UserContext? { configured ? context : savedContext }
 
     /// Merges `new` into what we already hold and syncs if anything moved.
     ///
@@ -229,32 +213,29 @@ final class UserContextManager {
     /// The synchronous half of ``setUserAttributes(_:)``: rules read the merged
     /// attributes as soon as this returns. False when nothing was storable.
     func mergeAttributes(_ new: [String: Any]) -> Bool {
-        let typed = typedAttributes(new)
-        for key in new.keys.sorted() where typed[key] == nil {
-            log.w("User attribute \"\(key)\" dropped — \(type(of: new[key] as Any)) is not String, number, Bool or [String]")
-        }
-        guard !typed.isEmpty else { return false }
-        log.i("User attributes set (\(typed.keys.sorted().joined(separator: ", ")))")
-        attributes.merge(typed) { _, new in new }
-        if let data = try? JSONSerialization.data(withJSONObject: attributes) {
-            storage.set(data, forKey: attributesKey)
-        }
-        return true
+        attributes.set(new, reply: lastContext)
+    }
+
+    /// Forgets one attribute here at once, and on the server with the next refresh.
+    func removeAttribute(_ name: String) {
+        attributes.remove(name, reply: lastContext)
     }
 
     /// Drops the cached data of the previous user from memory at once. Call it
     /// before the identity changes, so no rule reads that data for `userId`.
-    /// ``onUserIdChanged(_:userHash:)`` then clears the disk.
     func dropPreviousUser(_ userId: String?) {
+        let last = announced ? announcedUserId : self.userId ?? storage.string(forKey: ownerKey)
         announced = true
         announcedUserId = userId
-        let previous = self.userId ?? storage.string(forKey: ownerKey)
-        if let userId, userId == previous || previous == nil { return }
+        attributes.switchUser(from: last, to: userId)
+        if let userId, userId == last || last == nil { return }
+        switchCount += 1
         // A nil user also discards a fetch still in flight for the previous one.
         self.userId = nil
         userHash = nil
         context = nil
-        attributes = [:]
+        // The owner stays until the switch is done.
+        storage.remove(forKey: contextKey)
     }
 
     /// The user the host app asked for last. A user change still on its way for
@@ -266,10 +247,9 @@ final class UserContextManager {
     /// Called when the host app identifies a user, or clears it.
     func onUserIdChanged(_ userId: String?, userHash: String? = nil) async {
         if announced && announcedUserId != userId {
-            // An overtaken logout is not applied in memory, but the disk must still forget
-            // the user who logged out: the later change may be a login of that same user,
-            // which finds no change to clear.
-            if userId == nil { clearDisk() }
+            // An overtaken logout is not applied, but the user who logged out no longer owns the disk:
+            // it already holds what was set for the later one.
+            if userId == nil { storage.remove(forKey: ownerKey) }
             return
         }
         // Before configure, the stored owner is the only record of the last user.
@@ -280,24 +260,11 @@ final class UserContextManager {
             missingHashReported = false
         }
         let changed = userChanged || userHash != self.userHash
-        // No user in memory means `dropPreviousUser` already emptied it, so what
-        // the attributes hold now was set after the switch: it is the new user's.
-        let keptAttributes = self.userId == nil ? attributes : [:]
         self.userId = userId
         self.userHash = userId == nil ? nil : userHash
-        if userId == nil || (userChanged && previous != nil) {
-            // The context and the attributes describe the previous user. Keeping
-            // either would let the next user inherit their targeting. Attributes
-            // set before the first login stay: they describe the user who logs in.
-            clearCache()
-            if userId != nil, !keptAttributes.isEmpty {
-                attributes = keptAttributes
-                if let data = try? JSONSerialization.data(withJSONObject: attributes) {
-                    storage.set(data, forKey: attributesKey)
-                }
-            }
-        }
-        guard let userId else { return }
+        // ``dropPreviousUser(_:)`` has emptied the context.
+        if userId == nil || (userChanged && previous != nil) { onContextSettled?() }
+        guard let userId else { return storage.remove(forKey: ownerKey) }
         if (userHash ?? "").isEmpty, !missingHashReported {
             missingHashReported = true
             log.d(
@@ -309,15 +276,6 @@ final class UserContextManager {
         }
         storage.set(userId, forKey: ownerKey)
         await refresh(force: changed)
-    }
-
-    /// A stable fingerprint of what we last sent. Sorted, so a reordered map
-    /// is not mistaken for a change.
-    private func fingerprint(_ attributes: [String: Any]) -> String {
-        attributes.keys.sorted().map { key in
-            let data = try? JSONSerialization.data(withJSONObject: attributes[key] as Any, options: .fragmentsAllowed)
-            return "\(key)=\(data.flatMap { String(data: $0, encoding: .utf8) } ?? "")"
-        }.joined(separator: "|")
     }
 
     /// Fetches the context, skipping the call when there is nothing to learn:
@@ -337,22 +295,16 @@ final class UserContextManager {
     }
 
     private func refreshNow(force: Bool, holdsCampaigns: Bool) async {
-        guard configured, let userId, let url = URL(string: DigiaEndpoints.userContext) else { return }
-
-        let hash = fingerprint(attributes)
-        let attributesChanged = hash != storage.string(forKey: sentHashKey)
-        let contextUsable = context.map { !$0.isExpired(nowMs: nowMs()) } ?? false
-        if !force && !attributesChanged && contextUsable { return }
-
-        var body: [String: Any] = ["userId": userId]
-        // The whole accumulated map, not a delta: a failed send is corrected by
-        // the next one rather than leaving a key permanently missing. An empty map means
-        // the app has not set any here, not that the user has none, so it is not sent.
-        if (attributesChanged || force) && !attributes.isEmpty { body["attributes"] = attributes }
-        if let userHash { body["userHash"] = userHash }
+        guard configured, let userId, let url = URL(string: DigiaEndpoints.userContext),
+              let batch = attributes.prepare(force: force, always: needsRefresh) else { return }
+        var body = batch.fields
+        body["userId"] = userId
+        body["userHash"] = userHash
 
         let fetchEnded = holdsCampaigns ? onFetchStarted?() : nil
         defer { fetchEnded?() }
+        requestCount += 1
+        let ticket = Ticket(switches: switchCount, request: requestCount)
         do {
             let request = NetworkRequest(
                 url: url,
@@ -363,9 +315,11 @@ final class UserContextManager {
                 readTimeout: 10
             )
             let response = try await networkClient.execute(request: request)
-
-            // The user changed while the request was out: this answer is not theirs.
-            guard self.userId == userId else { return }
+            let payload = response.statusCode == 200 ? Self.payload(of: response.body) : nil
+            let outcome = outcome(ticket)
+            attributes.settle(batch, reply: payload, outcome: outcome)
+            if outcome == .overtaken { Task { await refreshNow(force: false, holdsCampaigns: false) } }
+            guard outcome == .newest else { return }
 
             guard response.statusCode == 200 else {
                 log.w(
@@ -376,7 +330,7 @@ final class UserContextManager {
                 )
                 return
             }
-            guard let payload = Self.payload(of: response.body) else {
+            guard var payload else {
                 // Valid JSON that is not an object is ignored, as on Flutter; a body that does not
                 // parse at all is a failed fetch, and the cached copy stays.
                 if Self.isMalformedJSON(response.body) {
@@ -391,12 +345,6 @@ final class UserContextManager {
                 return
             }
 
-            let dropped = (payload["droppedAttributes"] as? [Any] ?? []).compactMap { $0 as? String }
-            if !dropped.isEmpty {
-                // A warning: a silently missing variable renders as its fallback
-                // and looks like nothing is wrong.
-                log.w("User attributes rejected by the server: \(dropped.joined(separator: ", "))")
-            }
             if userHash != nil, ruleIsBool(payload["verified"]), payload["verified"] as? Bool == false, !unverifiedReported {
                 unverifiedReported = true
                 log.d(
@@ -406,19 +354,12 @@ final class UserContextManager {
                     extras: ["cause": "server_unverified", "user_ref": userRef(userId)]
                 )
             }
-            let ttl = Self.expirySeconds(payload["expiresInSeconds"])
-            let fresh = UserContext(
-                campaigns: (payload["campaigns"] as? [Any] ?? []).compactMap { $0 as? String },
-                attributes: typedAttributes(payload["attributes"]),
-                expiresAtMs: nowMs() + ttl * 1000
-            )
-            context = fresh
-            defer { onContextSettled?() }
-            log.d("User context ready (campaigns=\(fresh.campaigns.count), attributes=\(fresh.attributes.count))")
-            if let data = try? JSONSerialization.data(withJSONObject: fresh.json) {
-                storage.set(data, forKey: contextKey)
-            }
-            storage.set(hash, forKey: sentHashKey)
+            payload["expiresAtMs"] = nowMs() + Self.expirySeconds(payload["expiresInSeconds"]) * 1000
+            context = UserContext(json: payload)
+            appliedRequest = ticket.request
+            log.d("User context ready (campaigns=\(context?.campaigns.count ?? 0), attributes=\(context?.attributes.count ?? 0))")
+            storage.set(json: payload, forKey: contextKey)
+            onContextSettled?()
         } catch {
             // The cached copy is kept: an expired context on a dead network is
             // better than none.
