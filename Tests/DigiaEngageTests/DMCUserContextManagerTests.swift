@@ -144,6 +144,17 @@ struct DMCUserContextManagerTests {
         #expect(same(server.sent.last?["attributes"], ["plan": "pro", "cart": "3"]))
     }
 
+    @Test("an attribute set before configure is added to the stored ones")
+    func mergeBeforeConfigureKeepsStored() async {
+        _ = manager(restoredUserId: "u1").mergeAttributes(["city": "Pune"])
+
+        let relaunched = UserContextManager(storage: storage, networkClient: server)
+        _ = relaunched.mergeAttributes(["plan": "gold"])
+        relaunched.configure(restoredUserId: "u1")
+
+        #expect(same(relaunched.attributes, ["city": "Pune", "plan": "gold"]))
+    }
+
     // dmc-case: dmc.user_context.attributes_merge_fast
     @Test("sends the whole map, not a delta, so a failed send self-heals")
     func sendsWholeMap() async {

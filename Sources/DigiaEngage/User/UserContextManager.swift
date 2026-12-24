@@ -152,6 +152,9 @@ final class UserContextManager {
         self.storage = storage
         self.networkClient = networkClient
         self.nowMs = nowMs
+        // Read now, not in `configure`, which waits for the campaign download: a call that
+        // sets one attribute before then would otherwise store it as the whole set.
+        attributes = readAttributes()
     }
 
     /// Whatever the backend merged, with any local change the backend has not
