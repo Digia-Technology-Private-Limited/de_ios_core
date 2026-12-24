@@ -884,7 +884,6 @@ struct CanvasStoryViewer: View {
             onPageShown: { report(.storyPageViewed(index: $0, total: total)) },
             tapLayout: .halves,
             navigationEnabled: showsOverlays,
-            reportsCompletionOnLoop: true,
             dismissesOnDisappear: false,
             playbackAllowed: playbackAllowed
         )) { context in

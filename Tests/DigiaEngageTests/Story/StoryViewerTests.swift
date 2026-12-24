@@ -28,12 +28,12 @@ struct StoryViewerTests {
     }
 
     private func session(
-        _ stories: [StoryItemConfig], restart: Bool = false, completionOnLoop: Bool = true,
+        _ stories: [StoryItemConfig], restart: Bool = false,
         reporter: RecordingReporter = RecordingReporter(), onDismiss: @escaping @MainActor () -> Void = {}
     ) -> StoryViewerSession {
         StoryViewerSession(
             stories: stories, startIndex: 0, restartOnCompleted: restart,
-            reportsCompletionOnLoop: completionOnLoop, startMuted: false, reporter: reporter,
+            startMuted: false, reporter: reporter,
             now: 0, onDismiss: onDismiss)
     }
 
@@ -199,26 +199,23 @@ struct StoryViewerTests {
 
     // Guards `loopToFirstPage`'s `replayedIndex = 0` in `StoryViewerSession` (V8-02): tapping on
     // from page 0 left it mid-play, and the loop's wrap back to it starts it from the top, as on
-    // `main`, on the canvas/floater loop and the inline one alike.
+    // `main`.
     @Test("the loop's wrap starts the first page from 0 even though a tap left it mid-play")
     func wrapRestartsTheFirstPageAtZero() {
-        for completionOnLoop in [true, false] {
-            let session = session(
-                [Self.video(), Self.video()], restart: true, completionOnLoop: completionOnLoop)
-            session.advance(now: 1)
-            #expect(session.currentIndex == 1)
-            session.advance(now: 2)
+        let session = session([Self.video(), Self.video()], restart: true)
+        session.advance(now: 1)
+        #expect(session.currentIndex == 1)
+        session.advance(now: 2)
 
-            #expect(session.currentIndex == 0)
-            #expect(session.startMs(for: 0) == 0, "completionOnLoop \(completionOnLoop)")
-        }
+        #expect(session.currentIndex == 0)
+        #expect(session.startMs(for: 0) == 0)
     }
 
     // Guards `replayedIndex = next` and `replayTick &+= 1` in `showPage`'s same-page branch
     // (Z8-02): a one-page story that restarts remounts its page and starts it from 0.
     @Test("a one-page story that restarts remounts its page and plays it from 0")
     func onePageRestartReplays() {
-        let session = session([Self.video()], restart: true, completionOnLoop: false)
+        let session = session([Self.video()], restart: true)
         let tick = session.replayTick
 
         session.advance(now: 1)
@@ -244,20 +241,14 @@ struct StoryViewerTests {
 
     // MARK: What the session reports
 
-    // Guards `restartOnCompleted, !reportsCompletionOnLoop` in `StoryViewerSession.advance` (inline
-    // loops without reporting, as on `main`) and the `isCompleted` guard (canvas reports once).
-    @Test("a looping story reports completion once on canvas and never on inline, as on main")
+    // Guards `if !isCompleted` in `StoryViewerSession.advance`.
+    @Test("a looping story reports completion once per showing")
     func loopCompletion() {
-        let canvas = RecordingReporter()
-        let canvasSession = session([Self.image(), Self.image()], restart: true, reporter: canvas)
-        for _ in 0..<6 { canvasSession.advance(now: 1) }
-        #expect(canvas.completed == [2])
-        #expect(canvasSession.currentIndex == 0)
-
-        let inline = RecordingReporter()
-        let inlineSession = session([Self.image(), Self.image()], restart: true, completionOnLoop: false, reporter: inline)
-        for _ in 0..<6 { inlineSession.advance(now: 1) }
-        #expect(inline.completed.isEmpty)
+        let reporter = RecordingReporter()
+        let looping = session([Self.image(), Self.image()], restart: true, reporter: reporter)
+        for _ in 0..<6 { looping.advance(now: 1) }
+        #expect(reporter.completed == [2])
+        #expect(looping.currentIndex == 0)
     }
 
     // Guards `if !isCompleted { reporter.onDismissed(...) }` in `reportDismissalIfOpen`.
