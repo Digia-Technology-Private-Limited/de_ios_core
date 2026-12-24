@@ -104,8 +104,6 @@ final class EngageEventEmitter {
     /// `cepCampaignId`s that have already fired a Digia first-render impression.
     private var digiaImpressed: Set<String> = []
 
-    /// `cepCampaignId`s that have already fired a Digia first-engagement click.
-    private var digiaClicked: Set<String> = []
     private var timerImpressedStateByCampaign: [String: String] = [:]
 
     init(
@@ -179,25 +177,15 @@ final class EngageEventEmitter {
         toCep(.clicked(elementID: elementId), payload: payload)
     }
 
-    /// Records `event` (an experience-level "Clicked") to Digia the first time the
-    /// user engages with this campaign, deduped by `cepCampaignId`. Used for inline
-    /// widgets where the first item tap is the campaign's engagement signal.
-    func digiaExperienceClickedOnce(payload: CEPTriggerPayload, event: EngageAnalyticsEvent) {
-        guard digiaClicked.insert(payload.cepCampaignId).inserted else { return }
-        toDigia(event, payload: payload)
-    }
-
-    /// Forgets the impression + first-click marks so a later re-trigger re-arms both.
+    /// Forgets the impression mark so a later re-trigger re-arms it.
     func resetImpression(_ cepCampaignId: String) {
         digiaImpressed.remove(cepCampaignId)
-        digiaClicked.remove(cepCampaignId)
         timerImpressedStateByCampaign.removeValue(forKey: cepCampaignId)
     }
 
-    /// Forgets every impression + first-click mark.
+    /// Forgets every impression mark.
     func clearImpressions() {
         digiaImpressed.removeAll()
-        digiaClicked.removeAll()
         timerImpressedStateByCampaign.removeAll()
     }
 }
