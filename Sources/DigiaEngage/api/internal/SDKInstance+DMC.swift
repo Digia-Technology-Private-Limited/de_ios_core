@@ -250,8 +250,14 @@ extension SDKInstance {
         refreshContext: Bool = true
     ) {
         let identity = services.identityManager
-        let trimmed = userId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        var trimmed = userId?.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed?.isEmpty == true { return }
+        if let id = trimmed, !IdentityManager.isUsable(id) {
+            // Every request carries the ID, so this one would make them all fail. Keeping the
+            // previous user would credit their actions to someone else.
+            log.e("setUserId() refused — the ID is longer than 1024 bytes or has control characters; the user is signed out")
+            trimmed = nil
+        }
         services.userContextManager.dropPreviousUser(trimmed)
         if trimmed != identity.userId { clearDigiaInlineContent() }
         if let trimmed {
