@@ -449,7 +449,8 @@ private struct FloaterStorySessionView: View {
                     itemIndex: step.index + 1,
                     ctaLabel: request.label,
                     actionType: action?.analyticsType,
-                    actionUrl: action?.analyticsURL
+                    actionUrl: action?.analyticsURL,
+                    isPrimary: request.isPrimary
                 )
             } else {
                 SDKInstance.shared.floaterStoryReporter.reportFloaterStoryClicked(

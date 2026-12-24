@@ -194,27 +194,35 @@ final class DecisionEngine {
             }
         }
         try routeInlineWinners(decision.inlineWinners, signal: signal)
-        try routeWinner(decision, signal: signal)
+        try routeWinner(([decision.winner].compactMap { $0 } + decision.heldBack)[...], signal: signal)
         // After the winner: a wait that already ended, as for a held signal,
         // fires at once and must not take the surface ahead of it.
         startRuleWaits(decision.waiting, signal: signal, ageMs: ageMs)
     }
 
-    private func routeWinner(_ decision: RuleDecision, signal: RuleSignal) throws {
-        guard let winner = decision.winner, let winnerRule = decision.winnerRule else { return }
-        for campaign in [winner] + decision.heldBack {
+    /// Routes `campaign`. True when it was dropped for a broken setup, so the next one gets its turn.
+    private func routeFindsBroken(_ campaign: CampaignModel, signal: RuleSignal) throws -> Bool {
+        guard case .dropped(let reason, _, _, _, _) = try route(campaign, signal.name, signal) else { return false }
+        return reason == .invalidConfig
+    }
+
+    private func routeWinner(_ contenders: ArraySlice<CampaignModel>, signal: RuleSignal) throws {
+        guard let winner = contenders.first else { return }
+        for campaign in contenders {
             reportDefaultedPriority(campaign)
         }
-        for loser in decision.heldBack {
+        let heldBack = contenders.dropFirst()
+        if try routeFindsBroken(winner, signal: signal) { return try routeWinner(heldBack, signal: signal) }
+        for loser in heldBack {
             let loserPriority = loser.rule?.priority
             let why =
-                loserPriority == winnerRule.priority
+                loserPriority == winner.rule?.priority
                 ? "wins the tie by campaign key"
                 : "has a higher priority"
             let priorityText = formatPriority(loserPriority)
             log.d(
                 "Not shown — \(winner.campaignKey) \(why) "
-                    + "(priority \(formatPriority(winnerRule.priority)) vs \(priorityText))",
+                    + "(priority \(formatPriority(winner.rule?.priority)) vs \(priorityText))",
                 campaign: loser.campaignKey,
                 stage: .gating,
                 reason: TimelineReason.lowerPriority,
@@ -225,14 +233,15 @@ final class DecisionEngine {
                 ]
             )
         }
-        _ = try route(winner, signal.name, signal)
     }
 
     /// Routes each slot's winner as its own presentation, at once: an inline
     /// campaign's wait is ignored. A winner already in its slot is skipped, so a
     /// frequent trigger neither drops it `surface_busy` nor replaces it.
     private func routeInlineWinners(_ winners: [SlotWinner], signal: RuleSignal) throws {
-        for slotWinner in winners {
+        var pending = winners
+        while !pending.isEmpty {
+            let slotWinner = pending.removeFirst()
             let campaign = slotWinner.campaign
             let inSlot = facts.slotCampaignKey(slotWinner.slot) == campaign.campaignKey
             if inSlot {
@@ -245,6 +254,13 @@ final class DecisionEngine {
                 for candidate in [campaign] + slotWinner.heldBack {
                     reportDefaultedPriority(candidate)
                 }
+            }
+            if !inSlot, try routeFindsBroken(campaign, signal: signal) {
+                if let next = slotWinner.heldBack.first {
+                    pending.append(SlotWinner(
+                        slot: slotWinner.slot, campaign: next, heldBack: Array(slotWinner.heldBack.dropFirst())))
+                }
+                continue
             }
             // The others lose to this winner whether or not it routes again.
             for loser in slotWinner.heldBack {
@@ -265,8 +281,6 @@ final class DecisionEngine {
                     "Wait ignored — an inline campaign shows at once",
                     campaign: campaign.campaignKey)
             }
-            guard !inSlot else { continue }
-            _ = try route(campaign, signal.name, signal)
         }
     }
 

@@ -41,9 +41,6 @@ final class StoryViewerSession: ObservableObject {
     /// The rail's key when a playing card was tapped, else nil.
     let handoffKey: String?
     let restartOnCompleted: Bool
-    /// Canvas and floater report `Completed` once per showing and then loop; inline loops without
-    /// reporting it, as on `main` (its funnel never counted a loop as a completion).
-    let reportsCompletionOnLoop: Bool
     let reporter: StoryViewerReporter
     /// Closes the host (dialog, window, hero); the session reports first.
     let onDismiss: @MainActor () -> Void
@@ -81,7 +78,6 @@ final class StoryViewerSession: ObservableObject {
         startIndex: Int,
         handoffKey: String? = nil,
         restartOnCompleted: Bool,
-        reportsCompletionOnLoop: Bool,
         startMuted: Bool,
         reporter: StoryViewerReporter,
         now: TimeInterval = StoryPageTimer.clock,
@@ -93,7 +89,6 @@ final class StoryViewerSession: ObservableObject {
         self.startIndex = clamped
         self.handoffKey = handoffKey
         self.restartOnCompleted = restartOnCompleted
-        self.reportsCompletionOnLoop = reportsCompletionOnLoop
         self.reporter = reporter
         self.onDismiss = onDismiss
         self.openedAt = now
@@ -184,10 +179,6 @@ final class StoryViewerSession: ObservableObject {
         }
         if currentIndex < stories.count - 1 {
             showPage(index: currentIndex + 1)
-            return
-        }
-        if restartOnCompleted, !reportsCompletionOnLoop {
-            loopToFirstPage()
             return
         }
         // Reaching the end is the completion: at most once per showing.
@@ -427,7 +418,6 @@ struct StoryViewerEntry {
     var tapLayout: StoryTapLayout = .halves
     /// False while the host animates the viewer (the floater's hero): no taps, no holds.
     var navigationEnabled = true
-    var reportsCompletionOnLoop = true
     /// Whether the viewer going away before the end reports a dismissal (inline, torn down by its
     /// host from anywhere). Canvas and floater report only from their own close, as on `main`.
     var dismissesOnDisappear = false
@@ -480,7 +470,6 @@ struct StoryViewer<Chrome: View>: View {
             startIndex: entry.startIndex,
             handoffKey: entry.handover?.key,
             restartOnCompleted: entry.restartOnCompleted,
-            reportsCompletionOnLoop: entry.reportsCompletionOnLoop,
             startMuted: entry.startMuted,
             reporter: entry.reporter,
             onDismiss: entry.onDismiss

@@ -217,7 +217,7 @@ struct SurveyCanvasModelTests {
         ] }
         """), fallbackDesignWidth: 360)
         let button = try #require(document.managedHosts.first?.button)
-        guard case .button(_, _, _, _, _, _, _, _, let actions, _) = button else {
+        guard case .button(_, _, _, _, _, _, _, _, let actions, _, _) = button else {
             Issue.record("not a button: \(button)")
             return
         }

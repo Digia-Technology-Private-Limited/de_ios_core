@@ -203,7 +203,7 @@ enum CampaignCanvasWidget: Equatable, Sendable {
         cornerRadius: CampaignCanvasCornerRadius, style: CampaignCanvasButtonStyle,
         shadow: CampaignCanvasShadow?,
         isPrimary: Bool, isDestructive: Bool, applyDestructiveStyling: Bool,
-        actions: [EngageAction], confirm: CampaignCanvasConfirmDialog
+        actions: [EngageAction], confirm: CampaignCanvasConfirmDialog, isDecline: Bool = false
     )
     case progress(
         box: CampaignCanvasBox, valueMode: CampaignCanvasProgressValueMode,
@@ -286,7 +286,7 @@ enum CampaignCanvasWidget: Equatable, Sendable {
     var box: CampaignCanvasBox {
         switch self {
         case .text(let box, _, _), .image(let box, _, _, _, _, _, _),
-             .button(let box, _, _, _, _, _, _, _, _, _),
+             .button(let box, _, _, _, _, _, _, _, _, _, _),
              .progress(let box, _, _, _, _, _, _, _, _, _),
              .lottie(let box, _, _, _, _), .video(let box, _, _, _, _, _, _, _),
              .divider(let box, _, _, _, _, _, _),
@@ -305,9 +305,9 @@ enum CampaignCanvasWidget: Equatable, Sendable {
 struct CampaignCanvasRect: Equatable { let x: CGFloat; let y: CGFloat; let width: CGFloat; let height: CGFloat }
 enum CampaignCanvasChild: Equatable, Identifiable, Sendable {
     case widget(id: String, rect: CampaignCanvasRect, widget: CampaignCanvasWidget)
-    case tapRegion(id: String, rect: CampaignCanvasRect, actions: [EngageAction], isPrimary: Bool = false)
-    var id: String { switch self { case .widget(let id, _, _), .tapRegion(let id, _, _, _): id } }
-    var rect: CampaignCanvasRect { switch self { case .widget(_, let rect, _), .tapRegion(_, let rect, _, _): rect } }
+    case tapRegion(id: String, rect: CampaignCanvasRect, actions: [EngageAction], isPrimary: Bool = false, isDecline: Bool = false)
+    var id: String { switch self { case .widget(let id, _, _), .tapRegion(let id, _, _, _, _): id } }
+    var rect: CampaignCanvasRect { switch self { case .widget(_, let rect, _), .tapRegion(_, let rect, _, _, _): rect } }
     var clipsToAuthoredRect: Bool {
         guard case .widget(_, _, let widget) = self else { return true }
         if case .container = widget { return false }
@@ -316,7 +316,7 @@ enum CampaignCanvasChild: Equatable, Identifiable, Sendable {
         if widget.box.shadow != nil { return false }
         // Glyph ink, shadows and underlines overhang the authored rect; the stage clips overflow.
         if case .text = widget { return false }
-        if case .button(_, _, _, _, let shadow, _, _, _, _, _) = widget { return shadow == nil }
+        if case .button(_, _, _, _, let shadow, _, _, _, _, _, _) = widget { return shadow == nil }
         return true
     }
     var isHitTestable: Bool {
@@ -332,7 +332,7 @@ enum CampaignCanvasChild: Equatable, Identifiable, Sendable {
         case .widget(_, _, .timer): false
         case .widget(_, _, .text(_, let block, _)):
             block.spans.contains { !$0.actions.isEmpty }
-        case .widget(_, _, .button(_, let label, _, _, _, _, _, _, let actions, _)):
+        case .widget(_, _, .button(_, let label, _, _, _, _, _, _, let actions, _, _)):
             !actions.isEmpty || label.spans.contains { !$0.actions.isEmpty }
         case .widget(_, _, .video(_, _, _, _, _, let showControls, _, _)):
             showControls
@@ -349,6 +349,8 @@ struct CampaignCanvas: Equatable, Sendable {
 struct CampaignCanvasActionRequest: Equatable {
     let actions: [EngageAction]; let elementId: String
     var label: String? = nil; var isPrimary = false
+    /// The author's "no": this tap never completes a guide.
+    var isDecline = false
     /// The slide or page this came from, when it came from inside one.
     ///
     /// `nil` for an element on the card itself. A host reads it to tell "the card was clicked" from
