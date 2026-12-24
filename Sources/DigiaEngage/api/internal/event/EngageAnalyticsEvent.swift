@@ -497,6 +497,13 @@ enum InlineCanvasEvent {
             ])
         }
     }
+
+    /// A countdown card changed state after its `Viewed`; the same details under a step name.
+    struct StepViewed: EngageAnalyticsEvent {
+        let viewed: EngageAnalyticsEvent
+        var eventName: String { "Digia Step Viewed" }
+        var properties: [String: Any] { viewed.properties }
+    }
 }
 
 enum BannerEvent {

@@ -151,8 +151,11 @@ final class EngageEventEmitter {
         timerImpressedStateByCampaign[payload.cepCampaignId] = stateID
         if digiaImpressed.insert(payload.cepCampaignId).inserted {
             toCep(.impressed, payload: payload)
+            toDigia(event, payload: payload)
+        } else {
+            // One showing is one view; a later state is a step of it.
+            toDigia(InlineCanvasEvent.StepViewed(viewed: event), payload: payload)
         }
-        toDigia(event, payload: payload)
     }
 
     /// Whether this campaign has recorded its first-render impression — the
