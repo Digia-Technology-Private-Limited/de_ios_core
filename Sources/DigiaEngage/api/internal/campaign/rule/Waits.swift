@@ -12,6 +12,15 @@ enum MonotonicClock {
     static func nowSeconds() -> TimeInterval {
         TimeInterval(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1_000_000_000
     }
+
+    /// Test-only: replaces the wait of ``sleep(ms:)``. Always nil in a shipped app.
+    nonisolated(unsafe) static var sleepForTesting: (@Sendable (UInt64) async throws -> Void)?
+
+    /// Ends early when the task is cancelled.
+    static func sleep(ms: Int) async {
+        let sleep = sleepForTesting ?? { try await Task.sleep(nanoseconds: $0) }
+        try? await sleep(UInt64(ms) * 1_000_000)
+    }
 }
 
 /// Why a pending wait ended without its campaign being shown.
