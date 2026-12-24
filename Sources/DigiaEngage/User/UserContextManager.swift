@@ -346,8 +346,9 @@ final class UserContextManager {
 
         var body: [String: Any] = ["userId": userId]
         // The whole accumulated map, not a delta: a failed send is corrected by
-        // the next one rather than leaving a key permanently missing.
-        if attributesChanged || force { body["attributes"] = attributes }
+        // the next one rather than leaving a key permanently missing. An empty map means
+        // the app has not set any here, not that the user has none, so it is not sent.
+        if (attributesChanged || force) && !attributes.isEmpty { body["attributes"] = attributes }
         if let userHash { body["userHash"] = userHash }
 
         let fetchEnded = holdsCampaigns ? onFetchStarted?() : nil
