@@ -20,6 +20,12 @@ protocol DecisionFacts: AnyObject {
     func slotCampaignKey(_ slot: String) -> String?
     /// The audience state, for the `not_in_audience` log.
     var audienceContext: String { get }
+    /// Whether the campaign's eligibility is being evaluated again.
+    func awaitsEvaluation(_ campaign: CampaignModel) -> Bool
+}
+
+extension DecisionFacts {
+    func awaitsEvaluation(_ campaign: CampaignModel) -> Bool { false }
 }
 
 /// Shows a campaign the SDK fired itself; `firedBy` names the cause in logs.
@@ -70,6 +76,14 @@ final class DecisionEngine {
         gate.open()
         return gate
     }()
+
+    /// The longest a trigger waits for an eligibility evaluation, from the trigger.
+    static let maxEvaluationWaitMs = 800
+
+    /// Triggers that wait for one, and the campaigns that wait. The rest were decided at once.
+    private typealias HeldTrigger = (id: Int, signal: RuleSignal, atMs: Int, campaignKeys: Set<String>)
+    private var evaluationHeld: [HeldTrigger] = []
+    private var evaluationHoldId = 0
 
     /// Reports each unusable rule once per session, not on every signal.
     private var reportedRuleFailures: Set<String> = []
@@ -125,6 +139,7 @@ final class DecisionEngine {
     /// Loading failed or the SDK was reset: drops what was held and holds again.
     func close() {
         gate.close()
+        evaluationHeld = []
         contextGate.dropHeld()
         contextGate.open()
     }
@@ -164,14 +179,47 @@ final class DecisionEngine {
             if candidates.contains(where: \.audienceGated) { contextGate.send(signal) }
             candidates = candidates.filter { !$0.audienceGated }
         }
-        try decide(signal, ageMs: ageMs, candidates: candidates)
+        try decideOrWait(signal, ageMs: ageMs, candidates: candidates)
     }
 
     /// A signal held for the user context, now that it is here: decides the
     /// gated campaigns only. The others were decided when it arrived.
     private func evaluateGated(_ signal: RuleSignal, ageMs: Int) throws {
         guard facts.ready, gate.isOpen else { return }
-        try decide(signal, ageMs: ageMs, candidates: facts.listeningTo(signal).filter(\.audienceGated))
+        try decideOrWait(signal, ageMs: ageMs, candidates: facts.listeningTo(signal).filter(\.audienceGated))
+    }
+
+    /// Decides `candidates` now, except those whose eligibility is being evaluated again.
+    private func decideOrWait(_ signal: RuleSignal, ageMs: Int, candidates: [CampaignModel]) throws {
+        let waiting = ageMs < Self.maxEvaluationWaitMs
+            ? Set(candidates.filter(facts.awaitsEvaluation).map(\.campaignKey)) : []
+        if !waiting.isEmpty {
+            evaluationHoldId += 1
+            let id = evaluationHoldId
+            evaluationHeld.append((id, signal, nowMs() - ageMs, waiting))
+            Task { [weak self] in
+                await MonotonicClock.sleep(ms: Self.maxEvaluationWaitMs - ageMs)
+                self?.decideHeld { $0.id == id }
+            }
+        }
+        try decide(signal, ageMs: ageMs, candidates: candidates.filter { !waiting.contains($0.campaignKey) })
+    }
+
+    /// An evaluation ended, good or bad: decides every trigger that waits.
+    func evaluationEnded() { decideHeld { _ in true } }
+
+    private func decideHeld(where isDue: (HeldTrigger) -> Bool) {
+        let due = evaluationHeld.filter(isDue)
+        evaluationHeld.removeAll(where: isDue)
+        for held in due {
+            do {
+                try decide(
+                    held.signal, ageMs: nowMs() - held.atMs,
+                    candidates: facts.listeningTo(held.signal).filter { held.campaignKeys.contains($0.campaignKey) })
+            } catch {
+                log.e("Signal dropped — rule handling threw", error: error)
+            }
+        }
     }
 
     private func decide(_ signal: RuleSignal, ageMs: Int, candidates: [CampaignModel]) throws {
@@ -355,6 +403,7 @@ final class DecisionEngine {
         reportedDefaultPriority.removeAll()
         gate.dropHeldExcept { if case .appOpened = $0 { true } else { false } }
         contextGate.dropHeld()
+        evaluationHeld = []
         for pending in waits.cancelAll() {
             logWaitCancelled(pending, cause: .sessionEnded)
         }

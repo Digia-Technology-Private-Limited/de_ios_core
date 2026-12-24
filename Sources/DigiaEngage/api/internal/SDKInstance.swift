@@ -703,6 +703,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         self.services = services
         services.userContextManager.onContextSettled = { SplashController.shared.requestSelection() }
         let eligibility = services.userContextManager.eligibility
+        eligibility.onEvaluationEnded = { [weak self] in self?.engine.evaluationEnded() }
         eligibility.serverNowMs = { [weak self] in self?.currentTimeAnchor?.nowMs() }
         services.analyticsService?.onQueued = { [weak eligibility] in
             eligibility?.record($0, occurredAt: $1, isAppEvent: false)

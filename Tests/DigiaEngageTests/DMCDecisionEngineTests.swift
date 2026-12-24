@@ -25,6 +25,9 @@ private final class Facts: DecisionFacts {
     var device: [String: Any] = [:]
     var currentScreen = ""
     var slots: [String: String] = [:]
+    /// Campaigns whose eligibility is being evaluated again.
+    var evaluating: Set<String> = []
+    func awaitsEvaluation(_ campaign: CampaignModel) -> Bool { evaluating.contains(campaign.campaignKey) }
 
     /// Campaigns whose frequency check blocks them.
     var capped2: Set<String> = []
@@ -352,6 +355,20 @@ struct DMCDecisionEngineTests {
         #expect(gating("hero_low", TimelineReason.lowerPriority).first?.extras == [
             "verdict": "eligible", "outcome": "held_back", "lost_to": "hero_high",
         ])
+    }
+
+    @Test("only a campaign being evaluated waits, the others are decided at once")
+    func waitsForEvaluation() {
+        defer { finish() }
+        facts.add(Self.campaign("gated", priority: 900, gated: true))
+        facts.add(Self.campaign("open", priority: 100))
+        facts.evaluating = ["gated"]
+        engine.ready()
+
+        engine.send(.event("cart_landed", [:]))
+        #expect(routedKeys == ["open"])
+        engine.evaluationEnded()
+        #expect(routedKeys == ["open", "gated"])
     }
 
     @Test("a campaign with a broken setup gives its turn to the next one, a busy surface does not")

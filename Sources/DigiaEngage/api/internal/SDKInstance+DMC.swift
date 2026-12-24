@@ -43,6 +43,10 @@ private final class EngineFacts: DecisionFacts {
         sdk.inlineController.getCampaign(slot)?.campaignKey
     }
 
+    func awaitsEvaluation(_ campaign: CampaignModel) -> Bool {
+        campaign.audienceGated && sdk.services?.userContextManager.eligibility.awaits(campaign.campaignKey) == true
+    }
+
     var audienceContext: String { sdk.services?.userContextManager.contextState ?? "missing" }
 }
 
