@@ -159,6 +159,22 @@ extension DigiaEngageTests {
             #expect(dismissed?.props["dwell_ms"] != nil)
         }
 
+        // MARK: - Decline
+
+        @Test("a decline on the last step closes the guide without completing it")
+        func declineNeverCompletes() async throws {
+            let sdk = try await makeSdk([guideJson("g")])
+            let guide = deliver(sdk, "g", "cep-1")
+            sdk.guideOrchestrator.reportGuideShown()
+
+            sdk.guideOrchestrator.reportGuideStepClicked(
+                actionType: "dismiss", actionUrl: nil, ctaLabel: "No", isDecline: true)
+            sdk.guideOrchestrator.dismissGuide()
+
+            #expect(guide.outcome == .dismissed(reason: .userClose, completed: false))
+            #expect(try await !digiaEvents(sdk).contains { $0.name == "Digia Experience Completed" })
+        }
+
         // MARK: - SR97 R3-07
 
         @Test("tearing down a nudge leaves an inline slot that shares its CEP id")

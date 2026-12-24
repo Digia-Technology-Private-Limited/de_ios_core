@@ -695,7 +695,7 @@ private extension CampaignCanvasChild {
         switch self {
         case .widget(let id, _, let widget):
             return .widget(id: id, rect: rect, widget: widget)
-        case .tapRegion(let id, _, let actions, let isPrimary):
+        case .tapRegion(let id, _, let actions, let isPrimary, _):
             return .tapRegion(id: id, rect: rect, actions: actions, isPrimary: isPrimary)
         }
     }
@@ -1064,7 +1064,8 @@ extension CampaignCanvasWidget {
                 let isDestructive,
                 let applyDestructiveStyling,
                 _,
-                let confirm
+                let confirm,
+                _
             ) = self
         else { return self }
         return .button(

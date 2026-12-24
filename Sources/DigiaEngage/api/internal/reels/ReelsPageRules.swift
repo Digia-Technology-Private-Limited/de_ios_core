@@ -63,7 +63,7 @@ func chromeProvidesClose(_ chrome: CampaignCanvas?) -> Bool {
         guard case let .widget(_, _, widget) = child else { return false }
         switch widget {
         case let .storyClose(_, visible, _, _): return visible
-        case let .button(_, _, _, _, _, _, _, _, actions, _): return actions.contains(.dismiss)
+        case let .button(_, _, _, _, _, _, _, _, actions, _, _): return actions.contains(.dismiss)
         case let .text(_, block, _): return block.spans.contains { $0.actions.contains(.dismiss) }
         default: return false
         }
