@@ -271,7 +271,13 @@ struct CanvasSurveyPanel: View {
                 if Task.isCancelled { return }
                 if !paused { remainingSecs = max(0, remainingSecs - 1) }
             }
-            if remainingSecs == 0 { onClose() }
+            if remainingSecs == 0 {
+                SDKInstance.shared.surveyReporter.markSurveyDismissed(
+                    abandonedAtItem: vm.currentItemIndex,
+                    answeredCount: vm.answers.values.filter { $0.isAnswered }.count,
+                    reason: .autoTimeout
+                )
+            }
         }
     }
 }
