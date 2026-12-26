@@ -149,7 +149,7 @@ final class YamlWorld {
     var resignedActive = false
 
     /// When the current install (the last `clearState` launch) began, on the
-    /// real clock analytics stamps `occurred_at` with. The SQLite queues
+    /// SDK clock analytics stamps `occurred_at` with. The SQLite queues
     /// outlive a reset, so an event an earlier test queued late can upload
     /// on this boot; it is older than this and is not this test's.
     var installedAt = Date.distantPast
@@ -322,7 +322,7 @@ final class YamlWorld {
         if clearState {
             // `assertEvents` reads what this install sent, boot included.
             eventBaseline = network.logCount
-            installedAt = Date().addingTimeInterval(-0.001)
+            installedAt = Date(timeIntervalSince1970: Double(time.wallMs - 1) / 1000)
             // The registry's dedupe set is process memory: a fresh install
             // has seen nothing. `initialize` reconfigures it below.
             SDKInstance.shared.componentRegistry.resetForTesting()
