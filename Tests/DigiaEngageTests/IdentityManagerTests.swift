@@ -199,4 +199,12 @@ struct IdentityManagerTests {
         #expect(defaults.string(forKey: "identity.device_id") == manager.deviceId)
         #expect(defaults.string(forKey: "identity.user_id") == "isolated_user")
     }
+
+    @Test("A user ID may have 1,024 bytes and any character except a control character", arguments: [
+        (String(repeating: "a", count: 1_024), true), (String(repeating: "a", count: 1_025), false),
+        (String(repeating: "é", count: 513), false), ("asha:+91 98/é", true), ("a\u{0}b", false), ("a\nb", false),
+    ])
+    func usableUserId(id: String, usable: Bool) {
+        #expect(IdentityManager.isUsable(id) == usable)
+    }
 }

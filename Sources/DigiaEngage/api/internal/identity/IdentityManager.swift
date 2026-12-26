@@ -34,12 +34,18 @@ final class IdentityManager: @unchecked Sendable {
             self.deviceId = newId
         }
 
-        if let existingUser = storage.string(forKey: Self.keyUserId)?.trimmingCharacters(in: .whitespacesAndNewlines), !existingUser.isEmpty {
+        if let existingUser = storage.string(forKey: Self.keyUserId)?.trimmingCharacters(in: .whitespacesAndNewlines), Self.isUsable(existingUser) {
             self.cachedUserId = existingUser
             self.cachedUserHash = storage.string(forKey: Self.keyUserHash)
         } else {
             self.cachedUserId = nil
         }
+    }
+
+    /// Whether `userId` can go into every request: not blank, at most 1,024 bytes, no control character.
+    static func isUsable(_ userId: String) -> Bool {
+        !userId.isEmpty && userId.utf8.count <= 1_024
+            && !userId.unicodeScalars.contains { $0.properties.generalCategory == .control }
     }
 
     /// The production device ID source: the vendor identifier, read on the
