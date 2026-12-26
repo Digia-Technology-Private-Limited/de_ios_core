@@ -37,11 +37,6 @@ let yamlSdkHandlers: [String: YamlHandler] = [
             await Digia.setUserAttributes(attributes)
         }
     },
-    "removeUserAttribute": { world, args in
-        let name = args["name"] as? String ?? ""
-        whenRunning(world) { Digia.removeUserAttribute(name) }
-        if world.launched { try await contextSynced(world, "removeUserAttribute") }
-    },
     "trackEvent": { world, args in
         let name = args["name"] as? String ?? ""
         let properties = args["properties"] as? [String: Any] ?? [:]
