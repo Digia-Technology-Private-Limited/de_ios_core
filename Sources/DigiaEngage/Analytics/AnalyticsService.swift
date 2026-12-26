@@ -264,7 +264,7 @@ final class AnalyticsService {
         occurredAt: Date? = nil
     ) -> Int {
         let eventId = UUID().uuidString
-        let occurredAt = occurredAt ?? Date()
+        let occurredAt = occurredAt ?? sessionManager.now
         sessionManager.touch()
 
         let copiedStatic = Self.deepCopyMap(staticContext)
