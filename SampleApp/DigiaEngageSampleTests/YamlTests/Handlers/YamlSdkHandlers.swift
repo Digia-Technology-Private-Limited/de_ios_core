@@ -21,12 +21,7 @@ let yamlSdkHandlers: [String: YamlHandler] = [
             }
         }
         guard world.launched else { return }
-        // Fire and forget on iOS, awaited on Flutter: wait for the context
-        // sync it started, as the awaited call would; a held /userContext
-        // leaves it running and the test goes on.
-        try await world.waitUntil("setUserId to finish", timeout: 10) {
-            !SDKInstance.shared.engine.isAwaitingContext || world.network.isHolding("userContext")
-        }
+        try await contextSynced(world, "setUserId")
     },
     "clearUserId": { world, _ in whenRunning(world) { Digia.clearUserId() } },
     "setUserAttributes": { world, args in
@@ -192,6 +187,14 @@ let yamlSdkHandlers: [String: YamlHandler] = [
             expected: want.isEmpty ? "empty (before initialize)" : want,
             actual: got.isEmpty ? "empty" : got,
             line: world.step.line)
+    }
+}
+
+/// The call is fire and forget on iOS, awaited on Flutter: waits for the context sync it started, as the
+/// awaited call would; a held /userContext leaves it running and the test goes on.
+@MainActor private func contextSynced(_ world: YamlWorld, _ call: String) async throws {
+    try await world.waitUntil("\(call) to finish", timeout: 10) {
+        !SDKInstance.shared.engine.isAwaitingContext || world.network.isHolding("userContext")
     }
 }
 

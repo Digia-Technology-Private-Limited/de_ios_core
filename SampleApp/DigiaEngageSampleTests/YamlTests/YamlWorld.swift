@@ -149,7 +149,7 @@ final class YamlWorld {
     var resignedActive = false
 
     /// When the current install (the last `clearState` launch) began, on the
-    /// real clock analytics stamps `occurred_at` with. The SQLite queues
+    /// SDK clock analytics stamps `occurred_at` with. The SQLite queues
     /// outlive a reset, so an event an earlier test queued late can upload
     /// on this boot; it is older than this and is not this test's.
     var installedAt = Date.distantPast
@@ -260,6 +260,7 @@ final class YamlWorld {
         FloaterOrchestrator.disableExitAnimationForTesting = true
         FloaterStoryOrchestrator.disableExitAnimationForTesting = true
         InlineCarouselRenderer.autoPlaySleepForTesting = { try await clock.sleep(nanoseconds: $0) }
+        MonotonicClock.sleepForTesting = { try await clock.sleep(nanoseconds: $0) }
         DigiaInlineCanvasView.tickSleepForTesting = { try await clock.sleep(nanoseconds: $0) }
         TrustedTimeAnchor.monotonicNsecForTesting = { UInt64(max(0, time.monotonicMs)) * 1_000_000 }
         // Waits, cap windows, the session and the user context all count on
@@ -321,7 +322,7 @@ final class YamlWorld {
         if clearState {
             // `assertEvents` reads what this install sent, boot included.
             eventBaseline = network.logCount
-            installedAt = Date().addingTimeInterval(-0.001)
+            installedAt = Date(timeIntervalSince1970: Double(time.wallMs - 1) / 1000)
             // The registry's dedupe set is process memory: a fresh install
             // has seen nothing. `initialize` reconfigures it below.
             SDKInstance.shared.componentRegistry.resetForTesting()
@@ -511,6 +512,20 @@ final class YamlWorld {
                 // A previous install's device ID, seeding a returning device.
                 // Identity storage is scoped, so the key carries its domain.
                 defaults?.set("\(value)", forKey: "identity.device_id")
+            } else if key == "previous_user", let user = value as? [String: Any],
+                      let attributes = user["attributes"] as? [String: Any] {
+                // As 4.8.0 saved it: no change times, only a fingerprint of the map the server had.
+                func json(_ value: Any) -> Data? { try? JSONSerialization.data(withJSONObject: value, options: .fragmentsAllowed) }
+                defaults?.set(user["userId"], forKey: "identity.user_id")
+                defaults?.set(user["userId"], forKey: "user.context_owner")
+                defaults?.set(json(attributes), forKey: "user.attributes")
+                // 4.8.0 has no such key, but one left by the package tests shows through: make it unreadable.
+                defaults?.set(0, forKey: "user.attribute_changes")
+                if user["sent"] as? Bool == true {
+                    let hash = attributes.sorted { $0.key < $1.key }
+                        .map { "\($0)=\(String(decoding: json($1) ?? Data(), as: UTF8.self))" }
+                    defaults?.set(hash.joined(separator: "|"), forKey: "user.attributes_sent_hash")
+                }
             }
         }
     }
@@ -732,6 +747,7 @@ final class YamlWorld {
         FloaterOrchestrator.disableExitAnimationForTesting = false
         FloaterStoryOrchestrator.disableExitAnimationForTesting = false
         InlineCarouselRenderer.autoPlaySleepForTesting = nil
+        MonotonicClock.sleepForTesting = nil
         DigiaInlineCanvasView.tickSleepForTesting = nil
         TrustedTimeAnchor.monotonicNsecForTesting = nil
         SurveyClock.sleepForTesting = nil
@@ -799,6 +815,7 @@ final class YamlWorld {
             if services.analyticsService?.isDispatching == true { return true }
             if services.appEventsService?.isDispatching == true { return true }
             if services.sessionReporter.isBusy && !network.isHolding("session") { return true }
+            if services.userContextManager.eligibility.calling && !network.isHolding("eval") { return true }
         }
         if splashIsBusy { return true }
         return false
@@ -938,7 +955,7 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
     private var rules: [String: Rule] = [:]
     private var once: [String: [Rule]] = [:]
     private var log: [YamlRequest] = []
-    private var held: [String: [CheckedContinuation<NetworkResponse?, Never>]] = [:]
+    private var held: [String: [(request: Any?, answer: CheckedContinuation<NetworkResponse?, Never>)]] = [:]
     private var _inFlightCount = 0
 
     /// Unheld requests currently inside `execute` / `executeMultipart`.
@@ -987,6 +1004,7 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
         "getSdkConfig": "/api/v1/engage/sdk/getSdkConfig",
         "track": "/api/v1/engage/sdk/track",
         "userContext": "/api/v1/engage/sdk/userContext",
+        "eval": "/api/v1/engage/sdk/eval",
         "session": "/api/v1/engage/sdk/session",
         "surveySubmission": "/api/v1/engage/sdk/recordSubmission",
         "recordComponents": "/api/v1/engage/sdk/recordComponents",
@@ -1087,9 +1105,10 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
         }
     }
 
-    private func answer(_ rule: Rule) -> NetworkResponse? {
+    /// `{{attributeChangesId}}` in the body becomes the id in [request], the body being answered.
+    private func answer(_ rule: Rule, to request: Any?) -> NetworkResponse? {
         if rule.networkError { return nil }
-        let data: Data?
+        var data: Data?
         if let body = rule.body {
             if let text = body as? String {
                 data = Data(text.utf8)
@@ -1098,6 +1117,10 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
             }
         } else {
             data = Data("{}".utf8)
+        }
+        if let id = (request as? [String: Any])?["attributeChangesId"] as? String, let text = data {
+            data = Data(String(decoding: text, as: UTF8.self)
+                .replacingOccurrences(of: "{{attributeChangesId}}", with: id).utf8)
         }
         return NetworkResponse(
             statusCode: rule.status, headers: [:], body: data,
@@ -1117,7 +1140,7 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
         var tracked = true
         defer { if tracked { endInFlight() } }
         let headers = assembleHeaders?(request.headers) ?? request.headers
-        let (endpoint, _, rule) = decide(
+        let (endpoint, sent, rule) = decide(
             url: request.url, body: request.body, headers: headers)
         if let rule {
             if rule.hang {
@@ -1125,13 +1148,13 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
                 endInFlight()
                 let heldAnswer = await withCheckedContinuation { continuation in
                     lock.lock()
-                    held[endpoint, default: []].append(continuation)
+                    held[endpoint, default: []].append((sent, continuation))
                     lock.unlock()
                 }
                 if let heldAnswer { return heldAnswer }
             } else if rule.networkError {
                 throw URLError(.notConnectedToInternet)
-            } else if let response = answer(rule) {
+            } else if let response = answer(rule, to: sent) {
                 return response
             }
         }
@@ -1154,20 +1177,20 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
         beginInFlight()
         var tracked = true
         defer { if tracked { endInFlight() } }
-        let (endpoint, _, rule) = decide(url: url, body: body, headers: headers)
+        let (endpoint, sent, rule) = decide(url: url, body: body, headers: headers)
         if let rule {
             if rule.hang {
                 tracked = false
                 endInFlight()
                 let heldAnswer = await withCheckedContinuation { continuation in
                     lock.lock()
-                    held[endpoint, default: []].append(continuation)
+                    held[endpoint, default: []].append((sent, continuation))
                     lock.unlock()
                 }
                 if let heldAnswer { return .reply(heldAnswer) }
             } else if rule.networkError {
                 return .drop
-            } else if let response = answer(rule) {
+            } else if let response = answer(rule, to: sent) {
                 if endpoint == "liveTestConnect", response.isSuccessful { return .stream }
                 return .reply(response)
             }
@@ -1241,7 +1264,7 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
             let all = held.values.flatMap { $0 }
             held.removeAll()
             return all
-        }.forEach { $0.resume(returning: nil) }
+        }.forEach { $0.answer.resume(returning: nil) }
     }
 
     /// Answers every held request on [endpoint], then stops holding it.
@@ -1252,8 +1275,8 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
         if rules[endpoint]?.hang == true { rules.removeValue(forKey: endpoint) }
         lock.unlock()
         guard !pending.isEmpty else { return false }
-        for continuation in pending {
-            continuation.resume(returning: rule.flatMap(answer) ?? `default`(for: endpoint))
+        for (request, continuation) in pending {
+            continuation.resume(returning: rule.flatMap { answer($0, to: request) } ?? `default`(for: endpoint))
         }
         return true
     }
@@ -1277,13 +1300,13 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
                 endInFlight()
                 let heldAnswer = await withCheckedContinuation { continuation in
                     lock.lock()
-                    held[endpoint, default: []].append(continuation)
+                    held[endpoint, default: []].append((captureJSON, continuation))
                     lock.unlock()
                 }
                 if let heldAnswer { return heldAnswer }
             } else if rule.networkError {
                 throw URLError(.notConnectedToInternet)
-            } else if let response = answer(rule) {
+            } else if let response = answer(rule, to: captureJSON) {
                 return response
             }
         }
