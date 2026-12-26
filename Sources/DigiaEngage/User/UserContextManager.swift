@@ -216,11 +216,6 @@ final class UserContextManager {
         attributes.set(new, reply: lastContext)
     }
 
-    /// Forgets one attribute here at once, and on the server with the next refresh.
-    func removeAttribute(_ name: String) {
-        attributes.remove(name, reply: lastContext)
-    }
-
     /// Drops the cached data of the previous user from memory at once. Call it
     /// before the identity changes, so no rule reads that data for `userId`.
     func dropPreviousUser(_ userId: String?) {

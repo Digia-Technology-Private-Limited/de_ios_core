@@ -311,25 +311,13 @@ extension SDKInstance {
             log.e("setUserAttributes() ignored — called before initialize()")
             return
         }
-        if manager.mergeAttributes(attributes) { syncAttributes(manager) }
-    }
-
-    /// Removes one attribute of the current user.
-    func removeUserAttribute(_ name: String) {
-        guard let manager = services?.userContextManager else {
-            log.e("removeUserAttribute() ignored — called before initialize()")
-            return
-        }
-        manager.removeAttribute(name)
-        syncAttributes(manager)
-    }
-
-    private func syncAttributes(_ manager: UserContextManager) {
-        // Open now, so an event sent in the same tick is held.
-        manager.holdForRefresh()
-        Task {
-            defer { manager.releaseUnusedHold() }
-            await manager.refresh()
+        if manager.mergeAttributes(attributes) {
+            // Open now, so an event sent in the same tick is held.
+            manager.holdForRefresh()
+            Task {
+                defer { manager.releaseUnusedHold() }
+                await manager.refresh()
+            }
         }
     }
 

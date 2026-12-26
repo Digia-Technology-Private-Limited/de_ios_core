@@ -262,11 +262,6 @@ struct DMCUserContextManagerTests {
         await manager.setUserAttributes(["city": "Pune"])
         #expect(server.sent.count == count)
 
-        manager.removeAttribute("city")
-        await manager.refresh()
-        #expect(changes(server.sent.last) == ["city remove"])
-        await manager.setUserAttributes(["city": "Pune"])
-        #expect(changes(server.sent.last) == ["city set"])
     }
 
     @Test("a late reply does not repeat a removal the app did not ask for")
@@ -357,29 +352,6 @@ struct DMCUserContextManagerTests {
         #expect(relaunched.resolvedValues["plan"] as? String == (confirms ? "silver" : "gold"))
     }
 
-    @Test("a late reply does not turn an imported value into the app's")
-    func lateReplyKeepsImported() async {
-        server.confirms = true
-        let manager = manager()
-        await manager.onUserIdChanged("u1", userHash: "h")
-        let (sent, markSent) = AsyncStream.makeStream(of: Void.self)
-        let (released, release) = AsyncStream.makeStream(of: Void.self)
-        server.holdNextReply {
-            markSent.finish()
-            for await _ in released {}
-        }
-        let older = Task { await manager.setUserAttributes(["city": "Pune"]) }
-        for await _ in sent {}
-        server.respond(with: ["attributes": ["city": "Delhi"], "attributeInfo": ["city": ["source": "imported"]]])
-        manager.removeAttribute("city")
-        await manager.refresh()
-        let count = server.sent.count
-        release.finish()
-        await older.value
-        for _ in 0..<100 where server.sent.count == count { try? await Task.sleep(nanoseconds: 10_000_000) }
-        #expect(changes(server.sent.last) == ["city remove"])
-    }
-
     @Test("a change made again while the request was out stays unconfirmed")
     func changeDuringRequestStays() async {
         server.confirms = true
@@ -415,7 +387,6 @@ struct DMCUserContextManagerTests {
         await manager.onUserIdChanged("u1")
         server.fail()
         await manager.setUserAttributes(["plan": "gold"])
-        manager.removeAttribute("tier")
         manager.dropPreviousUser(nil)
         await manager.onUserIdChanged(nil)
 
@@ -424,7 +395,7 @@ struct DMCUserContextManagerTests {
         await manager.onUserIdChanged("u1")
         await manager.setUserAttributes(["city": "Pune"])
         await manager.refresh(force: true)
-        #expect(changes(server.sent.last) == ["plan set"], "the map had no tier, so its removal is settled")
+        #expect(changes(server.sent.last) == ["plan set"])
     }
 
     @Test("a value set for the restored user before configure does not move to the next user")
