@@ -349,6 +349,12 @@ public enum Digia {
         onMain { SDKInstance.shared.setUserAttributesNow(box.value) }
     }
 
+    /// Removes one attribute of the current user, on this phone at once and on the server
+    /// with the next sync. Setting it again brings it back.
+    nonisolated public static func removeUserAttribute(_ name: String) {
+        onMain { SDKInstance.shared.removeUserAttribute(name) }
+    }
+
     /// The awaitable form of the fire-and-forget `setUserAttributes(_:)`: returns once the
     /// attributes are applied.
     @MainActor
