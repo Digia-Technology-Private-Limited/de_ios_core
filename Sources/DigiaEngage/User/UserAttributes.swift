@@ -27,13 +27,13 @@ final class UserAttributes {
     /// The app's accumulated attributes. Calls merge into this rather than
     /// replacing it: no single call site knows the whole set.
     private(set) var map: [String: Any] = [:]
-    /// Unconfirmed values and their change times, keyed by user and attribute.
-    /// Values carried over from an older SDK have no change time.
+    /// What the server has not confirmed, by user id ("" before a login) and name: `value`, none for
+    /// a removal, and `at`, none when an older version saved it. Kept over a logout.
     private var changes: [String: [String: [String: Any]]] = [:]
     /// A change no request has carried yet.
     private var changesUntried = false
-    /// The app's last call for each name since the launch or the user switch.
-    private var lastCall: [String: Any] = [:]
+    /// The app's last call for each name since the launch or the user switch: `value`, none for a removal.
+    private var lastCall: [String: [String: Any]] = [:]
     /// Names the server refused the last time they were sent.
     private var refused: [String]
     /// The user an attribute set now belongs to.
@@ -83,24 +83,32 @@ final class UserAttributes {
         return true
     }
 
-    private func apply(_ name: String, _ value: Any, _ reply: UserContext?) {
+    func remove(_ name: String, reply: UserContext?) {
+        log.i("User attribute removed (\(name))")
+        apply(name, nil, reply)
+        saveChanges()
+        saveMap()
+    }
+
+    private func apply(_ name: String, _ value: Any?, _ reply: UserContext?) {
+        let call = value.map { ["value": $0] } ?? [:]
         if !isKnown(name, value, reply) {
-            record(name, value)
+            record(name, call)
         } else if isRepeated(name, value), map[name] == nil {
             // Removed elsewhere since: a repeated call does not bring it back.
             return
         }
-        lastCall[name] = value
+        lastCall[name] = call
         map[name] = value
     }
 
-    /// Whether the server has this value, as far as the phone knows. Then
+    /// Whether the server has this value, or no value for nil, as far as the phone knows. Then
     /// repeating a call at every launch is no change.
     private func isKnown(_ name: String, _ value: Any?, _ reply: UserContext?) -> Bool {
         if let change = changes[owner]?[name] ?? changes[savedOwner ?? ""]?[name] { return same(change["value"], value) }
-        // A refused value, or one the app does not own is sent whatever the last reply said.
+        // A removal, a refused value, or one the app does not own is sent whatever the last reply said.
         // But many apps repeat a call on every screen, so it is sent once.
-        guard !refused.contains(name) else { return isRepeated(name, value) }
+        guard value != nil, !refused.contains(name) else { return isRepeated(name, value) }
         if let reply, let info = reply.attributeInfo {
             return (info[name] as? [String: Any])?["source"] as? String == "app"
                 ? same(reply.attributes[name], value) : isRepeated(name, value)
@@ -109,11 +117,11 @@ final class UserAttributes {
     }
 
     private func isRepeated(_ name: String, _ value: Any?) -> Bool {
-        same(lastCall[name], value)
+        lastCall[name].map { same($0["value"], value) } ?? false
     }
 
-    private func record(_ name: String, _ value: Any) {
-        changes[owner, default: [:]][name] = ["value": value, "at": nowMs()]
+    private func record(_ name: String, _ change: [String: Any]) {
+        changes[owner, default: [:]][name] = change.merging(["at": nowMs()]) { _, at in at }
         changesUntried = true
     }
 
@@ -165,7 +173,7 @@ final class UserAttributes {
         // so a value another phone changed since would come back.
         var fields: [String: Any] = ["attributeChangesId": UUID().uuidString]
         fields["attributeChanges"] = sent.map { name, change in
-            var item: [String: Any] = ["name": name, "op": "set"]
+            var item: [String: Any] = ["name": name, "op": change["value"] == nil ? "remove" : "set"]
             item["value"] = change["value"]
             // Negative when the phone's clock was set back: the server then uses the arrival time.
             if let age = changedAt(change).map({ nowMs() - $0 }), age >= 0 { item["ageMs"] = age }
@@ -204,7 +212,7 @@ final class UserAttributes {
             if sentMap != nil, batch.hash != fingerprint(map) { storage.remove(forKey: sentHashKey) }
             for (name, change) in batch.changes {
                 // Only the app's own call: not an imported value, nor a removal made elsewhere.
-                if let last = lastCall[name], !same(last, change["value"]) { record(name, last) }
+                if let last = lastCall[name], !same(last["value"], change["value"]) { record(name, last) }
             }
             saveChanges()
         } else if outcome == .newest, let reply {
