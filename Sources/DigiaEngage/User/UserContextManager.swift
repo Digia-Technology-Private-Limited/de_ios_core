@@ -123,9 +123,9 @@ final class UserContextManager {
         end?()
     }
 
-    private var userId: String?
+    private(set) var userId: String?
     /// Host-issued proof of `userId`.
-    private var userHash: String?
+    private(set) var userHash: String?
     private var configured = false
     /// Whether this session already reported an unverified `userHash`.
     private var unverifiedReported = false
@@ -133,6 +133,7 @@ final class UserContextManager {
     private var missingHashReported = false
 
     let attributes: UserAttributes
+    let eligibility: LiveEligibility
     private var context: UserContext?
 
     /// Tells whose reply arrives, and in which order they were asked for. User ids are not enough:
@@ -143,9 +144,19 @@ final class UserContextManager {
     private var requestCount = 0
     /// The newest request whose reply is applied.
     private var appliedRequest = 0
+    /// The same for `/userContext` alone: `/eval` knows nothing about attributes, so it never outranks one.
+    private var appliedContextRequest = 0
 
-    private func outcome(_ ticket: Ticket) -> UserAttributes.Outcome {
-        ticket.switches != switchCount ? .left : ticket.request > appliedRequest ? .newest : .overtaken
+    func takeTicket() -> Ticket {
+        requestCount += 1
+        return Ticket(switches: switchCount, request: requestCount)
+    }
+
+    /// Whether an `/eval` reply is for the current user and newer than everything applied.
+    func isNewest(_ ticket: Ticket) -> Bool { outcome(ticket, after: appliedRequest) == .newest }
+
+    private func outcome(_ ticket: Ticket, after applied: Int) -> UserAttributes.Outcome {
+        ticket.switches != switchCount ? .left : ticket.request > applied ? .newest : .overtaken
     }
 
     init(
@@ -157,6 +168,8 @@ final class UserContextManager {
         self.networkClient = networkClient
         self.nowMs = nowMs
         attributes = UserAttributes(storage: storage, nowMs: nowMs, savedOwner: storage.string(forKey: ownerKey))
+        eligibility = LiveEligibility(networkClient: networkClient, nowMs: nowMs)
+        eligibility.manager = self
     }
 
     /// Whatever the backend merged, with any local change the backend has not
@@ -166,7 +179,14 @@ final class UserContextManager {
     /// ``resolvedValues`` as text, for a campaign to interpolate.
     var resolvedAttributes: [String: String] { resolvedValues.mapValues(attributeText) }
 
-    var eligibleCampaigns: [String] { context?.campaigns ?? [] }
+    /// A status in `campaignEligibility` replaces the campaign's place in `campaigns`.
+    var eligibleCampaigns: [String] {
+        guard let context else { return [] }
+        guard let current = eligibility.current else { return context.campaigns }
+        return Set(context.campaigns).union(current.campaigns.keys).filter {
+            current.status($0).map { $0 == "eligible" } ?? context.campaigns.contains($0)
+        }
+    }
 
     /// For the log: `missing`, `stale` or `fresh`.
     var contextState: String {
@@ -193,12 +213,13 @@ final class UserContextManager {
             onContextSettled?()
         }
         storage.set(restoredUserId, forKey: ownerKey)
-        context = savedContext
+        context = UserContext(json: savedReply)
+        eligibility.restore(savedReply?["campaignEligibility"])
     }
 
-    private var savedContext: UserContext? { UserContext(json: storage.json(forKey: contextKey)) }
+    private var savedReply: [String: Any]? { storage.json(forKey: contextKey) as? [String: Any] }
     /// The last reply. Before `configure` only the disk knows the restored user's.
-    private var lastContext: UserContext? { configured ? context : savedContext }
+    private var lastContext: UserContext? { configured ? context : UserContext(json: savedReply) }
 
     /// Merges `new` into what we already hold and syncs if anything moved.
     ///
@@ -231,6 +252,8 @@ final class UserContextManager {
         context = nil
         // The owner stays until the switch is done.
         storage.remove(forKey: contextKey)
+        // Decides the triggers that wait, so only now that nothing of the previous user is left.
+        eligibility.reset()
     }
 
     /// The user the host app asked for last. A user change still on its way for
@@ -289,7 +312,7 @@ final class UserContextManager {
         await refreshNow(force: force, holdsCampaigns: holdsCampaigns && opened == nil)
     }
 
-    private func refreshNow(force: Bool, holdsCampaigns: Bool) async {
+    func refreshNow(force: Bool, holdsCampaigns: Bool, marksRecent: Bool = true) async {
         guard configured, let userId, let url = URL(string: DigiaEndpoints.userContext),
               let batch = attributes.prepare(force: force, always: needsRefresh) else { return }
         var body = batch.fields
@@ -298,8 +321,7 @@ final class UserContextManager {
 
         let fetchEnded = holdsCampaigns ? onFetchStarted?() : nil
         defer { fetchEnded?() }
-        requestCount += 1
-        let ticket = Ticket(switches: switchCount, request: requestCount)
+        let ticket = takeTicket()
         do {
             let request = NetworkRequest(
                 url: url,
@@ -311,7 +333,7 @@ final class UserContextManager {
             )
             let response = try await networkClient.execute(request: request)
             let payload = response.statusCode == 200 ? Self.payload(of: response.body) : nil
-            let outcome = outcome(ticket)
+            let outcome = outcome(ticket, after: appliedContextRequest)
             attributes.settle(batch, reply: payload, outcome: outcome)
             if outcome == .overtaken { Task { await refreshNow(force: false, holdsCampaigns: false) } }
             guard outcome == .newest else { return }
@@ -351,10 +373,11 @@ final class UserContextManager {
             }
             payload["expiresAtMs"] = nowMs() + Self.expirySeconds(payload["expiresInSeconds"]) * 1000
             context = UserContext(json: payload)
-            appliedRequest = ticket.request
+            appliedContextRequest = ticket.request
+            appliedRequest = max(appliedRequest, ticket.request)
             log.d("User context ready (campaigns=\(context?.campaigns.count ?? 0), attributes=\(context?.attributes.count ?? 0))")
-            storage.set(json: payload, forKey: contextKey)
-            onContextSettled?()
+            eligibility.contextApplied(payload["campaignEligibility"], marksRecent: marksRecent)
+            storeContext(payload)
         } catch {
             // The cached copy is kept: an expired context on a dead network is
             // better than none.
@@ -366,6 +389,19 @@ final class UserContextManager {
                 extras: ["cause": String(describing: type(of: error))]
             )
         }
+    }
+
+    private func storeContext(_ reply: [String: Any]?) {
+        var json = reply ?? [:]
+        json["campaignEligibility"] = eligibility.current?.json
+        storage.set(json: json, forKey: contextKey)
+        onContextSettled?()
+    }
+
+    /// The reply to the `/eval` call of `ticket` changed the eligibility.
+    func eligibilityChanged(_ ticket: Ticket) {
+        appliedRequest = ticket.request
+        storeContext(savedReply)
     }
 
     /// The context's lifetime. A JSON number only (a boolean is not one), whole
@@ -388,7 +424,7 @@ final class UserContextManager {
     /// Unwraps the `{isSuccess, data: {response}}` envelope every Engage SDK
     /// endpoint replies with, tolerating a bare body so a shape change degrades
     /// to reading what is there. Mirrors the campaign fetcher.
-    private static func payload(of body: Data?) -> [String: Any]? {
+    nonisolated static func payload(of body: Data?) -> [String: Any]? {
         guard let body, let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return nil }
         if let data = json["data"] as? [String: Any], let response = data["response"] { return response as? [String: Any] }
         if let response = json["response"] { return response as? [String: Any] }

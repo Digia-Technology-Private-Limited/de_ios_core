@@ -32,8 +32,8 @@ final class UserAttributes {
     private var changes: [String: [String: [String: Any]]] = [:]
     /// A change no request has carried yet.
     private var changesUntried = false
-    /// The app's last call for each name since the launch or the user switch: `value`.
-    private var lastCall: [String: [String: Any]] = [:]
+    /// The app's last call for each name since the launch or the user switch.
+    private var lastCall: [String: Any] = [:]
     /// Names the server refused the last time they were sent.
     private var refused: [String]
     /// The user an attribute set now belongs to.
@@ -84,14 +84,13 @@ final class UserAttributes {
     }
 
     private func apply(_ name: String, _ value: Any, _ reply: UserContext?) {
-        let call = ["value": value]
         if !isKnown(name, value, reply) {
-            record(name, call)
+            record(name, value)
         } else if isRepeated(name, value), map[name] == nil {
             // Removed elsewhere since: a repeated call does not bring it back.
             return
         }
-        lastCall[name] = call
+        lastCall[name] = value
         map[name] = value
     }
 
@@ -110,11 +109,11 @@ final class UserAttributes {
     }
 
     private func isRepeated(_ name: String, _ value: Any?) -> Bool {
-        lastCall[name].map { same($0["value"], value) } ?? false
+        same(lastCall[name], value)
     }
 
-    private func record(_ name: String, _ change: [String: Any]) {
-        changes[owner, default: [:]][name] = change.merging(["at": nowMs()]) { _, at in at }
+    private func record(_ name: String, _ value: Any) {
+        changes[owner, default: [:]][name] = ["value": value, "at": nowMs()]
         changesUntried = true
     }
 
@@ -205,7 +204,7 @@ final class UserAttributes {
             if sentMap != nil, batch.hash != fingerprint(map) { storage.remove(forKey: sentHashKey) }
             for (name, change) in batch.changes {
                 // Only the app's own call: not an imported value, nor a removal made elsewhere.
-                if let last = lastCall[name], !same(last["value"], change["value"]) { record(name, last) }
+                if let last = lastCall[name], !same(last, change["value"]) { record(name, last) }
             }
             saveChanges()
         } else if outcome == .newest, let reply {

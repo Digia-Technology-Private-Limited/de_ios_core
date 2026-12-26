@@ -43,6 +43,10 @@ private final class EngineFacts: DecisionFacts {
         sdk.inlineController.getCampaign(slot)?.campaignKey
     }
 
+    func awaitsEvaluation(_ campaign: CampaignModel) -> Bool {
+        campaign.audienceGated && sdk.services?.userContextManager.eligibility.awaits(campaign.campaignKey) == true
+    }
+
     var audienceContext: String { sdk.services?.userContextManager.contextState ?? "missing" }
 }
 
@@ -360,8 +364,14 @@ extension SDKInstance {
         // flight, even when the bus queues the signal behind one being handled.
         engine.cancelWaits(signal)
         // Queued first, so the event precedes anything a rule emits.
+        var queued: (entry: [String: Any], occurredAt: Date)?
+        services.appEventsService?.onQueued = { queued = ($0, $1) }
         services.appEventsService?.track(name, properties: cleaned.properties)
         engine.send(signal)
+        // After its own trigger, which is decided with what was known before it.
+        if let queued {
+            services.userContextManager.eligibility.record(queued.entry, occurredAt: queued.occurredAt, isAppEvent: true)
+        }
     }
 
     /// Resets what DMC keeps, for tests.

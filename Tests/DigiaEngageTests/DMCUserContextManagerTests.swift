@@ -10,7 +10,16 @@ private final class ContextServer: NetworkClient, @unchecked Sendable {
     private var raw: Data?
     private var hold: (@Sendable () async -> Void)?
 
+    private var evalBodies: [[String: Any]] = []
+    private var evalReply: (status: Int, body: [String: Any]) = (200, [:])
+
     var sent: [[String: Any]] { lock.withLock { bodies } }
+    var evals: [[String: Any]] { lock.withLock { evalBodies } }
+
+    /// Answers the next `/eval` calls.
+    func respondToEval(_ eligibility: [String: Any], status: Int = 200) {
+        lock.withLock { evalReply = (status, ["campaignEligibility": eligibility]) }
+    }
 
     func respond(with body: [String: Any]) {
         lock.withLock { reply = { body } }
@@ -40,6 +49,12 @@ private final class ContextServer: NetworkClient, @unchecked Sendable {
 
     func execute(request: NetworkRequest) async throws -> NetworkResponse {
         let json = request.body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+        if request.url.lastPathComponent == "eval" {
+            let (status, body) = lock.withLock { evalBodies.append(json); return evalReply }
+            let data = try JSONSerialization.data(withJSONObject: ["data": ["response": body]])
+            if let wait = lock.withLock({ defer { hold = nil }; return hold }) { await wait() }
+            return NetworkResponse(statusCode: status, headers: [:], body: data, isSuccessful: status == 200)
+        }
         lock.withLock { bodies.append(json) }
         if let raw = lock.withLock({ raw }) {
             return NetworkResponse(statusCode: 200, headers: [:], body: raw, isSuccessful: true)
@@ -466,6 +481,202 @@ struct DMCUserContextManagerTests {
         await manager.setUserAttributes(["plan": "silver"])
 
         #expect(same(manager.resolvedValues, ["plan": "silver", "city": "Pune"]))
+    }
+
+    // MARK: Mid-session eligibility
+
+    /// `campaignEligibility` for one campaign that `order_placed` can change.
+    private func eligibility(_ status: String, version: String = "t1") -> [String: Any] {
+        ["version": 1, "targetingVersion": version, "campaigns": ["nudge": [
+            "status": status, "validUntil": NSNull(), "reevaluateOn": [["source": "app", "name": "order_placed"]],
+        ]]]
+    }
+
+    private func signedIn(_ status: String) async -> UserContextManager {
+        let manager = manager(reply: [
+            "campaigns": status == "eligible" ? ["nudge"] : [String](), "campaignEligibility": eligibility(status),
+        ])
+        await manager.onUserIdChanged("u1")
+        return manager
+    }
+
+    private func order(_ manager: UserContextManager, _ id: String = "E1", at: Date = Date()) {
+        manager.eligibility.record(
+            ["event_id": id, "event_name": "order_placed", "user_id": "u1", "properties": ["amount": 900]],
+            occurredAt: at, isAppEvent: true)
+    }
+
+    /// Runs `body` and waits for the evaluation it causes.
+    private func evaluated(_ manager: UserContextManager, _ body: () -> Void) async {
+        var ended = false
+        manager.eligibility.onEvaluationEnded = { ended = true }
+        body()
+        for _ in 0..<500 where !ended { try? await Task.sleep(nanoseconds: 10_000_000) }
+        manager.eligibility.onEvaluationEnded = nil
+        #expect(ended)
+    }
+
+    @Test("an answer for another targetingVersion keeps the last known eligibility")
+    func keepsLastKnown() async {
+        let manager = await signedIn("eligible")
+        server.respondToEval(eligibility("notEligible", version: "t2"))
+
+        await evaluated(manager) { order(manager) }
+
+        #expect(manager.eligibleCampaigns == ["nudge"])
+    }
+
+    @Test("an evaluation overtaken by a newer user context is not applied")
+    func overtakenEvaluationIsDropped() async {
+        let manager = await signedIn("notEligible")
+        server.respondToEval(eligibility("eligible"))
+        let (sent, markSent) = AsyncStream.makeStream(of: Void.self)
+        let (released, release) = AsyncStream.makeStream(of: Void.self)
+        server.holdNextReply {
+            markSent.finish()
+            for await _ in released {}
+        }
+        var applied = false
+        manager.onContextSettled = { applied = applied || !manager.eligibleCampaigns.isEmpty }
+
+        await evaluated(manager) {
+            order(manager)
+            Task {
+                for await _ in sent {}
+                await manager.refresh(force: true)
+                // The newer user context asks again about the order.
+                server.respondToEval(eligibility("notEligible"))
+                release.finish()
+            }
+        }
+
+        #expect(!applied)
+    }
+
+    @Test("a later user context asks again about what just happened, but not one an evaluation asked for")
+    func laterReplyMarksRecentEvents() async {
+        let manager = await signedIn("notEligible")
+        server.respondToEval(eligibility("notEligible"))
+        await evaluated(manager) { order(manager) }
+        #expect(!manager.eligibility.awaits("nudge"))
+
+        await evaluated(manager) { Task { await manager.refresh(force: true) } }
+        #expect(server.evals.count == 2)
+
+        server.respondToEval([:], status: 409)
+        await evaluated(manager) { order(manager, "E2") }
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        #expect(server.evals.count == 3)
+    }
+
+    @Test("an outdated-targeting reply for a user who left refreshes nothing, also when that user is back", arguments: [["u2"], ["u2", "u1"]])
+    func lateConflictAfterSwitch(switches: [String]) async {
+        let manager = await signedIn("notEligible")
+        server.respondToEval([:], status: 409)
+        let (sent, markSent) = AsyncStream.makeStream(of: Void.self)
+        let (released, release) = AsyncStream.makeStream(of: Void.self)
+        server.holdNextReply {
+            markSent.finish()
+            for await _ in released {}
+        }
+        order(manager)
+        for await _ in sent {}
+        let before = server.sent.count
+        for user in switches {
+            manager.dropPreviousUser(user)
+            await manager.onUserIdChanged(user)
+        }
+        release.finish()
+        try? await Task.sleep(nanoseconds: 200_000_000)
+
+        #expect(server.sent.count == before + switches.count, "one user context for each switch")
+    }
+
+    @Test("more than 100 matching events refresh the user context instead, once a minute")
+    func tooManyEventsRefresh() async {
+        let manager = await signedIn("notEligible")
+        let before = server.sent.count
+
+        await evaluated(manager) { for number in 0...100 { order(manager, "E\(number)") } }
+        await evaluated(manager) { order(manager, "E101") }
+
+        #expect(server.evals.isEmpty)
+        #expect(server.sent.count == before + 1)
+        #expect(manager.eligibility.awaits("nudge"), "still to be evaluated")
+    }
+
+    @Test("an event from before the clock was set back is not sent: the server refuses one in the future")
+    func clockSetBack() async {
+        let manager = await signedIn("notEligible")
+        await evaluated(manager) {
+            order(manager, "E1", at: Date(timeIntervalSinceNow: 3600))
+            order(manager, "E2")
+        }
+        let sent = server.evals.last?["recentEvents"] as? [[String: Any]]
+        #expect(sent?.map { $0["id"] as? String } == ["E2"])
+    }
+
+    @Test("a user context that arrives after a newer evaluation still counts, and asks again")
+    func lateUserContextIsApplied() async {
+        let manager = await signedIn("notEligible")
+        server.confirms = true
+        server.respondToEval(eligibility("eligible"))
+        let (sent, markSent) = AsyncStream.makeStream(of: Void.self)
+        let (released, release) = AsyncStream.makeStream(of: Void.self)
+        server.holdNextReply {
+            markSent.finish()
+            for await _ in released {}
+        }
+        let update = Task { await manager.setUserAttributes(["plan": "gold"]) }
+        for await _ in sent {}
+        await evaluated(manager) { order(manager) }
+        #expect(manager.eligibleCampaigns == ["nudge"])
+
+        await evaluated(manager) { release.finish() }
+        await update.value
+        #expect(server.evals.count == 2)
+        #expect(manager.eligibleCampaigns == ["nudge"])
+        await manager.refresh(force: true)
+        #expect(changes(server.sent.last) == [], "its changes are settled")
+    }
+
+    @Test("a user who signs in and is replaced before the first request leaves no events behind")
+    func fastSwitchDropsEvents() async throws {
+        let manager = manager(reply: ["campaignEligibility": eligibility("notEligible")])
+        manager.dropPreviousUser("u1")
+        order(manager)
+        manager.dropPreviousUser("u2")
+        await manager.onUserIdChanged("u2")
+        try await Task.sleep(nanoseconds: 200_000_000)
+
+        #expect(server.evals.isEmpty)
+    }
+
+    @Test("recording events stays fast with many campaigns")
+    func recordingIsFast() async {
+        let on = (0..<10).map { ["source": "app", "name": $0 == 0 ? "order_placed" : "event_\($0)"] }
+        let campaigns = Dictionary(uniqueKeysWithValues: (0..<50).map {
+            ("c\($0)", ["status": "eligible", "reevaluateOn": on] as [String: Any])
+        })
+        let manager = manager(reply: [
+            "campaignEligibility": ["version": 1, "targetingVersion": "t1", "campaigns": campaigns],
+        ])
+        await manager.onUserIdChanged("u1")
+
+        // One of 100 events takes well under a millisecond; parsing the map for each kept event took over 100.
+        let took = ContinuousClock().measure { for number in 0..<100 { order(manager, "E\(number)") } }
+        #expect(took < .seconds(1))
+    }
+
+    @Test("a reply without campaignEligibility turns it off: campaigns decides again")
+    func offWithoutTheKey() async {
+        let manager = await signedIn("notEligible")
+        order(manager)
+        server.respond(with: ["campaigns": ["nudge"]])
+        await manager.refresh(force: true)
+
+        #expect(!manager.eligibility.awaits("nudge"))
+        #expect(manager.eligibleCampaigns == ["nudge"])
     }
 
     @Test("a reply to an older request does not replace a newer one, and what changed since is sent again as it is now", arguments: ["a", "b"])
