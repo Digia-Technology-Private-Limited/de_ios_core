@@ -34,7 +34,10 @@ struct YamlContract {
 
     private static func readEntries(from file: URL, into commands: inout [String: YamlCommandSpec]) throws {
         let source = try String(contentsOf: file, encoding: .utf8)
-        guard let doc = try Yams.load(yaml: source) as? [String: Any],
+        // Read as the YAML 1.2 core schema, as the test steps are (`plainNode`): `Yams.load` reads an unquoted `on` as a
+        // boolean, which turns `setOwnAudioListedEarly`'s main key and its `on` argument into `true`.
+        guard let node = try Yams.compose(yaml: source),
+              let doc = plainNode(node) as? [String: Any],
               let list = doc["commands"] as? [[String: Any]]
         else {
             throw YamlTestFailure("\(file.lastPathComponent) has no commands list", line: 1)

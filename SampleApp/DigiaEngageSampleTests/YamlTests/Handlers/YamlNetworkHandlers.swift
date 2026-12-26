@@ -70,6 +70,19 @@ let yamlNetworkHandlers: [String: YamlHandler] = [
         }
         args["body"] = resolveSplashDir(world, try composeCampaigns(world, items as? [Any] ?? []))
     }
+    // `envelope` (getCampaigns only, alone apart from status): the whole bundle response as written, with no wrapping.
+    if args.keys.contains("envelope") {
+        guard endpoint == "getCampaigns", args.keys.allSatisfy({ ["endpoint", "envelope", "status"].contains($0) }) else {
+            throw YamlTestFailure(
+                "envelope is for mockApi getCampaigns, alone apart from status",
+                expected: "mockApi: { endpoint: getCampaigns, envelope: ..., status: 200 }",
+                line: world.step.line)
+        }
+        world.network.setRule(
+            YamlNetworkFake.Rule(status: args["status"] as? Int ?? 200, body: try world.json(args["envelope"])),
+            for: endpoint)
+        return
+    }
     let hang = args["hang"] as? Bool ?? false
     let fail = args["fail"]
     let hasBody = args["body"] != nil

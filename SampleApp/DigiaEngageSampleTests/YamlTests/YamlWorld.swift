@@ -73,6 +73,9 @@ final class YamlWorld {
     var yamlGameLayerToken: Int?
     var onPhone = false
     var onTablet = false
+    /// Whether the plain host screen draws a `DigiaHost`: `launchApp host: none` and `unmountHost` take it down,
+    /// `mountHost` and `remountHost` put it back.
+    var hostMounted = true
 
     /// The first launch's host, kept across stopApp/relaunch rounds in one
     /// test: the contract ignores `host` on a relaunch.
@@ -518,6 +521,7 @@ final class YamlWorld {
     private func mount(mountPhone: Bool, mountTablet: Bool = false, mountHost: Bool = true) throws {
         onPhone = mountPhone
         onTablet = mountTablet
+        hostMounted = mountHost
         if mountPhone {
             let device = sidewaysHost
                 ? ViewImageConfig(
@@ -1754,6 +1758,8 @@ struct YamlHostHome: View {
                 .accessibilityIdentifier("slot:\(item.key)")
                 // The reels tests boot on an unmetered link and change it with `setLinkMetered`; nil for every other test.
                 .environment(\.storySlowNetwork, yamlReelsLinkOverride)
+                // The reels tests that set a volume level hear the hardware keys through the driver's seam; the system's for every other test.
+                .environment(\.volumeObserver, yamlReelsVolumeOverride ?? SystemVolumeObserver())
         } else {
             DigiaAnchor(anchorKey: item.key) {
                 // The app's own tap handler counts the taps that reach it (assertAnchorTapped).

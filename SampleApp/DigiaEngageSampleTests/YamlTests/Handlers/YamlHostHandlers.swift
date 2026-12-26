@@ -19,6 +19,8 @@ let yamlHostHandlers: [String: YamlHandler] = [
     "holdSlot": { try await holdSlot($0, $1) },
     "repeat": repeatSteps,
     "remountHost": remountHost,
+    "mountHost": mountHost,
+    "unmountHost": unmountHost,
     "launchGame": launchGame,
     "closeGame": closeGame,
     "presentCampaignIgnoringMutex": presentCampaignIgnoringMutex,
@@ -510,6 +512,59 @@ let yamlHostHandlers: [String: YamlHandler] = [
             .transaction { $0.animation = nil; $0.disablesAnimations = true })
     window.rootViewController = host
     window.layoutIfNeeded()
+    world.hostMounted = true
+    await world.settle()
+}
+
+/// The plain host screen with or without a `DigiaHost` over it, over the same mounted slots and anchors.
+@MainActor private func plainHostRoot(_ world: YamlWorld, withDigiaHost: Bool) -> UIViewController {
+    let mounts = world.mounts
+    let content = withDigiaHost ? AnyView(DigiaHost { YamlHostHome(mounts: mounts) }) : AnyView(YamlHostHome(mounts: mounts))
+    return UIHostingController(
+        rootView: content
+            .environment(\.canvasLottieRuntime, CanvasLottieRuntime(playbackMode: .frozen(progress: 0.5)))
+            .transaction { $0.animation = nil; $0.disablesAnimations = true })
+}
+
+@MainActor private func plainHostWindow(_ world: YamlWorld, _ command: String) throws -> UIWindow {
+    _ = try world.sdk
+    guard let window = world.window, !world.onPhone, !world.onTablet else {
+        throw YamlTestFailure(
+            "\(command): no plain host screen",
+            expected: "launchApp with the plain host (or host: none) before \(command)",
+            line: world.step.line)
+    }
+    return window
+}
+
+/// Mounts the `DigiaHost` late, over the same plain host screen (an app launched with `host: none`, or after `unmountHost`).
+@MainActor private func mountHost(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    let window = try plainHostWindow(world, "mountHost")
+    guard !world.hostMounted else {
+        throw YamlTestFailure("mountHost: a host is already mounted", expected: "host: none or unmountHost before mountHost", line: world.step.line)
+    }
+    window.rootViewController = plainHostRoot(world, withDigiaHost: true)
+    window.layoutIfNeeded()
+    world.hostMounted = true
+    // The stand-in host the SDK reset registered may still be there (`host: none`): wait for the real one.
+    try await world.waitUntil("the host to mount", timeout: 5) {
+        HostRegistry.shared.activeId.map { $0 != SDKInstance.testHostId } ?? false
+    }
+    await world.settle()
+}
+
+/// Takes the plain host's `DigiaHost` down, keeping the app screen, as a host app that replaced its root with a screen that has none.
+@MainActor private func unmountHost(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    let window = try plainHostWindow(world, "unmountHost")
+    guard world.hostMounted else {
+        throw YamlTestFailure("unmountHost: no plain host is mounted", expected: "a DigiaHost over the plain host screen", line: world.step.line)
+    }
+    window.rootViewController = plainHostRoot(world, withDigiaHost: false)
+    window.layoutIfNeeded()
+    world.hostMounted = false
+    // The test reset registered a stand-in host (`SDKInstance.testHostId`); the SDK must see none at all.
+    SDKInstance.shared.onHostUnmounted(SDKInstance.testHostId)
+    try await world.waitUntil("the host to leave", timeout: 5) { HostRegistry.shared.isEmpty }
     await world.settle()
 }
 

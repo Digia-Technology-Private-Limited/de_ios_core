@@ -28,7 +28,17 @@ class YamlFakePlayer: AVPlayer {
     init(startsPlaying: Bool) {
         self.playing = startsPlaying
         super.init()
+        Self.live.add(self)
     }
+
+    /// Every fake alive, for the audio facts the engine asks about (`setOwnAudioListedEarly`): the engine's question names no player.
+    nonisolated(unsafe) static let live = NSHashTable<YamlFakePlayer>.weakObjects()
+
+    /// How often the player went from paused to playing. A second start is a paused video playing again.
+    private(set) var playStarts = 0
+
+    /// Whether the player plays now with sound: what the phone lists as audio playing.
+    var playsAudibly: Bool { playing && !isMuted && volume > 0 }
 
     fileprivate static func address(of p: AVPlayer) -> String {
         String(ObjectIdentifier(p).hashValue)
@@ -101,6 +111,7 @@ class YamlFakePlayer: AVPlayer {
             guard !self.playing || stallEnds else { return }
             self.willChangeValue(for: \.rate)
             self.willChangeValue(for: \.timeControlStatus)
+            if !self.playing { self.playStarts += 1 }
             self.playing = true
             if stallEnds { self.networkStalled = false }
             self.didChangeValue(for: \.timeControlStatus)
