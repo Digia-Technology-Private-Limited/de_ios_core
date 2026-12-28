@@ -306,6 +306,7 @@ final class YamlWorld {
         // initialize after `foreground` must see the app on screen.
         sdk.launchedInBackground = { [weak self] in self?.inBackground ?? background }
         sdk.deviceFactsForTesting = device.map(Self.deviceFacts)
+        try await pinDefaultGamePhone(self)
         inBackground = background
         if clearState {
             // Splash tests only: a fresh install has an empty splash cache folder (and a folder at all).

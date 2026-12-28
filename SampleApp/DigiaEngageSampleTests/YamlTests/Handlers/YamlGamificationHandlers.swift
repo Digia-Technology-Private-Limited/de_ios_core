@@ -705,6 +705,13 @@ private let gameThermal: [String: ProcessInfo.ThermalState] = [
         sensors: sensors)
 }
 
+/// A gamification test that never calls `setGameDevice` runs on the flagship phone, as on every stack: without a fake
+/// phone the SDK reads the simulator, whose Reduce Motion switch would decide haptics and the tier. Called at launchApp.
+@MainActor func pinDefaultGamePhone(_ world: YamlWorld) async throws {
+    guard world.yamlDir.lastPathComponent == "gamification", yamlGame(world).deviceFacts == nil else { return }
+    try await setGameDevice(world, ["profile": "flagship"])
+}
+
 @MainActor private func emitMotionSample(_ world: YamlWorld, _ args: [String: Any]) async throws {
     _ = try world.sdk
     let game = yamlGame(world)
