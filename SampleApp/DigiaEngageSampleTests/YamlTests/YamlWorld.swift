@@ -205,7 +205,7 @@ final class YamlWorld {
     func bootForTest(
         clearState: Bool, mountPhone: Bool, mountTablet: Bool = false, mountHost: Bool = true, background: Bool = false,
         waitForReady: Bool = true, device: [String: Any]? = nil, withCep: Bool = true, wrapper: String? = nil,
-        realNetwork: Bool = false, analytics: AnalyticsConfig? = nil
+        realNetwork: Bool = false, analytics: AnalyticsConfig? = nil, fontFamily: String? = nil
     ) async throws {
         let sdk = SDKInstance.shared
         // A relaunch keeps the first launch's host: the contract ignores `host`
@@ -435,10 +435,11 @@ final class YamlWorld {
         // defers `initialize`) draws the app's first screen before `initialize`.
         let screenFirst = splashDrawsScreenBeforeInitialize(self)
         if screenFirst { try mount(mountPhone: phoneHost, mountTablet: tabletHost, mountHost: mountHost) }
-        // `launchApp config` overrides the analytics keys only; without it, today's config exactly.
+        // `launchApp config` overrides the analytics keys and the host's font family only; without it, today's config exactly.
+        let family = fontFamily ?? GoldenFonts.family
         let config = analytics.map {
-            DigiaConfig(apiKey: "test-api-key", fontFamily: GoldenFonts.family, analyticsConfig: $0, wrapperBinding: wrapper)
-        } ?? DigiaConfig(apiKey: "test-api-key", fontFamily: GoldenFonts.family, wrapperBinding: wrapper)
+            DigiaConfig(apiKey: "test-api-key", fontFamily: family, analyticsConfig: $0, wrapperBinding: wrapper)
+        } ?? DigiaConfig(apiKey: "test-api-key", fontFamily: family, wrapperBinding: wrapper)
         // Everything `initialize` does for this launch; a splash test can hold it back (`deferInitialize`) until
         // `initializeSdk`.
         let initializeApp: @MainActor () async throws -> Void = { [self] in

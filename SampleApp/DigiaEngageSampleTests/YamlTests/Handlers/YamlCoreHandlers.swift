@@ -74,7 +74,8 @@ let yamlCoreHandlers: [String: YamlHandler] = [
     }
     // Per launch: a release build only when the test asks (the SDK reads the build type in `initialize`).
     DigiaDebugDetection.isDebugBuildOverrideForTesting = args["release"] as? Bool == true ? false : nil
-    let analytics = try analyticsOverride(world, args["config"] as? [String: Any])
+    let config = args["config"] as? [String: Any]
+    let analytics = try analyticsOverride(world, config)
     // Per launch: plugins `registerCep` added and what `setActionHandler` swapped in.
     world.extraCeps = [:]
     world.hostLinks = [:]
@@ -91,16 +92,17 @@ let yamlCoreHandlers: [String: YamlHandler] = [
         withCep: args["cep"] as? Bool ?? true,
         wrapper: args["wrapper"] as? String,
         realNetwork: networkMode == "real",
-        analytics: analytics)
+        analytics: analytics,
+        fontFamily: config?["fontFamily"] as? String)
 }
 
 /// `launchApp config`: the DigiaConfig keys a test may override (`analytics: { enabled, maxBatchSize,
-/// queueMaxEvents }`), over today's defaults; nil (today's config) when absent.
+/// queueMaxEvents }`, and `fontFamily`, read by `launchApp`), over today's defaults; nil (today's analytics) when absent.
 @MainActor private func analyticsOverride(_ world: YamlWorld, _ config: [String: Any]?) throws -> AnalyticsConfig? {
     guard let config else { return nil }
-    for key in config.keys where key != "analytics" {
+    for key in config.keys where key != "analytics" && key != "fontFamily" {
         throw YamlTestFailure(
-            "launchApp config: unknown key \"\(key)\"", expected: "analytics", line: world.step.line)
+            "launchApp config: unknown key \"\(key)\"", expected: "analytics, fontFamily", line: world.step.line)
     }
     guard let analytics = config["analytics"] as? [String: Any] else { return nil }
     let known: Set<String> = ["enabled", "maxBatchSize", "queueMaxEvents"]

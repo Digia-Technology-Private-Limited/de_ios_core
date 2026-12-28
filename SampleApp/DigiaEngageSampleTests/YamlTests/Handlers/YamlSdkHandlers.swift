@@ -64,6 +64,20 @@ let yamlSdkHandlers: [String: YamlHandler] = [
     "setThemeMode": { world, args in
         Digia.setThemeMode(try themeMode(world, args["mode"] as? String ?? ""))
     },
+    // The OS dark-mode switch: the host window's interface style, which the SDK reads off the key window. Each launch
+    // mounts a new window, so the next launchApp starts from the system style again.
+    "setSystemAppearance": { world, args in
+        let mode = args["mode"] as? String ?? ""
+        guard mode == "light" || mode == "dark" else {
+            throw YamlTestFailure("setSystemAppearance: unknown mode \"\(mode)\"", expected: "light or dark",
+                                  line: world.step.line)
+        }
+        guard let window = world.window else {
+            throw YamlTestFailure("setSystemAppearance: no host window", expected: "a launchApp first",
+                                  line: world.step.line)
+        }
+        window.overrideUserInterfaceStyle = mode == "dark" ? .dark : .light
+    },
     // iOS has no public `Digia.flushAnalytics`; this is what one would call.
     "flushAnalytics": { world, _ in
         whenRunning(world) { SDKInstance.shared.services?.flushAnalytics() }

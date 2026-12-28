@@ -295,8 +295,9 @@ let yamlGamificationHandlers: [String: YamlHandler] = [
         throw YamlTestFailure("unsupported on ios: mockSkin httpStatus (the skin loads from a file, with no HTTP status)",
                               line: world.step.line)
     }
-    if args["webView"] != nil {
-        throw YamlTestFailure("unsupported on ios: mockSkin webView unavailable needs an SDK factory flag",
+    // `available` is what iOS always has: a WKWebView init cannot fail, so the SDK has no unavailable path to reach.
+    if let webView = args["webView"] as? String, webView != "available" {
+        throw YamlTestFailure("unsupported on ios: mockSkin webView \(webView) (WKWebView creation cannot fail)",
                               line: world.step.line)
     }
     if args.keys.contains("ready") {

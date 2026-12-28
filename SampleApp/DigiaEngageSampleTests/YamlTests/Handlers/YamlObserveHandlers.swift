@@ -4,7 +4,11 @@ import Foundation
 /// What the SDK sent and decided: analytics events, calls on the CEP plugin
 /// and structured diagnostic records. Mirrors `handlers/observe.dart`.
 let yamlObserveHandlers: [String: YamlHandler] = [
-    "assertEvents": { try await check($0, "events", events($0), $1) },
+    "assertEvents": { world, args in
+        let all = await events(world)
+        try await check(world, "events", all, args)
+        try countCheck(world, "events", all, args)
+    },
     "assertCep": { world, args in
         var rest = args
         let plugin = rest.removeValue(forKey: "plugin") as? String
@@ -83,19 +87,24 @@ let yamlObserveHandlers: [String: YamlHandler] = [
 @MainActor private func assertLog(_ world: YamlWorld, _ args: [String: Any]) async throws {
     let records = logRecords(world)
     try await check(world, "log records", records, args)
+    try countCheck(world, "records", records, args)
+}
+
+/// `count: { match, equals }`: exactly `equals` of [items] match `match`. Shared by assertLog and assertEvents.
+@MainActor private func countCheck(_ world: YamlWorld, _ what: String, _ items: [[String: Any]], _ args: [String: Any]) throws {
     guard let count = args["count"] as? [String: Any] else { return }
     guard let want = count["equals"] as? Int, let match = count["match"] as? [String: Any] else {
         throw YamlTestFailure(
-            "assertLog count needs match and equals",
+            "count needs match and equals",
             expected: "count: { match: {...}, equals: 1 }",
             line: world.step.line)
     }
-    let got = records.filter { YamlMatch.matches($0, match) }.count
+    let got = items.filter { YamlMatch.matches($0, match) }.count
     if got != want {
         throw YamlTestFailure(
-            "count: \(YamlMatch.json(match)) matched \(got) records",
+            "count: \(YamlMatch.json(match)) matched \(got) \(what)",
             expected: "\(want)",
-            actual: "\(got) of \(records.count) records:\n\(numbered(records))",
+            actual: "\(got) of \(items.count) \(what):\n\(numbered(items))",
             line: world.step.line)
     }
 }
