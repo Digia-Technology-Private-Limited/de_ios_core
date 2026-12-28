@@ -349,6 +349,15 @@ public enum Digia {
         onMain { SDKInstance.shared.setUserAttributesNow(box.value) }
     }
 
+    /// Removes the named attributes of the current user. An empty list has no effect.
+    nonisolated public static func removeUserAttributes(_ names: String...) {
+        removeUserAttributes(names)
+    }
+
+    nonisolated public static func removeUserAttributes(_ names: [String]) {
+        onMain { SDKInstance.shared.removeUserAttributes(names) }
+    }
+
     /// The awaitable form of the fire-and-forget `setUserAttributes(_:)`: returns once the
     /// attributes are applied.
     @MainActor

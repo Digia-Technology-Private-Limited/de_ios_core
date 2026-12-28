@@ -341,7 +341,7 @@ struct DMCContextWaitTests {
         let requests = Array(world.network.sent.dropFirst())
         #expect(Set(requests.compactMap { $0["userId"] as? String }) == ["C"], "B was superseded before its change landed")
         #expect((requests.last?["attributes"] as? [String: Any])?["plan"] as? String == "gold")
-        #expect(world.sdk.services?.userContextManager.attributes["plan"] as? String == "gold")
+        #expect(world.sdk.services?.userContextManager.attributes.map["plan"] as? String == "gold")
     }
 
     @Test("16. clearUserId then setUserId then an event in one tick holds for B")
