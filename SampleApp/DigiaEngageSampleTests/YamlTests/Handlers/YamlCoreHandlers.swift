@@ -83,10 +83,10 @@ let yamlCoreHandlers: [String: YamlHandler] = [
 /// Before `launchApp`: a value a previous run left in storage.
 @MainActor private func seedStorage(_ world: YamlWorld, _ args: [String: Any]) async throws {
     let key = args["key"] as? String ?? ""
-    guard key == "app_opens" || key == "device_id" else {
+    guard ["app_opens", "device_id", "previous_user"].contains(key) else {
         throw YamlTestFailure(
             "seedStorage: unknown key \"\(key)\"",
-            expected: "app_opens, device_id",
+            expected: "app_opens, device_id, previous_user",
             line: world.step.line)
     }
     world.seeds[key] = args["value"] ?? NSNull()
