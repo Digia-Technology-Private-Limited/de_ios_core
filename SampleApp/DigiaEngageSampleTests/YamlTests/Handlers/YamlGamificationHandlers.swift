@@ -165,6 +165,7 @@ let yamlGamificationHandlers: [String: YamlHandler] = [
         poller?.cancel()
         poller = nil
         GameTimerSleep.forTesting = nil
+        GameAvailability.resetForTesting()
         GameMotionSource.hardwareForTesting = nil
         GameHaptics.fireOverrideForTesting = nil
         GameDeviceInfo.fakePhoneForTesting = nil

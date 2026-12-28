@@ -21,6 +21,11 @@ enum GameAvailability {
         guard UIApplication.shared.applicationState != .background else { return }
         crashedSkins.insert("\(skinId)@\(skinVersion)")
     }
+
+    /// Test seam: forgets crashed skins so one test's kill does not leak into the next. Unused in production.
+    static func resetForTesting() {
+        crashedSkins.removeAll()
+    }
 }
 
 /// Sends one validated skin `http` call: the method and path the intake
