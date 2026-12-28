@@ -171,6 +171,7 @@ let yamlGamificationHandlers: [String: YamlHandler] = [
         GameMotionSource.hardwareForTesting = nil
         GameHaptics.fireOverrideForTesting = nil
         GameDeviceInfo.fakePhoneForTesting = nil
+        SDKInstance.shared.gamificationSurface.isOsSupported = GamificationSurface(SDKInstance.shared).isOsSupported
         RewardsPageViewController.pageLoadForTesting = nil
         RewardsPageViewController.currentForTesting?.dismiss(animated: false)
         GamePresenter.dismiss(reason: "user")
@@ -642,11 +643,6 @@ private let gameThermal: [String: ProcessInfo.ThermalState] = [
 
 @MainActor private func setGameDevice(_ world: YamlWorld, _ args: [String: Any]) async throws {
     let game = yamlGame(world)
-    if args["osSupported"] as? Bool == false {
-        // The iOS floor is a compile-time `#available(iOS 17, *)` in `GamePresenter.open`: no seam reads it.
-        throw YamlTestFailure("unsupported on ios: setGameDevice osSupported false needs an SDK OS-floor seam",
-                              line: world.step.line)
-    }
     var facts = game.deviceFacts ?? gameDeviceProfiles["flagship"]!
     if let profile = args["profile"] as? String {
         guard let base = gameDeviceProfiles[profile] else {
@@ -666,6 +662,12 @@ private let gameThermal: [String: ProcessInfo.ThermalState] = [
                               expected: GameMotionSource.orderedSensorNames.joined(separator: ", "), line: world.step.line)
     }
     game.deviceFacts = facts
+    // The OS floor the surface checks before any grant (`GamificationSurface.isOsSupported`, a test seam): pinned
+    // false while the facts say so, else the real floor. The surface outlives `resetForTesting`, so `end` restores it.
+    let realFloor = GamificationSurface(SDKInstance.shared).isOsSupported
+    SDKInstance.shared.gamificationSurface.isOsSupported = { [weak game] in
+        (game?.deviceFacts?["osSupported"] as? Bool ?? true) && realFloor()
+    }
     GameDeviceInfo.fakePhoneForTesting = GameDeviceInfo.FakePhone(
         ramMb: facts["ramMb"] as? Int ?? 0,
         availableRamMb: facts["availableRamMb"] as? Int,
