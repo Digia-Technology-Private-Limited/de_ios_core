@@ -12,6 +12,8 @@ enum ShieldSource: String, Sendable {
     case uncaught
     /// MetricKit, read on a later launch: record only.
     case osDiagnostic = "os_diagnostic"
+    /// A wrapper SDK's own layer (the React Native JS boundary).
+    case jsBoundary = "js_boundary"
 }
 
 /// The surface a piece of failing SDK code belongs to.

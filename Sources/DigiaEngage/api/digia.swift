@@ -267,6 +267,25 @@ public enum Digia {
         SDKInstance.shared.endCampaignsForJsReload()
     }
 
+    /// Records a failure a wrapper SDK caught in its own layer, under the same limits and upload path
+    /// as a native one. The wrapper has already closed the campaign. `frames` carry positions only,
+    /// never messages or paths. An unknown `entryPoint` is recorded as `callback`.
+    ///
+    /// For Digia's own React Native module. Not part of the supported integration surface.
+    public static func recordExternalCrash(
+        exceptionType: String, frames: [String], entryPoint: String,
+        campaignKey: String?, surfaceType: String?
+    ) {
+        CrashShield.recordSink?(
+            ShieldFailure(
+                source: ShieldSource(rawValue: entryPoint) ?? .callback,
+                errorName: exceptionType,
+                sdkFrames: frames,
+                campaignKey: campaignKey,
+                surfaceType: surfaceType,
+                attribution: campaignKey == nil ? nil : "hint"))
+    }
+
     /// True when any overlay (toast, dialog, bottom sheet, anchored tooltip/spotlight)
     /// is currently active. Used by host views to decide whether to forward hit tests
     /// to the SwiftUI layer or pass them through to content below.
