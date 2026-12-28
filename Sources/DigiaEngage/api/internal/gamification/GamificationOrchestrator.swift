@@ -60,6 +60,9 @@ final class GamificationOrchestrator: ObservableObject {
         for task in prefetchTasks.values { task.cancel() }
     }
 
+    /// Test seam: true while a skin prefetch (download and file write) is still running. Unused in production.
+    var hasPrefetchInFlightForTesting: Bool { !prefetchTasks.isEmpty }
+
     init(sdk: SDKInstance) {
         self.sdk = sdk
         self.skinFileCache = SkinFileCache(
