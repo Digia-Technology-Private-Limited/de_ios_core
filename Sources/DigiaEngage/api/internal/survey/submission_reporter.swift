@@ -138,7 +138,8 @@ final class SubmissionReporter: @unchecked Sendable {
                 // or a tapped option id "1e30" traps Int(); whole in-range
                 // values stay numbers, the rest degrade (non-finite to text,
                 // so post's JSON encode stays valid — audit P1-02/N-11b).
-                if let whole = DigiaSafe.int(n) {
+                // DigiaSafe.int truncates, so fractions are excluded first.
+                if n.rounded() == n, let whole = DigiaSafe.int(n) {
                     obj["value"] = whole
                 } else {
                     obj["value"] = n.isFinite ? n : (answer.values.first ?? "")

@@ -151,6 +151,18 @@ struct HostileNumericPayloadTests {
         #expect(responses.count == 2)
     }
 
+    // Production line: buildResponse's `n.rounded() == n` guard.
+    @Test("a fractional number answer is submitted unrounded")
+    func fractionalSurveyAnswer() throws {
+        let survey = try #require(classicSurvey())
+        let body = SurveySubmissionReporter.buildBody(
+            campaignId: "c", survey: survey,
+            answers: ["n1": SurveyAnswer(values: ["4.5"])],
+            startedAt: Date(), now: Date(), userId: nil)
+        let responses = (body["payload"] as? [String: Any])?["responses"] as? [[String: Any]]
+        #expect(responses?.first?["value"] as? Double == 4.5)
+    }
+
     // Production line: npsBucket's DigiaSafe.int (P1-01).
     @Test("hostile nps answer skips the bucket instead of trapping")
     func hostileNpsBucket() throws {
