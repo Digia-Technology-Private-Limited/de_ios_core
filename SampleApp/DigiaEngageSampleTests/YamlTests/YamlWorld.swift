@@ -553,6 +553,27 @@ final class YamlWorld {
         }
     }
 
+    /// `resizeHost`: the size of the window the app is drawn in, as a rotation or a split screen changes it, with the
+    /// app still running. A launch mounts its own window, so it starts at its host's size again.
+    func resizeHost(width: Int, height: Int) async throws {
+        guard width > 0, height > 0 else {
+            throw YamlTestFailure("bad resizeHost size", expected: "positive width and height",
+                                  actual: "\(width)x\(height)", line: step.line)
+        }
+        guard let window else {
+            throw YamlTestFailure("nothing to resize", expected: "launchApp before this command", line: step.line)
+        }
+        window.frame = CGRect(origin: .zero, size: CGSize(width: width, height: height))
+        // The host's controllers were framed by hand, so they are resized by hand.
+        func fill(_ controller: UIViewController) {
+            controller.view.frame = window.bounds
+            controller.children.forEach(fill)
+        }
+        window.rootViewController.map(fill)
+        window.layoutIfNeeded()
+        await settle()
+    }
+
     private func mount(mountPhone: Bool, mountTablet: Bool = false, mountHost: Bool = true) throws {
         onPhone = mountPhone
         onTablet = mountTablet

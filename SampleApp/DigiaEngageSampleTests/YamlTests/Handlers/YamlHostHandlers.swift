@@ -16,6 +16,7 @@ let yamlHostHandlers: [String: YamlHandler] = [
     "tapSlot": { try await tapSlot($0, $1["key"] as? String ?? "", index: $1["index"] as? Int ?? 0) },
     "tapSlotCenter": { try await tapSlotCenter($0, $1["key"] as? String ?? "") },
     "swipeSlot": { try await swipeSlot($0, $1) },
+    "resizeHost": { try await $0.resizeHost(width: $1["width"] as? Int ?? 0, height: $1["height"] as? Int ?? 0) },
     "holdSlot": { try await holdSlot($0, $1) },
     "repeat": repeatSteps,
     "remountHost": remountHost,
