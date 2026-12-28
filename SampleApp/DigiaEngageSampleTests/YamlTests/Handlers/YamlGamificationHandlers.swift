@@ -855,7 +855,12 @@ private let gameThermal: [String: ProcessInfo.ThermalState] = [
         if let url = game.rewardsLoadedUrl { have["loadedUrl"] = url }
         return have
     }
-    let plain = args.filter { $0.key != "received" }
+    var plain = args.filter { $0.key != "received" }
+    // `default`: the SDK's own default rewards page for the environment it booted with.
+    if plain["loadedUrl"] as? String == "default" {
+        plain["loadedUrl"] = RewardsPageURL.resolve(
+            pageUrl: nil, environment: SDKInstance.shared.config?.environment ?? .production).absoluteString
+    }
     let deadline = Date().addingTimeInterval(5)
     while true {
         await settleGame(world)
