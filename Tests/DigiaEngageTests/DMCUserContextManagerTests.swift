@@ -100,7 +100,7 @@ struct DMCUserContextManagerTests {
         #expect(!server.sent.contains { $0["userId"] as? String == "u2" })
         #expect(server.sent.last?["userId"] as? String == "u3")
         #expect(same(server.sent.last?["attributes"], ["plan": "gold"]))
-        #expect(manager.attributes.map["plan"] as? String == "gold")
+        #expect(manager.attributes.saved["plan"] as? String == "gold")
     }
 
     @Test("a user change that lands after the one that overtook it is not applied")
@@ -127,7 +127,7 @@ struct DMCUserContextManagerTests {
         await manager.onUserIdChanged("u1")
 
         manager.configure(restoredUserId: "u1") // relaunch
-        #expect(manager.attributes.map["a_attr"] == nil)
+        #expect(manager.attributes.saved["a_attr"] == nil)
     }
 
     // dmc-case: dmc.user_context.attributes_merge_fast
@@ -140,7 +140,7 @@ struct DMCUserContextManagerTests {
         await manager.setUserAttributes(["cart": "3"])
 
         // A screen sending 'cart' must not clear the 'plan' another screen set.
-        #expect(same(manager.attributes.map, ["plan": "pro", "cart": "3"]))
+        #expect(same(manager.attributes.saved, ["plan": "pro", "cart": "3"]))
         #expect(same(server.sent.last?["attributes"], ["plan": "pro", "cart": "3"]))
     }
 
@@ -196,7 +196,7 @@ struct DMCUserContextManagerTests {
 
         // The anonymous id survives logout, so anything left here would be
         // inherited by whoever logs in next.
-        #expect(manager.attributes.map.isEmpty)
+        #expect(manager.attributes.saved.isEmpty)
         #expect(manager.resolvedAttributes.isEmpty)
         #expect(manager.eligibleCampaigns.isEmpty)
     }
@@ -303,7 +303,7 @@ struct DMCUserContextManagerTests {
             #expect(manager.resolvedAttributes["orders"] == "3")
 
             manager.configure(restoredUserId: "u1")
-            #expect(same(manager.attributes.map, typed))
+            #expect(same(manager.attributes.saved, typed))
         }
 
         // dmc-case: dmc.user_context.typed_attributes_kept_for_rules
@@ -325,7 +325,7 @@ struct DMCUserContextManagerTests {
                 "when": Date(timeIntervalSince1970: 0),
             ])
 
-            #expect(same(manager.attributes.map, ["ok": "yes"]))
+            #expect(same(manager.attributes.saved, ["ok": "yes"]))
             #expect(same(server.sent.last?["attributes"], ["ok": "yes"]))
             let dropped = sink.records.filter { $0.message.contains("dropped") }
             #expect(dropped.count == 4)

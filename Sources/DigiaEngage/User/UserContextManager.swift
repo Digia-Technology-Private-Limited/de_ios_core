@@ -10,72 +10,11 @@ private let ownerKey = "context_owner"
 /// The context's life when the backend names none.
 private let defaultExpirySeconds = 900
 
-/// `value` as a typed attribute: a `String`, finite number, `Bool` or string
-/// list. Anything else is nil and is dropped. Integers stay integers.
-func attributeValue(_ value: Any?) -> Any? {
-    switch value {
-    case let string as String:
-        return string
-    case let number as NSNumber:
-        // Bool bridges to NSNumber; keep it a boolean.
-        if CFGetTypeID(number) == CFBooleanGetTypeID() { return number.boolValue }
-        if CFNumberIsFloatType(number) { return number.doubleValue.isFinite ? number.doubleValue : nil }
-        return number.intValue
-    case let double as Double:
-        return double.isFinite ? double : nil
-    case let float as Float:
-        return float.isFinite ? Double(float) : nil
-    case let int as Int:
-        return int
-    case let bool as Bool:
-        return bool
-    case let list as [Any]:
-        let strings = list.compactMap { $0 as? String }
-        return strings.count == list.count ? strings : nil
-    default:
-        return nil
-    }
-}
-
 /// A short digest of `userId`: lets the health sink tell one user's
 /// `user_hash_unverified` from another's without the id itself leaving the
 /// manager. Dedup only; never health detail.
 private func userRef(_ userId: String) -> String {
     String(SHA256.hash(data: Data(userId.utf8)).map { String(format: "%02x", $0) }.joined().prefix(16))
-}
-
-func typedAttributes(_ raw: Any?) -> [String: Any] {
-    guard let map = raw as? [String: Any] else { return [:] }
-    return map.compactMapValues(attributeValue)
-}
-
-/// `value` as text, for a campaign to interpolate.
-func attributeText(_ value: Any) -> String {
-    switch value {
-    case let list as [String]: return "[\(list.joined(separator: ", "))]"
-    default: return "\(value)"
-    }
-}
-
-/// Everything the backend knows about the current user. One request carries
-/// both directions: the app's attributes go up, the campaigns this user
-/// qualifies for and the attributes to interpolate come back.
-struct UserContext {
-    var campaigns: [String]
-    var attributes: [String: Any]
-    var expiresAtMs: Int64
-    var hasCompleteAttributes: Bool
-
-    func isExpired(nowMs: Int64) -> Bool { nowMs > expiresAtMs }
-
-    /// `json` is a `/userContext` reply with `expiresAtMs`, as it is saved.
-    init?(json: Any?) {
-        guard let map = json as? [String: Any] else { return nil }
-        campaigns = (map["campaigns"] as? [Any] ?? []).compactMap { $0 as? String }
-        attributes = typedAttributes(map["attributes"])
-        expiresAtMs = (map["expiresAtMs"] as? NSNumber)?.int64Value ?? 0
-        hasCompleteAttributes = map["attributeInfo"] is [String: Any]
-    }
 }
 
 /// The current user's server-side context and the attributes the host app
@@ -133,18 +72,11 @@ final class UserContextManager {
     let attributes: UserAttributes
     private var context: UserContext?
 
-    /// Tells whose reply arrives, and in which order they were asked for. User ids are not enough:
-    /// a user who left can be back.
-    struct Ticket { let switches, request: Int }
-    /// How often ``dropPreviousUser(_:)`` emptied the phone.
-    private var switchCount = 0
+    /// Requests are numbered as they start.
     private var requestCount = 0
-    /// The newest request whose reply is applied.
+    /// The newest request whose reply is applied. A user change skips all before it: comparing user
+    /// ids is not enough, a user who left can be back.
     private var appliedRequest = 0
-
-    private func outcome(_ ticket: Ticket) -> UserAttributes.Outcome {
-        ticket.switches != switchCount ? .left : ticket.request > appliedRequest ? .newest : .overtaken
-    }
 
     init(
         storage: LocalStorage,
@@ -154,7 +86,9 @@ final class UserContextManager {
         self.storage = storage
         self.networkClient = networkClient
         self.nowMs = nowMs
-        attributes = UserAttributes(storage: storage, nowMs: nowMs, savedOwner: storage.string(forKey: ownerKey))
+        attributes = UserAttributes(storage: storage, nowMs: nowMs)
+        // Before the campaign download: an attribute set during it must not replace the saved ones.
+        attributes.load(storage.string(forKey: ownerKey))
     }
 
     /// Whatever the backend merged, with any local change the backend has not
@@ -182,19 +116,13 @@ final class UserContextManager {
     /// run: the host app does not call `setUserId` again on a relaunch.
     func configure(restoredUserId: String?, restoredUserHash: String? = nil) {
         configured = true
+        if attributes.owner != restoredUserId { dropPreviousUser(restoredUserId) }
         announced = false
         userId = restoredUserId
         userHash = restoredUserId == nil ? nil : restoredUserHash
-        attributes.resume(restoredUserId)
-        if let owner = storage.string(forKey: ownerKey), owner != restoredUserId {
-            storage.remove(forKey: contextKey)
-            onContextSettled?()
-        }
-        storage.set(restoredUserId, forKey: ownerKey)
-        context = savedContext
+        context = UserContext(json: storage.json(forKey: contextKey))
     }
 
-    private var savedContext: UserContext? { UserContext(json: storage.json(forKey: contextKey)) }
     /// Merges `new` into what we already hold and syncs if anything moved.
     ///
     /// Values are `String`, number, `Bool` or `[String]`. Others are dropped.
@@ -211,44 +139,35 @@ final class UserContextManager {
         attributes.set(new)
     }
 
-    /// Drops the cached data of the previous user from memory at once. Call it
-    /// before the identity changes, so no rule reads that data for `userId`.
+    /// Drops the cached data of the previous user at once. Call it before the
+    /// identity changes, so no rule reads that data for `userId`.
     func dropPreviousUser(_ userId: String?) {
-        let last = announced ? announcedUserId : self.userId ?? storage.string(forKey: ownerKey)
         announced = true
-        announcedUserId = userId
-        attributes.switchUser(from: last, to: userId)
-        if let userId, userId == last || last == nil { return }
-        switchCount += 1
+        let previous = attributes.owner
+        attributes.switchUser(to: userId)
+        storage.set(userId, forKey: ownerKey)
+        if let userId, userId == previous || previous == nil { return }
         // A nil user also discards a fetch still in flight for the previous one.
         self.userId = nil
         userHash = nil
         context = nil
-        // The owner stays until the switch is done.
         storage.remove(forKey: contextKey)
+        appliedRequest = requestCount
     }
 
-    /// The user the host app asked for last. A user change still on its way for
-    /// anyone else is out of date, and applying it would hand that user the
+    /// Whether ``dropPreviousUser(_:)`` named the user the host app asked for last. A user change
+    /// still on its way for anyone else is out of date, and applying it would hand that user the
     /// attributes the host app has just set for the current one.
     private var announced = false
-    private var announcedUserId: String?
 
     /// Called when the host app identifies a user, or clears it.
     func onUserIdChanged(_ userId: String?, userHash: String? = nil) async {
-        if announced && announcedUserId != userId {
-            // An overtaken logout is not applied, but the user who logged out no longer owns the disk:
-            // it already holds what was set for the later one.
-            if userId == nil { storage.remove(forKey: ownerKey) }
-            return
-        }
+        if announced && attributes.owner != userId { return }
         if !announced {
             dropPreviousUser(userId)
             announced = false
         }
-        // Before configure, the stored owner is the only record of the last user.
-        let previous = self.userId ?? storage.string(forKey: ownerKey)
-        let userChanged = userId != previous
+        let userChanged = userId != self.userId
         if userChanged {
             unverifiedReported = false
             missingHashReported = false
@@ -256,9 +175,8 @@ final class UserContextManager {
         let changed = userChanged || userHash != self.userHash
         self.userId = userId
         self.userHash = userId == nil ? nil : userHash
-        // ``dropPreviousUser(_:)`` has emptied the context.
-        if userId == nil || (userChanged && previous != nil) { onContextSettled?() }
-        guard let userId else { return storage.remove(forKey: ownerKey) }
+        if userId == nil || userChanged { onContextSettled?() }
+        guard let userId else { return }
         if (userHash ?? "").isEmpty, !missingHashReported {
             missingHashReported = true
             log.d(
@@ -268,7 +186,6 @@ final class UserContextManager {
                 extras: ["cause": "missing_hash", "user_ref": userRef(userId)]
             )
         }
-        storage.set(userId, forKey: ownerKey)
         await refresh(force: changed)
     }
 
@@ -294,16 +211,14 @@ final class UserContextManager {
 
     private func refreshNow(force: Bool, holdsCampaigns: Bool) async {
         guard configured, let userId, let url = URL(string: DigiaEndpoints.userContext) else { return }
-        let generation = switchCount
         while writes[userId] != nil {
             await withCheckedContinuation { writes[userId]?.append($0) }
-            guard switchCount == generation else { return }
+            guard self.userId == userId else { return }
         }
-        guard let batch = attributes.prepare(force: force, always: needsRefresh) else { return }
-        let writing = batch.hasChanges
-        if writing { writes[userId] = [] }
+        guard let batch = attributes.prepare(force: force, isDue: needsRefresh) else { return }
+        if batch.hasChanges { writes[userId] = [] }
         defer {
-            if writing { writes.removeValue(forKey: userId)?.forEach { $0.resume() } }
+            if batch.hasChanges { writes.removeValue(forKey: userId)?.forEach { $0.resume() } }
         }
         var body = batch.fields
         body["userId"] = userId
@@ -312,7 +227,7 @@ final class UserContextManager {
         let fetchEnded = holdsCampaigns ? onFetchStarted?() : nil
         defer { fetchEnded?() }
         requestCount += 1
-        let ticket = Ticket(switches: switchCount, request: requestCount)
+        let ticket = requestCount
         do {
             let request = NetworkRequest(
                 url: url,
@@ -324,9 +239,9 @@ final class UserContextManager {
             )
             let response = try await networkClient.execute(request: request)
             let payload = response.statusCode == 200 ? Self.payload(of: response.body) : nil
-            let outcome = outcome(ticket)
-            attributes.settle(batch, reply: payload, outcome: outcome)
-            guard outcome == .newest else { return }
+            let isCurrent = ticket > appliedRequest
+            if let payload { attributes.settle(batch, reply: payload, isCurrent: isCurrent) }
+            guard isCurrent else { return }
 
             guard response.statusCode == 200 else {
                 log.w(
@@ -363,7 +278,7 @@ final class UserContextManager {
             }
             payload["expiresAtMs"] = nowMs() + Self.expirySeconds(payload["expiresInSeconds"]) * 1000
             context = UserContext(json: payload)
-            appliedRequest = ticket.request
+            appliedRequest = ticket
             log.d("User context ready (campaigns=\(context?.campaigns.count ?? 0), attributes=\(context?.attributes.count ?? 0))")
             storage.set(json: payload, forKey: contextKey)
             onContextSettled?()

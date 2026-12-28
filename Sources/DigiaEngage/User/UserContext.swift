@@ -1,0 +1,72 @@
+import Foundation
+
+/// `value` as a typed attribute: a `String`, finite number, `Bool` or string
+/// list. Anything else is nil and is dropped. Integers stay integers.
+func attributeValue(_ value: Any?) -> Any? {
+    switch value {
+    case let string as String:
+        return string
+    case let number as NSNumber:
+        // Bool bridges to NSNumber; keep it a boolean.
+        if CFGetTypeID(number) == CFBooleanGetTypeID() { return number.boolValue }
+        if CFNumberIsFloatType(number) { return number.doubleValue.isFinite ? number.doubleValue : nil }
+        return number.intValue
+    case let double as Double:
+        return double.isFinite ? double : nil
+    case let float as Float:
+        return float.isFinite ? Double(float) : nil
+    case let int as Int:
+        return int
+    case let bool as Bool:
+        return bool
+    case let list as [Any]:
+        let strings = list.compactMap { $0 as? String }
+        return strings.count == list.count ? strings : nil
+    default:
+        return nil
+    }
+}
+
+func typedAttributes(_ raw: Any?) -> [String: Any] {
+    guard let map = raw as? [String: Any] else { return [:] }
+    return map.compactMapValues(attributeValue)
+}
+
+/// `value` as text, for a campaign to interpolate.
+func attributeText(_ value: Any) -> String {
+    switch value {
+    case let list as [String]: return "[\(list.joined(separator: ", "))]"
+    default: return "\(value)"
+    }
+}
+
+/// Everything the backend knows about the current user. One request carries
+/// both directions: the app's attributes go up, the campaigns this user
+/// qualifies for and the attributes to interpolate come back.
+struct UserContext {
+    var campaigns: [String]
+    var attributes: [String: Any]
+    var expiresAtMs: Int64
+    var hasCompleteAttributes: Bool
+
+    func isExpired(nowMs: Int64) -> Bool { nowMs > expiresAtMs }
+
+    /// `json` is a `/userContext` reply with `expiresAtMs`, as it is saved.
+    init?(json: Any?) {
+        guard let map = json as? [String: Any] else { return nil }
+        campaigns = (map["campaigns"] as? [Any] ?? []).compactMap { $0 as? String }
+        attributes = typedAttributes(map["attributes"])
+        expiresAtMs = (map["expiresAtMs"] as? NSNumber)?.int64Value ?? 0
+        hasCompleteAttributes = map["attributeInfo"] is [String: Any]
+    }
+}
+
+extension LocalStorage {
+    func json(forKey key: String) -> Any? {
+        data(forKey: key).flatMap { try? JSONSerialization.jsonObject(with: $0) }
+    }
+
+    func set(json: Any, forKey key: String) {
+        if let data = try? JSONSerialization.data(withJSONObject: json) { set(data, forKey: key) }
+    }
+}
