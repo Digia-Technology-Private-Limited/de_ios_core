@@ -65,8 +65,8 @@ private struct YamlHostHandlerThrew: Error {}
     let got: [Any]
     switch kind {
     case "customKV":
-        got = world.customKVReceived.dropFirst(world.customKVLaunchMark).flatMap { payload in
-            payload.keys.sorted().map { ["key": $0, "value": payload[$0] as Any] as [String: Any] }
+        got = world.customKVReceived.dropFirst(world.customKVLaunchMark).flatMap { payload -> [[String: Any]] in
+            payload.sorted { $0.key < $1.key }.map { ["key": $0.key, "value": $0.value] }
         }
     case "deepLink", "openURL":
         got = world.hostLinks[kind] ?? []
