@@ -6,6 +6,7 @@ let yamlAllHandlers: [String: YamlHandler] = mergeYamlHandlers([
     yamlCoreHandlers,
     yamlDebugHandlers,
     yamlExposureHandlers,
+    yamlGamificationHandlers,
     yamlHostHandlers,
     yamlImageHandlers,
     yamlNavigationHandlers,

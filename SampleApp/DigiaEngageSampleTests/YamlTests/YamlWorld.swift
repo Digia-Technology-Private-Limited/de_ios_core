@@ -965,6 +965,8 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
         var status = 200
         var body: Any? = nil
         var networkError = false
+        /// `fail: timeout`: the request fails as the client's own timeout would.
+        var timeout = false
     }
 
     /// Answers the campaign bundle with the world's current campaigns, like
@@ -1034,7 +1036,22 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
         "liveTestAck": "/api/v1/engage/sdk/testInvocation/ack",
         "liveTestEvent": "/api/v1/engage/sdk/testInvocation/event",
         "liveTestConnect": "/api/v1/engage/sdk/live/connect",
+        // Gamification (commands-gamification.yaml): the backend calls and the skin file download.
+        "gamificationGrantChance": "/api/v1/engage/sdk/gamification/grantChance",
+        "gamificationState": "/api/v1/engage/sdk/gamification/state",
+        "gamificationPlay": "/api/v1/engage/sdk/gamification/play",
+        "gamificationPeek": "/api/v1/engage/sdk/gamification/peek",
+        "gamificationGetRewards": "/api/v1/engage/sdk/gamification/getRewards",
+        "skinBundle": "/index.html",
     ]
+
+    /// The gamification endpoints whose answer is wrapped `{ isSuccess, data: { response } }`.
+    static let gameApiEndpoints: Set<String> = [
+        "gamificationGrantChance", "gamificationState", "gamificationPlay", "gamificationPeek", "gamificationGetRewards",
+    ]
+
+    /// The skin a game download gets when no `mockApi skinBundle` names one (commands-gamification.yaml).
+    static let defaultSkinPath = "sdk_testing_fixtures/gamification/skins/stub_skin.html"
 
     static func endpointName(for url: URL) -> String {
         let absolute = url.absoluteString
@@ -1171,6 +1188,8 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
                 if let heldAnswer { return heldAnswer }
             } else if rule.networkError {
                 throw URLError(.notConnectedToInternet)
+            } else if rule.timeout {
+                throw URLError(.timedOut)
             } else if let response = answer(rule) {
                 return response
             }
@@ -1256,6 +1275,13 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
                 ]],
             ])
             return NetworkResponse(statusCode: 200, headers: [:], body: body, isSuccessful: true)
+        }
+        if endpoint == "skinBundle" {
+            // The stub skin, read from the workspace fixtures.
+            let skin = FixtureLoader.workspaceURL()
+                .flatMap { try? Data(contentsOf: $0.appendingPathComponent(Self.defaultSkinPath)) } ?? Data()
+            return NetworkResponse(
+                statusCode: 200, headers: ["Content-Type": "text/html"], body: skin, isSuccessful: true)
         }
         if endpoint == "recordPageCapture" {
             // Unmocked, the upload succeeds, as other endpoints' defaults do.
