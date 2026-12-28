@@ -132,14 +132,20 @@ final class LiveEligibility {
     /// The saved context of the last run is in use until the first reply.
     func restore(_ raw: Any?) { current = CampaignEligibility(raw) }
 
-    /// A `/userContext` reply was applied. `marksRecent` is false when an evaluation asked for it: that could loop.
+    /// A `/userContext` reply was applied. It outranks a running call, so the triggers it resolves are decided now.
+    /// `marksRecent` is false when an evaluation asked for it: that could loop.
     func contextApplied(_ raw: Any?, marksRecent: Bool) {
         answered = true
         current = CampaignEligibility(raw)
         guard let current else { return stop() }
         recentEvents.removeAll { current.campaignsChangedBy($0).isEmpty }
+        guard marksRecent else { return }
+        let stillInDoubt = marked
+        marked = []
+        markedDuringCall = []
         // The stored counts may miss what just happened.
-        if marksRecent { mark(recentEvents.flatMap(current.campaignsChangedBy)) }
+        mark(recentEvents.flatMap(current.campaignsChangedBy) + stillInDoubt.filter { needsEvaluation($0) })
+        onEligibilitySettled?(marked)
     }
 
     /// Discards the previous user’s events and in-flight evaluation.
