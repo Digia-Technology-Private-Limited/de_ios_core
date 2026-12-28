@@ -72,14 +72,8 @@ let yamlCoreHandlers: [String: YamlHandler] = [
                 + "plugin cannot throw from them",
             line: world.step.line)
     }
-    if args["release"] as? Bool == true {
-        // The SDK reads its build type once, in `initialize`, from `DigiaDebugDetection` (always debug on a
-        // simulator), into a `private(set)` flag: no driver path makes it a release build.
-        throw YamlTestFailure(
-            "unsupported on ios: launchApp release: the SDK's build-type check has no test seam (always debug on a "
-                + "simulator); needs a test-only override approved in review",
-            line: world.step.line)
-    }
+    // Per launch: a release build only when the test asks (the SDK reads the build type in `initialize`).
+    DigiaDebugDetection.isDebugBuildOverrideForTesting = args["release"] as? Bool == true ? false : nil
     let analytics = try analyticsOverride(world, args["config"] as? [String: Any])
     // Per launch: plugins `registerCep` added and what `setActionHandler` swapped in.
     world.extraCeps = [:]

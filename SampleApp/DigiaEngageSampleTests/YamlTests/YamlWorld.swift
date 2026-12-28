@@ -215,6 +215,8 @@ final class YamlWorld {
             window = nil
         }
         sdk.resetForTesting()
+        // setNetworkOnline lasts one launch: every launch starts online.
+        PathNetworkMonitor.setSimulatedOnlineForTesting(nil)
         if !isSplashTest, SplashController.shared.phase != .idle {
             SplashController.shared.endForTesting()
         }
@@ -719,6 +721,8 @@ final class YamlWorld {
         onTablet = false
         activeFloaterWindowGeometryOverride = nil
         SDKInstance.shared.resetForTesting()
+        PathNetworkMonitor.setSimulatedOnlineForTesting(nil)
+        DigiaDebugDetection.isDebugBuildOverrideForTesting = nil
         // Splash tests only: the process is gone, and its splash with it.
         restoreSplashProcess(self)
         launched = false

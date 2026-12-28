@@ -193,7 +193,11 @@ private func severity(of raw: Any?, line: Int) throws -> DigiaLogSeverity {
         return
     }
     _ = Digia.handleDeepLink(url, from: root)
-    try await world.waitUntil("the debug settings are open", timeout: 5) { world.isShowing("Digia bubble") }
+    // A release build (launchApp release) presents nothing for the link (the SDK's own debug-build
+    // guard), so wait for nothing; the test asserts what is on screen.
+    if SDKInstance.shared.isDebugBuild {
+        try await world.waitUntil("the debug settings are open", timeout: 5) { world.isShowing("Digia bubble") }
+    }
     await world.settle()
 }
 

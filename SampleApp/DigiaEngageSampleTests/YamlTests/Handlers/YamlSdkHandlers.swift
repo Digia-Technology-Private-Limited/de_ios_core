@@ -31,9 +31,10 @@ let yamlSdkHandlers: [String: YamlHandler] = [
     "clearUserId": { world, _ in whenRunning(world) { Digia.clearUserId() } },
     "burst": burst,
     "setWindowFocus": unsupported("iOS has no window-focus signal separate from the app's active state"),
-    "setNetworkOnline": unsupported(
-        "the SDK makes its NetworkMonitor in SDKInstance.shared's private init (PathNetworkMonitor over NWPathMonitor); "
-            + "a connectivity override needs a test-only SDK seam approved in review"),
+    "setNetworkOnline": { _, args in
+        guard let online = args["online"] as? Bool else { return }
+        PathNetworkMonitor.setSimulatedOnlineForTesting(online)
+    },
     "setUserAttributes": { world, args in
         let attributes = args["attributes"] as? [String: Any] ?? [:]
         guard world.launched else {
