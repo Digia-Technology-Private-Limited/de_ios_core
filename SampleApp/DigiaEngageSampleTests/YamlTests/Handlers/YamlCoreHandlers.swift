@@ -162,10 +162,28 @@ let yamlCoreHandlers: [String: YamlHandler] = [
         world.seeds["raw:\(name)"] = text
         return
     }
+    if key == "legacy_install" {
+        guard let value = args["value"] as? [String: Any] else {
+            throw YamlTestFailure(
+                "seedStorage legacy_install: needs a map", expected: "value: { device_id: OLD-DEVICE }",
+                line: world.step.line)
+        }
+        let known: Set<String> = [
+            "device_id", "user_id", "analytics_queue", "frequency", "debug_bubble_visible", "live_test",
+        ]
+        for field in value.keys.sorted() where !known.contains(field) {
+            throw YamlTestFailure(
+                "seedStorage legacy_install: unknown field \"\(field)\"",
+                expected: known.sorted().joined(separator: ", "), line: world.step.line)
+        }
+        world.seeds[key] = value
+        world.restartsStorage = true
+        return
+    }
     guard key == "app_opens" || key == "device_id" else {
         throw YamlTestFailure(
             "seedStorage: unknown key \"\(key)\"",
-            expected: "app_opens, device_id, raw",
+            expected: "app_opens, device_id, legacy_install, raw",
             line: world.step.line)
     }
     world.seeds[key] = args["value"] ?? NSNull()

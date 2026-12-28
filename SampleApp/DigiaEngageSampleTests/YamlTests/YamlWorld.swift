@@ -143,6 +143,10 @@ final class YamlWorld {
     /// `seedStorage` values by logical key, written at the next launch.
     var seeds: [String: Any] = [:]
 
+    /// The test seeded `legacy_install`: from then on every launch is a new process for
+    /// storage too (the migrator runs and the analytics queues reopen their files), not only for the SDK's state.
+    var restartsStorage = false
+
     /// The slots and anchors the test mounted on the plain host screen.
     let mounts = YamlHostMounts()
 
@@ -165,6 +169,9 @@ final class YamlWorld {
         // A splash test's events carry the test clock (`setTime` moves it anywhere), not the real time the
         // install began at; its analytics queues are emptied at every `clearState` launch.
         if isSplashTest { return true }
+        // A test that restarts storage reopens the queues after the `clearState` wipe, so nothing an earlier test
+        // queued is left; and the events an older SDK left (`legacy_install`) carry their own, older times.
+        if restartsStorage { return true }
         guard let text = event["occurred_at"] as? String else { return true }
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -343,6 +350,8 @@ final class YamlWorld {
             if defaults?.object(forKey: AppOpensCounter.storageKey) != nil {
                 defaults?.set(0, forKey: AppOpensCounter.storageKey)
             }
+            // What an older SDK left in the standard defaults (`seedStorage legacy_install`) goes with the install.
+            Self.removeLegacyInstall()
             // Clear persisted SQLite analytics & app-event rows cleanly through
             // their open connections (never unlink the files while open).
             let analyticsQueue = SQLiteAnalyticsQueue(
@@ -375,7 +384,15 @@ final class YamlWorld {
             // singleton whose in-memory flag survives the storage wipe.
             SDKInstance.shared.debugOverlayControllerSnapshot().setVisible(false)
         }
+        // An update over an older SDK: no storage version marker, so this launch's migrator moves the legacy keys. Only
+        // on a `clearState` launch: a relaunch keeps the marker the first migration wrote.
+        if clearState && seeds["legacy_install"] != nil {
+            UserDefaults(suiteName: SdkHarness.storageSuite)?.removeObject(forKey: "storage.version")
+        }
         applySeeds()
+        if restartsStorage {
+            await sdk.restartStorageForTesting()
+        }
         ComponentTestHost.enableAccessibilityAutomation()
         GoldenFonts.install()
         // Thumbnail videos would otherwise play real frames during golden
@@ -569,7 +586,49 @@ final class YamlWorld {
                 defaults?.set("\(value)", forKey: "identity.device_id")
             } else if key.hasPrefix("raw:"), let storageKey = rawStorageKey(String(key.dropFirst(4))) {
                 defaults?.set("\(value)", forKey: storageKey)
+            } else if key == "legacy_install", let legacy = value as? [String: Any] {
+                Self.writeLegacyInstall(legacy)
             }
+        }
+    }
+
+    /// The standard-defaults keys an SDK from before the unified storage kept (`LocalStorageMigrator.swift`).
+    private static let legacyKeys = [
+        "digia_anonymous_id", "digia_engage_device_id", "digia_user_id", "digia_analytics_queue",
+        "digia_debug_overlay_bubble_visible", "digia_anchorless_capture_enabled", "digia_anchorless_capture_include_text",
+        "digia_anchorless_capture_include_media", "digia_anchorless_capture_include_structure",
+        "digia_component_registry_recording_enabled", "digia_live_testing_enabled", "digia_live_testing_device_name",
+    ]
+
+    private static func removeLegacyInstall() {
+        let standard = UserDefaults.standard
+        for key in legacyKeys { standard.removeObject(forKey: key) }
+        for key in standard.dictionaryRepresentation().keys where key.hasPrefix("freq:") {
+            standard.removeObject(forKey: key)
+        }
+    }
+
+    /// `seedStorage legacy_install`: writes where the older iOS SDK kept each value, in the standard defaults.
+    private static func writeLegacyInstall(_ legacy: [String: Any]) {
+        let standard = UserDefaults.standard
+        if let id = legacy["device_id"] { standard.set("\(id)", forKey: "digia_anonymous_id") }
+        if let user = legacy["user_id"] { standard.set("\(user)", forKey: "digia_user_id") }
+        if let queue = legacy["analytics_queue"] {
+            if let text = queue as? String {
+                standard.set(text, forKey: "digia_analytics_queue")
+            } else if let data = try? JSONSerialization.data(withJSONObject: queue),
+                      let text = String(data: data, encoding: .utf8) {
+                standard.set(text, forKey: "digia_analytics_queue")
+            }
+        }
+        for (campaignKey, state) in legacy["frequency"] as? [String: Any] ?? [:] {
+            standard.set("\(state)", forKey: "freq:\(campaignKey)")
+        }
+        if let visible = legacy["debug_bubble_visible"] as? Bool {
+            standard.set(visible, forKey: "digia_debug_overlay_bubble_visible")
+        }
+        if let name = (legacy["live_test"] as? [String: Any])?["device_name"] {
+            standard.set("\(name)", forKey: "digia_live_testing_device_name")
         }
     }
 
