@@ -17,13 +17,19 @@ let yamlViewHostHandlers: [String: YamlHandler] = [
 
 /// The app's one screen in the View host: "App home", then the mounted slots and anchors top to bottom, as
 /// `YamlHostHome` lays them out, and a `DigiaHostView` as the last, full-screen subview while the host is mounted.
+/// Once something is mounted below the fold, the column moves into a `UIScrollView` and each below-fold item is
+/// drawn under a 1500 pt spacer, as `YamlHostHome` does; until then the screen is unchanged.
 @MainActor
 final class YamlViewHostScreen: UIViewController {
     private let mounts: YamlHostMounts
     private let topInset: CGFloat
     private let column = UIStackView()
     private var views: [YamlHostMounts.Item: UIView] = [:]
+    /// Each below-fold item's spacer and view.
+    private var belowFoldViews: [YamlHostMounts.Item: [UIView]] = [:]
+    private var scroll: UIScrollView?
     private var observation: AnyCancellable?
+    private var belowFoldObservation: AnyCancellable?
     private(set) var host: DigiaHostView?
 
     init(mounts: YamlHostMounts, topInset: CGFloat = 0, withHost: Bool) {
@@ -51,6 +57,7 @@ final class YamlViewHostScreen: UIViewController {
         ])
         column.addArrangedSubview(Self.label("App home"))
         observation = mounts.$items.sink { [weak self] items in self?.show(items) }
+        belowFoldObservation = mounts.$belowFold.sink { [weak self] items in self?.showBelowFold(items) }
         if let host { attach(host) }
     }
 
@@ -90,6 +97,52 @@ final class YamlViewHostScreen: UIViewController {
             column.insertArrangedSubview(view, at: index + 1)
         }
         view.layoutIfNeeded()
+    }
+
+    /// Below-fold items go after every above-fold item, each under its own spacer.
+    private func showBelowFold(_ items: [YamlHostMounts.Item]) {
+        for (item, views) in belowFoldViews where !items.contains(item) {
+            views.forEach { $0.removeFromSuperview() }
+            belowFoldViews[item] = nil
+        }
+        guard !items.isEmpty else { return }
+        embedInScrollView()
+        for item in items where belowFoldViews[item] == nil {
+            let spacer = UIView()
+            spacer.heightAnchor.constraint(equalToConstant: 1500).isActive = true
+            let view = make(item)
+            column.addArrangedSubview(spacer)
+            column.addArrangedSubview(view)
+            belowFoldViews[item] = [spacer, view]
+        }
+        view.layoutIfNeeded()
+    }
+
+    /// Moves the column into a vertical scroll view filling the screen, under the host view.
+    private func embedInScrollView() {
+        guard scroll == nil else { return }
+        let scroll = UIScrollView()
+        self.scroll = scroll
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.contentInsetAdjustmentBehavior = .never
+        column.removeFromSuperview()
+        if let host, host.superview === view {
+            view.insertSubview(scroll, belowSubview: host)
+        } else {
+            view.addSubview(scroll)
+        }
+        scroll.addSubview(column)
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: view.topAnchor, constant: topInset),
+            scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            column.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
+            column.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
+            column.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
+            column.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
+            column.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
+        ])
     }
 
     private func make(_ item: YamlHostMounts.Item) -> UIView {
