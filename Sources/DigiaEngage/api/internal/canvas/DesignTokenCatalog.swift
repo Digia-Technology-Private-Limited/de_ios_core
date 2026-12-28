@@ -149,6 +149,7 @@ func canonicalCampaignColorHex(_ raw: Any?) -> String? {
     guard var value = raw as? String else { return nil }
     value = value.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
     guard value.first == "#" else { return nil }
+    // trap-safe: `first == "#"` implies non-empty.
     value.removeFirst()
     if value.count == 3 { value = value.map { "\($0)\($0)" }.joined() }
     if value.count == 6 { value = "FF" + value }

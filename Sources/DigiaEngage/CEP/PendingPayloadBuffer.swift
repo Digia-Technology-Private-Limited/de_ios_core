@@ -56,6 +56,7 @@ public final class PendingPayloadBuffer {
             heldAt = entries.remove(at: index).heldAt
         }
         if entries.count >= Self.capacity {
+            // trap-safe: `capacity` is 20, so `entries` is non-empty here.
             onDrop(entries.removeFirst().trigger, .superseded)
         }
         entries.append((trigger, heldAt))

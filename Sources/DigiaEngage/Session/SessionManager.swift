@@ -45,8 +45,11 @@ final class SessionManager: @unchecked Sendable {
         let savedLastActivity = savedLastActivityStr.flatMap { Int64($0) }
 
         if let savedSessionId, !savedSessionId.isEmpty,
-           let savedLastActivity,
-           (now - savedLastActivity) < timeoutMs {
+           let savedLastActivity, savedLastActivity >= 0,
+           // Audit P2-02: total — a tampered last_activity_ms of Int64.min
+           // traps (now - saved); reporting-overflow can only wrap with a
+           // forged future value, which still degrades to a comparison.
+           now.subtractingReportingOverflow(savedLastActivity).partialValue < timeoutMs {
             self._sessionId = savedSessionId
             self._lastActivityMs = now
             self.persistedActivityMs = now

@@ -87,7 +87,8 @@ final class LiveTestAckReporter {
     /// `received` that lands after the `failed` it preceded changes nothing.
     private func post(_ body: [String: Any], endpoint: String = DigiaEndpoints.liveTestAck) {
         guard config != nil else { return }
-        guard let data = try? JSONSerialization.data(withJSONObject: body) else { return }
+        // Audit P0-17: JSONSafe — a live-test NaN payload would raise through try?.
+        guard let data = JSONSafe.data(body) else { return }
 
         let headers = ["Content-Type": "application/json"]
 

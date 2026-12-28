@@ -204,7 +204,10 @@ private struct AnchorlessAxisPlacement: Equatable {
     }
 }
 
-private enum AnchorlessAxisRule: Equatable {
+// Internal (not private) so the shield's regression test can construct a
+// hostile rule directly: the inverted-range trap it guards against (audit
+// P0-11) is only reachable through this type.
+enum AnchorlessAxisRule: Equatable {
     case nearFixed(offset: CGFloat, size: CGFloat)
     case farFixed(offset: CGFloat, size: CGFloat)
     case centered(size: CGFloat)
@@ -212,7 +215,8 @@ private enum AnchorlessAxisRule: Equatable {
     case proportional(nearFraction: CGFloat, farFraction: CGFloat)
     case widthScaled(topRatio: CGFloat, height: CGFloat)
 
-    static func fromWire(_ wire: AnchorlessRuleWire, axis: AnchorlessAxis) -> AnchorlessAxisRule? {
+    fileprivate static func fromWire(_ wire: AnchorlessRuleWire, axis: AnchorlessAxis) -> AnchorlessAxisRule? {
+        // fileprivate: the wire types stay private; only resolve's inputs are public-to-module.
         let rule: AnchorlessAxisRule?
         switch (wire.kind, axis) {
         case ("startFixed", .horizontal):
@@ -277,21 +281,25 @@ private enum AnchorlessAxisRule: Equatable {
     }
 
     func resolve(extent: CGFloat, crossExtent: CGFloat) -> ClosedRange<CGFloat>? {
-        let span: ClosedRange<CGFloat>
+        // Audit P0-11: validate lower <= upper BEFORE building any ClosedRange,
+        // for every case — `nearInset...(extent - farInset)` with
+        // startInset + endInset > extent traps while building the range, so the
+        // old guard below it never ran.
+        let bounds: (CGFloat, CGFloat)
         switch self {
-        case let .nearFixed(offset, size): span = offset...(offset + size)
-        case let .farFixed(offset, size): span = (extent - offset - size)...(extent - offset)
-        case let .centered(size): span = ((extent - size) / 2)...((extent + size) / 2)
-        case let .stretch(nearInset, farInset): span = nearInset...(extent - farInset)
+        case let .nearFixed(offset, size): bounds = (offset, offset + size)
+        case let .farFixed(offset, size): bounds = (extent - offset - size, extent - offset)
+        case let .centered(size): bounds = ((extent - size) / 2, (extent + size) / 2)
+        case let .stretch(nearInset, farInset): bounds = (nearInset, extent - farInset)
         case let .proportional(nearFraction, farFraction):
-            span = (nearFraction * extent)...(farFraction * extent)
+            bounds = (nearFraction * extent, farFraction * extent)
         case let .widthScaled(topRatio, height):
             let top = topRatio * crossExtent
-            span = top...(top + height)
+            bounds = (top, top + height)
         }
-        guard span.lowerBound.isFinite,
-              span.upperBound.isFinite,
-              span.lowerBound >= 0,
+        guard let valid = DigiaSafe.range(Double(bounds.0), Double(bounds.1)) else { return nil }
+        let span = CGFloat(valid.lowerBound)...CGFloat(valid.upperBound)
+        guard span.lowerBound >= 0,
               span.lowerBound < span.upperBound,
               span.upperBound <= extent
         else { return nil }

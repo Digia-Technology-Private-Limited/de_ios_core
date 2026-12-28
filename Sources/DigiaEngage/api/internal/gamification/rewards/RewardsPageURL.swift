@@ -2,6 +2,9 @@ import Foundation
 
 /// The rewards page address and what its web view may load.
 enum RewardsPageURL {
+    // trap-safe: hard-coded literals that always parse. Kept as force unwraps
+    // (see the lint allowlist): any fallback URL would be a lie, and these
+    // cannot fail — but they must stay literals.
     static let productionDefault = URL(string: "https://rewards.digia.tech")!
     static let sandboxDefault = URL(string: "https://rewards-dev.digia.tech")!
 

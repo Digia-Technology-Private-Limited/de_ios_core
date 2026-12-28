@@ -32,6 +32,7 @@ final class SignalGate {
         if isOpen {
             send(signal, 0)
         } else {
+            // trap-safe: `maxHeld` is 200, so `held` is non-empty here.
             if held.count == Self.maxHeld { held.removeFirst() }
             held.append((signal, nowMs()))
         }

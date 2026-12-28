@@ -20,6 +20,8 @@ final class SQLiteQueueStore {
 
     /// Below SQLite's default host-parameter limit.
     private static let chunkSize = 500
+    // trap-safe: `chunkSize` is a positive constant, and `$0 + chunkSize` stays
+    // far below `Int.max` (`$0` is an array offset).
 
     let connection: SQLiteConnection
 
@@ -157,9 +159,7 @@ final class SQLiteQueueStore {
     /// Checked first: `JSONSerialization` raises an Objective-C exception,
     /// which Swift cannot catch, on such a value.
     static func encode(_ payload: [String: Any]) -> String? {
-        guard JSONSerialization.isValidJSONObject(payload),
-              let data = try? JSONSerialization.data(withJSONObject: payload)
-        else { return nil }
+        guard let data = JSONSafe.data(payload) else { return nil }
         return String(data: data, encoding: .utf8)
     }
 
@@ -200,6 +200,8 @@ final class SQLiteQueueStore {
     }
 
     private static func chunks<T>(_ values: [T]) -> [[T]] {
+        // trap-safe: `chunkSize` (500) is a positive constant, so `stride`
+        // never traps and each slice is clamped to `values.count`.
         stride(from: 0, to: values.count, by: chunkSize).map {
             Array(values[$0..<min($0 + chunkSize, values.count)])
         }

@@ -79,12 +79,17 @@ func canvasStoryItem(_ page: CampaignCanvasStoryPage) -> StoryItemConfig {
     return StoryItemConfig(
         type: mediaType,
         url: page.thumbnailUrl,
-        duration: Int(max(page.duration, 0) * 1000),
+        // Audit P0-07: total — parse clamps to ClientLimits, and the sink
+        // clamps again so a hand-built page can never trap Int()/Int64().
+        duration: DigiaSafe.clampedInt(
+            max(page.duration, 0) * 1000, 0, Int(ClientLimits.storyDurationMs), fallback: 5000),
         thumbnailPlayback: StoryThumbnailPlaybackConfig(
-            startTimeMs: Int64(page.thumbnailPlayback.startTime * 1000),
+            startTimeMs: DigiaSafe.int64(
+                min(max(page.thumbnailPlayback.startTime * 1000, 0), ClientLimits.storyStartTimeMs)) ?? 0,
             durationMode: page.thumbnailPlayback.fixedDuration ? .fixed : .full,
             durationMs: page.thumbnailPlayback.fixedDuration
-                ? Int64(page.thumbnailPlayback.duration * 1000)
+                ? DigiaSafe.int64(
+                    min(max(page.thumbnailPlayback.duration * 1000, 0), ClientLimits.storyDurationMs)) ?? 5000
                 : nil
         ),
         // A video page's poster is its still, drawn on the rail at the tile's fit
@@ -535,9 +540,11 @@ struct CanvasCarouselRenderer: View {
             stopAutoPlay()
             return
         }
+        // Audit H-02/N-14: floor the timer (see inline renderer).
+        let interval = max(autoPlayInterval, Double(ClientLimits.carouselTimerFloorMs) / 1000)
         if let sleep = InlineCarouselRenderer.autoPlaySleepForTesting {
             guard autoPlayTask == nil else { return }
-            let intervalNs = UInt64(max(0.001, autoPlayInterval) * 1_000_000_000)
+            let intervalNs = UInt64(interval * 1_000_000_000)
             autoPlayTask = Task { @MainActor in
                 while !Task.isCancelled {
                     do { try await sleep(intervalNs) } catch { return }
@@ -560,7 +567,7 @@ struct CanvasCarouselRenderer: View {
             }
             return
         }
-        let timer = Timer(timeInterval: autoPlayInterval, repeats: true) { _ in
+        let timer = Timer(timeInterval: interval, repeats: true) { _ in
             Task { @MainActor in
                 // A finger holds the strip or it is still travelling: leave it.
                 // The settle that follows restarts a full interval.
@@ -610,8 +617,12 @@ internal func carouselRestingPage(
     pageCount: Int
 ) -> (page: Int, aligned: Bool) {
     guard stride > 0, stride.isFinite, offset.isFinite, pageCount > 0 else { return (0, true) }
-    let page = min(max(Int((offset / stride).rounded()), 0), pageCount - 1)
-    return (page, abs(offset - CGFloat(page) * stride) < 1)
+    // Clamp before converting: a finite-but-huge offset (hostile geometry)
+    // would trap a bare `Int()` past 2^63.
+    let rawPage = (offset / stride).rounded()
+    let clampedPage = rawPage.isFinite ? min(max(rawPage, 0), CGFloat(pageCount - 1)) : 0
+    let page = Int(clampedPage)
+    return (min(max(page, 0), pageCount - 1), abs(offset - CGFloat(page) * stride) < 1)
 }
 
 /// The page an autoplay tick moves a strip to from `current`, or nil when a
@@ -718,7 +729,8 @@ final class CarouselStripMotion {
         Self.pendingRestChecks += 1
         Task { @MainActor [weak self] in
             defer { Self.pendingRestChecks = max(0, Self.pendingRestChecks - 1) }
-            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            // Audit P0-14/C-3: saturating — UInt64(delay * 1e9) traps past ~1.8e13 ms.
+            try? await Task.sleep(nanoseconds: DigiaSafe.nanoseconds(seconds: delay))
             guard let self, self.generation == expected else { return }
             onRest()
         }

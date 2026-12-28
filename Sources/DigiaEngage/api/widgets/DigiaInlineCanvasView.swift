@@ -75,7 +75,7 @@ struct DigiaInlineCanvasView: View {
             while !Task.isCancelled {
                 tick &+= 1
                 let now = runtime.timeAnchor.nowMs()
-                let wait = UInt64(max(1, min(1_000, 1_000 - (now % 1_000))))
+                let wait = UInt64(max(1, min(1_000, 1_000 - (now % 1_000)))) // trap-safe: clamped to 1...1000; `%` divisor is the literal 1000.
                 if let sleep = Self.tickSleepForTesting {
                     try? await sleep(wait * 1_000_000)
                 } else {

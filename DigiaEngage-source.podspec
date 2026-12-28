@@ -45,10 +45,15 @@ Pod::Spec.new do |s|
   s.swift_version    = '6.0'
 
   # Compile from source (no vendored_frameworks). Sources/DigiaEngage is pure Swift — resource
-  # bundles keep SDK-owned assets available to local source consumers. The one Objective-C file is
-  # the `+load` that starts the launch splash hook (Swift cannot define `+load`). Its header stays
-  # private, so the pod's module is unchanged for hosts. CocoaPods links static pods with -ObjC.
-  s.source_files     = ['Sources/DigiaEngage/**/*.swift', 'Sources/DigiaEngageSplashLoader/**/*.{h,m}']
+  # bundles keep SDK-owned assets available to local source consumers. Two Objective-C sources:
+  # the `+load` that starts the launch splash hook (Swift cannot define `+load`; its header stays
+  # private, so the pod's module is unchanged for hosts; CocoaPods links static pods with -ObjC),
+  # and the shield trampoline (the leaf-ObjC `@try/@catch` shim in Sources/DigiaEngageObjC), which
+  # compiles into the same target so Swift sees `DigiaTry` through the umbrella header with no
+  # import. That header is unavoidably public in this single-target dev-source build (a private
+  # header would be invisible to Swift); the published fat binary is built via
+  # FatBuild/project.yml, where the shim is a separate static library whose headers never ship.
+  s.source_files     = ['Sources/DigiaEngage/**/*.swift', 'Sources/DigiaEngageSplashLoader/**/*.{h,m}', 'Sources/DigiaEngageObjC/**/*.{h,m}']
   s.private_header_files = 'Sources/DigiaEngageSplashLoader/include/*.h'
   s.resource_bundles = {
     'DigiaEngage' => ['Sources/DigiaEngage/Resources/**/*']

@@ -607,6 +607,12 @@ final class ReelsSurface: ObservableObject, CampaignSurface {
         close(showing, reason: reason)
     }
 
+    func dismissForFailure(cepCampaignId: String) {
+        for occupant in occupants where occupant.cepCampaignId == cepCampaignId {
+            end(occupant, reason: .cancelled)
+        }
+    }
+
     /// Takes the player of delivery `payload` off the screen: a CEP cancel of one on screen ends it like any close
     /// (the CEP hears `cancelled`); a watchdog's teardown reaches here already settled, unseen, and stays silent.
     func dismiss(_ payload: CEPTriggerPayload) {

@@ -27,9 +27,12 @@ struct BoundedEntryBuffer {
     mutating func append(_ entry: QueueEntry, maxEvents: Int) {
         entries.removeAll { $0.eventId == entry.eventId }
         entries.append(entry)
-        let overflow = entries.count - min(limit, maxEvents)
+        // Audit P2-05: total — a negative host maxEvents makes overflow exceed
+        // the count and removeFirst trap; clamp the cap and the removal.
+        let cap = max(0, min(limit, maxEvents))
+        let overflow = entries.count - cap
         if overflow > 0 {
-            entries.removeFirst(overflow)
+            entries.removeFirst(min(overflow, entries.count))
             log.w("Memory queue exceeded its cap — dropping \(overflow) oldest event(s)")
         }
     }

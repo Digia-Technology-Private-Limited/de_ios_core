@@ -21,7 +21,8 @@ final class AppOpensCounter {
     func countOpen() {
         guard !opened else { return }
         opened = true
-        if let value { save(value + 1) }
+        // Audit P2-04: total — a forged Int.max count traps value + 1.
+        if let value { save(min(value, Int.max - 1) + 1) }
     }
 
     /// Loads the stored count once, adding an open counted before it loaded.
@@ -37,7 +38,7 @@ final class AppOpensCounter {
         }
         let stored = storage.integer(forKey: Self.storageKey)
         value = stored
-        if opened { save(stored + 1) }
+        if opened { save(min(stored, Int.max - 1) + 1) }
     }
 
     private func save(_ count: Int) {

@@ -91,6 +91,7 @@ private func scalar(_ value: Any, _ stringMax: Int) -> Any? {
 private func cutString(_ value: String, _ max: Int) -> String {
     var units = Array(value.utf16.prefix(max))
     // A high surrogate at the cut would be left without its pair.
+    // trap-safe: `last` is bound non-nil, so `units` is non-empty here.
     if let last = units.last, (0xD800...0xDBFF).contains(last) { units.removeLast() }
     return String(decoding: units, as: UTF16.self)
 }

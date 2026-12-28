@@ -30,10 +30,15 @@ extension Dictionary where Key == String, Value == Any {
     }
 
     func double(_ key: String, default fallback: Double) -> Double {
-        if let value = self[key] as? Double { return value }
-        if let value = self[key] as? NSNumber { return value.doubleValue }
-        if let value = self[key] as? String, let parsed = Double(value) { return parsed }
-        return fallback
+        let raw: Double?
+        if let value = self[key] as? Double { raw = value } else if let value = self[key] as? NSNumber {
+            raw = value.doubleValue
+        } else if let value = self[key] as? String { raw = Double(value) } else { raw = nil }
+        // A string-typed number ("nan", "inf", "1e999") parses to a non-finite
+        // Double; passing it on would poison every "clamp then Int()" that
+        // looks safe (audit RC-3: min(max(NaN,…)) stays NaN). Fall back instead.
+        guard let result = raw, result.isFinite else { return fallback }
+        return result
     }
 
     func long(_ key: String, default fallback: Int64) -> Int64 {

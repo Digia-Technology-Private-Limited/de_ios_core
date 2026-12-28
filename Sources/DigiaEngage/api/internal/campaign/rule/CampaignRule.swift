@@ -188,13 +188,14 @@ private func parseEnvelope(_ json: Any?) throws -> CampaignRule {
     guard let json = json as? [String: Any] else { try malformed("rule is not an object") }
     // A missing or invalid priority degrades to the default, never drops the rule.
     let priority = json["priority"]
-    let validPriority = ruleJSONNumber(priority).map { $0.isFinite } ?? false
+    let parsedPriority = ruleJSONNumber(priority).flatMap { $0.isFinite ? $0 : nil }
+    let validPriority = parsedPriority != nil
     guard let trigger = json["trigger"] as? [String: Any],
           let anyTriggers = trigger["any"] as? [Any]
     else { try malformed("trigger has no any list") }
     return .valid(
         ValidRule(
-            priority: validPriority ? ruleJSONNumber(priority)! : defaultPriority,
+            priority: parsedPriority ?? defaultPriority,
             priorityDefaulted: !validPriority,
             triggers: try anyTriggers.map(parseTrigger),
             conditions: try parseNode(json["conditions"], leaves: ["attribute", "device"]),
