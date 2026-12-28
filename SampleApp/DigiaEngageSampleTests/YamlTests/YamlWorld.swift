@@ -236,6 +236,8 @@ final class YamlWorld {
         // on a relaunch, so golden files stay on the phone frame across their
         // stopApp/relaunch rounds.
         if !bootedOnce { phoneHost = mountPhone; tabletHost = mountTablet; attachesHost = attachHost; bootedOnce = true }
+        // `auto` is kept on a relaunch too: the SDK's attached host stays the only one.
+        let mountHost = mountHost && !attachesHost
         if let old = window {
             // A relaunch is a new process: the old screen goes with it.
             old.isHidden = true
