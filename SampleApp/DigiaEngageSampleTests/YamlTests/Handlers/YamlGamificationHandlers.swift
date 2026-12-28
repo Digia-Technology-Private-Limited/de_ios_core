@@ -200,9 +200,9 @@ let yamlGamificationHandlers: [String: YamlHandler] = [
            world?.network.isHolding("skinBundle") != true { return true }
         // A game trigger asks for its grant off the main actor, so the fake network can look idle before the request
         // reaches it: wait while a gamification delivery is still pending, unless a game is loading (its own wait
-        // above) or the test holds the grant.
+        // above) or the test holds the grant or the skin download the open waits for.
         if GamePresenter.loading == nil, world?.network.isHolding("gamificationGrantChance") != true,
-           let world {
+           world?.network.isHolding("skinBundle") != true, let world {
             let gameKeys = Set(world.campaigns.filter { $0["campaignType"] as? String == "gamification" }
                 .compactMap { $0["campaignKey"] as? String })
             if world.cep.deliveries.contains(where: {

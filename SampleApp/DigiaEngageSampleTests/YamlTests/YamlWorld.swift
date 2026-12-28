@@ -436,7 +436,9 @@ final class YamlWorld {
         let screenFirst = splashDrawsScreenBeforeInitialize(self)
         if screenFirst { try mount(mountPhone: phoneHost, mountTablet: tabletHost, mountHost: mountHost) }
         // `launchApp config` overrides the analytics keys and the host's font family only; without it, today's config exactly.
-        let family = fontFamily ?? GoldenFonts.family
+        // A game test's host sets no font unless it asks (`config.fontFamily`): the golden font is for screenshots, which no
+        // game test takes, and a host family would hide the campaign's own from the skin's init.
+        let family = fontFamily ?? (yamlDir.lastPathComponent == "gamification" ? nil : GoldenFonts.family)
         let config = analytics.map {
             DigiaConfig(apiKey: "test-api-key", fontFamily: family, analyticsConfig: $0, wrapperBinding: wrapper)
         } ?? DigiaConfig(apiKey: "test-api-key", fontFamily: family, wrapperBinding: wrapper)
