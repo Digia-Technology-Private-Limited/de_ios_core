@@ -185,7 +185,7 @@ final class GameOpenWatchdog {
         let generation = bridge.beginLoading()
         phaseTask?.cancel()
         phaseTask = Task { @MainActor [weak self, weak bridge] in
-            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            await GameTimerSleep.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
             guard !Task.isCancelled else { return }
             guard let self, let bridge else { return }
             self.phaseTask = nil
@@ -213,5 +213,20 @@ final class GameOpenWatchdog {
         phaseTask = nil
         phaseRemaining = nil
         phaseArmedAt = nil
+    }
+}
+
+/// Test seam: the game's load/ready phase timer, skin `http` watchdog and device-facts poll wait through
+/// `forTesting` when it is set (the YAML driver's fake clock, so `advanceTime` fires them). Nil in production,
+/// where each waits on `Task.sleep` as before.
+enum GameTimerSleep {
+    nonisolated(unsafe) static var forTesting: ((UInt64) async throws -> Void)?
+
+    static func sleep(nanoseconds: UInt64) async {
+        if let sleep = forTesting {
+            try? await sleep(nanoseconds)
+        } else {
+            try? await Task.sleep(nanoseconds: nanoseconds)
+        }
     }
 }

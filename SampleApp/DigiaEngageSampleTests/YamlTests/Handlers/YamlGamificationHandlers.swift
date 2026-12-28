@@ -1,13 +1,20 @@
+@testable import DigiaEngage
+import Foundation
+import UIKit
+import WebKit
+
 /// The gamification commands (`commands-gamification.yaml`). The iOS game runs a real `WKWebView` on the cached
-/// skin (design §7.2 of `ai_docs/yaml/gamification-yaml-test-design.md`).
+/// skin (design §7.2 of `ai_docs/yaml/gamification-yaml-test-design.md`): the stub skin pushes every `__receive`
+/// argument onto `window.__digiaLog`, which the driver reads back; skin messages go in through the real `digia`
+/// script message handler. Mirrors the Android `handlers/Gamification.kt`.
 let yamlGamificationHandlers: [String: YamlHandler] = [
-    "mockSkin": unsupported("mockSkin is not implemented yet"),
-    "skinPage": unsupported("skinPage is not implemented yet"),
-    "skinSend": unsupported("skinSend is not implemented yet"),
-    "assertSkin": unsupported("assertSkin is not implemented yet"),
-    "assertGame": unsupported("assertGame is not implemented yet"),
-    "assertSkinCache": unsupported("assertSkinCache is not implemented yet"),
-    "seedSkinCache": unsupported("seedSkinCache is not implemented yet"),
+    "mockSkin": mockSkin,
+    "skinPage": skinPage,
+    "skinSend": skinSend,
+    "assertSkin": assertSkin,
+    "assertGame": assertGame,
+    "assertSkinCache": assertSkinCache,
+    "seedSkinCache": seedSkinCache,
     "setGameDevice": unsupported("setGameDevice is not implemented yet"),
     "emitMotionSample": unsupported("emitMotionSample is not implemented yet"),
     "assertGameSensors": unsupported("assertGameSensors is not implemented yet"),
@@ -18,3 +25,464 @@ let yamlGamificationHandlers: [String: YamlHandler] = [
     "rewardsPageSend": unsupported("rewardsPageSend is not implemented yet"),
     "assertRewardsPage": unsupported("assertRewardsPage is not implemented yet"),
 ]
+
+/// The test's fake skin, made on first use (a gamification command or a game `mockApi` endpoint): only a
+/// gamification test ever makes one, so no other test's code path changes.
+@MainActor func yamlGame(_ world: YamlWorld) -> YamlGameSession {
+    if let game = world.game { return game }
+    let game = YamlGameSession(world: world)
+    world.game = game
+    return game
+}
+
+/// One gamification test's skin behaviour and what the driver has read back from the game web views.
+@MainActor final class YamlGameSession {
+    private weak var world: YamlWorld?
+
+    /// `mockSkin ready`: nil auto (on the first `init`), a negative value never, else that many ms after the first
+    /// `init` on the test clock.
+    var readyDelayMs: Int64?
+
+    /// Every game presentation seen, oldest first, with what its page logged. A torn-down page loses its log, so
+    /// the last read is kept.
+    private var views: [(game: GamePresentation, log: [[String: Any]], firstInitAt: TimeInterval?, readied: Bool)] = []
+
+    /// `assertSkin since: lastCheck`: the message count at the previous `assertSkin`.
+    var lastCheck = 0
+
+    private var poller: Task<Void, Never>?
+
+    init(world: YamlWorld) {
+        self.world = world
+        let clock = world.clock
+        // The game's 15 s load, 5 s ready, 30 s skin `http` and 5 s device-facts timers count on the test clock.
+        GameTimerSleep.forTesting = { try await clock.sleep(nanoseconds: $0) }
+        poller = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                await self?.poll()
+                try? await Task.sleep(nanoseconds: 20_000_000)
+            }
+        }
+    }
+
+    /// Teardown: no game, timer seam or poller outlives the test.
+    func end() {
+        poller?.cancel()
+        poller = nil
+        GameTimerSleep.forTesting = nil
+        GamePresenter.dismiss(reason: "user")
+        // `SDKInstance.resetForTesting` leaves the presenter's statics: the next test must not find this game busy.
+        for game in [SDKInstance.shared.controller.activeGame, GamePresenter.loading].compactMap({ $0 }) {
+            game.webCoordinator?.view.removeFromSuperview()
+            game.webCoordinator?.teardown()
+        }
+        GamePresenter.loading = nil
+        GamePresenter.pendingTestOpen = nil
+        SDKInstance.shared.controller.dismissGame()
+    }
+
+    /// The game on screen, loading, or the last one seen.
+    var newest: GamePresentation? {
+        SDKInstance.shared.controller.activeGame ?? GamePresenter.loading ?? views.last?.game
+    }
+
+    /// Settle waits while a game is closing (it still owns the surface, so a new open would be `busy`) or its page is
+    /// still loading: the web content process takes real time, and Android's fake page commits at once, so a test's
+    /// next step (`background`, `advanceTime`) expects the commit already done.
+    var isBusy: Bool {
+        if let loading = GamePresenter.loading, !loading.didFinish, loading.webCoordinator?.view.isLoading == true {
+            return true
+        }
+        return [SDKInstance.shared.controller.activeGame, GamePresenter.loading].contains { game in
+            guard let game else { return false }
+            return game.isClosing || game.didFinish
+        }
+    }
+
+    /// Every message the SDK sent to any game page, in order.
+    var sent: [[String: Any]] { views.flatMap(\.log) }
+
+    /// Notes a new game, reads the newest page's log, and answers `init` with `ready` as `mockSkin` says.
+    func poll() async {
+        guard let world else { return }
+        if let live = SDKInstance.shared.controller.activeGame ?? GamePresenter.loading,
+           !views.contains(where: { $0.game === live })
+        {
+            views.append((live, [], nil, false))
+        }
+        guard let index = views.indices.last,
+              !views[index].game.didFinish,
+              let view = views[index].game.webCoordinator?.view
+        else { return }
+        let game = views[index].game
+        let log = await Self.readLog(view)
+        // The game may have changed while the script ran.
+        guard let at = views.firstIndex(where: { $0.game === game }) else { return }
+        if log.count >= views[at].log.count { views[at].log = log }
+        guard !views[at].readied else { return }
+        if views[at].firstInitAt == nil, views[at].log.contains(where: { $0["type"] as? String == "init" }) {
+            views[at].firstInitAt = world.clock.nowSeconds
+        }
+        guard let initAt = views[at].firstInitAt else { return }
+        let delay = readyDelayMs
+        if let delay, delay < 0 { return }
+        if let delay, world.clock.nowSeconds - initAt < Double(delay) / 1000 { return }
+        views[at].readied = true
+        await Self.post(view, #"{"type":"ready","payload":{"bridgeVersion":2}}"#)
+    }
+
+    static func readLog(_ view: WKWebView) async -> [[String: Any]] {
+        guard let text = try? await view.evaluateJavaScript("JSON.stringify(window.__digiaLog || [])") as? String,
+              let items = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [Any]
+        else { return [] }
+        return items.compactMap { item in
+            guard let json = item as? String else { return item as? [String: Any] }
+            return (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any]
+        }
+    }
+
+    /// Posts `raw` as the skin's `window.webkit.messageHandlers.digia.postMessage(raw)`.
+    static func post(_ view: WKWebView, _ raw: String) async {
+        guard let data = try? JSONSerialization.data(withJSONObject: raw, options: [.fragmentsAllowed]),
+              let literal = String(data: data, encoding: .utf8)
+        else { return }
+        _ = try? await view.evaluateJavaScript("window.webkit.messageHandlers.digia.postMessage(\(literal)); 0")
+    }
+
+    // MARK: - The skin disk cache
+
+    static var skinsDir: URL? {
+        SkinFileCache.defaultCachesDirectory?.appendingPathComponent("digia-engage-skins")
+    }
+
+    static func clearSkinCache() {
+        if let dir = skinsDir { try? FileManager.default.removeItem(at: dir) }
+    }
+}
+
+// MARK: - mockSkin, skinPage, skinSend
+
+@MainActor private func mockSkin(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    let game = yamlGame(world)
+    if let load = args["load"] as? String, load != "auto" {
+        // The SDK loads the cached file with `loadFileURL`, which no `WKURLSchemeHandler` can hold or fail
+        // (design §7.2's iOS column); a held or failing load needs an SDK load seam no test uses yet.
+        throw YamlTestFailure("unsupported on ios: mockSkin load \(load) needs an SDK load seam", line: world.step.line)
+    }
+    if args["httpStatus"] != nil {
+        throw YamlTestFailure("unsupported on ios: mockSkin httpStatus (the skin loads from a file, with no HTTP status)",
+                              line: world.step.line)
+    }
+    if args["webView"] != nil {
+        throw YamlTestFailure("unsupported on ios: mockSkin webView unavailable needs an SDK factory flag",
+                              line: world.step.line)
+    }
+    if args.keys.contains("ready") {
+        switch args["ready"] {
+        case let text as String where text == "auto": game.readyDelayMs = nil
+        case let text as String where text == "never": game.readyDelayMs = -1
+        case let ms as Int: game.readyDelayMs = Int64(ms)
+        case let text as String:
+            guard let ms = yamlDurationMs(text) else {
+                throw YamlTestFailure("mockSkin: bad ready \"\(text)\"", expected: "auto, never or a duration like 2s",
+                                      line: world.step.line)
+            }
+            game.readyDelayMs = ms
+        default:
+            throw YamlTestFailure("mockSkin: bad ready", expected: "auto, never or a duration like 2s",
+                                  line: world.step.line)
+        }
+    }
+}
+
+private func yamlDurationMs(_ text: String) -> Int64? {
+    let units: [(String, Int64)] = [("ms", 1), ("s", 1_000), ("m", 60_000), ("h", 3_600_000), ("d", 86_400_000)]
+    for (unit, scale) in units where text.hasSuffix(unit) {
+        if let n = Int64(text.dropLast(unit.count)) { return n * scale }
+    }
+    return nil
+}
+
+@MainActor private func newestView(_ world: YamlWorld, _ command: String) throws -> (GamePresentation, WKWebView) {
+    guard let game = world.game?.newest, let view = game.webCoordinator?.view else {
+        throw YamlTestFailure("\(command): no game web view exists", expected: "a game opened first",
+                              line: world.step.line)
+    }
+    return (game, view)
+}
+
+/// Waits for the poller's next pass, so a message the page logged is read.
+@MainActor private func settleGame(_ world: YamlWorld) async {
+    await world.settle()
+    await world.game?.poll()
+    await world.settle()
+}
+
+@MainActor private func skinPage(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    let event = args["event"] as? String ?? ""
+    let (_, view) = try newestView(world, "skinPage")
+    guard let coordinator = view.navigationDelegate as? GameWebCoordinator else {
+        throw YamlTestFailure("skinPage: the game web view is torn down", line: world.step.line)
+    }
+    switch event {
+    case "commit": coordinator.webView(view, didCommit: nil)
+    case "finish": coordinator.webView(view, didFinish: nil)
+    case "error":
+        coordinator.webView(view, didFailProvisionalNavigation: nil,
+                            withError: NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotConnectToHost))
+    case "processGone": coordinator.webViewWebContentProcessDidTerminate(view)
+    default:
+        throw YamlTestFailure("skinPage: unknown event \"\(event)\"", expected: "commit, finish, error or processGone",
+                              line: world.step.line)
+    }
+    try? await Task.sleep(nanoseconds: 20_000_000)
+    await settleGame(world)
+}
+
+@MainActor private func skinSend(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    let game = yamlGame(world)
+    await settleGame(world)
+    let (_, view) = try newestView(world, "skinSend")
+    let raw: String
+    var httpId: String?
+    if let text = args["raw"] as? String {
+        raw = text
+    } else {
+        guard let type = args["type"] as? String else {
+            throw YamlTestFailure("skinSend: needs type or raw", expected: "skinSend: { type: ready } or { raw: ... }",
+                                  line: world.step.line)
+        }
+        var message: [String: Any] = ["type": type]
+        if let id = args["id"] as? String { message["id"] = id }
+        var payload = try world.json(args["payload"]) as? [String: Any]
+        if payload == nil, args["padTo"] != nil { payload = [:] }
+        if let padTo = args["padTo"] as? Int, var padded = payload {
+            let field = type == "storage" ? "value" : "message"
+            padded[field] = ""
+            message["payload"] = padded
+            let size = (try? JSONSerialization.data(withJSONObject: message).count) ?? 0
+            if padTo > size { padded[field] = String(repeating: "x", count: padTo - size) }
+            payload = padded
+        }
+        if let payload { message["payload"] = payload }
+        if type == "http" { httpId = args["id"] as? String }
+        let data = try JSONSerialization.data(withJSONObject: message)
+        raw = String(decoding: data, as: UTF8.self)
+    }
+    let before = game.sent.count
+    await YamlGameSession.post(view, raw)
+    // The handler hops to the main actor; a skin `http` call then crosses the fake network.
+    try? await Task.sleep(nanoseconds: 30_000_000)
+    await settleGame(world)
+    if let httpId {
+        // Settled when the skin got its answer, unless its endpoint is held or the game closed.
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline {
+            if game.sent.dropFirst(before).contains(where: { $0["id"] as? String == httpId }) { break }
+            if GamePresenter.isBusy == false { break }
+            if YamlNetworkFake.gameApiEndpoints.contains(where: { world.network.isHolding($0) }) { break }
+            try? await Task.sleep(nanoseconds: 20_000_000)
+            await settleGame(world)
+        }
+    }
+}
+
+// MARK: - assertSkin, assertGame
+
+@MainActor private func assertSkin(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    let game = yamlGame(world)
+    if let since = args["since"], since as? String != "lastCheck" {
+        throw YamlTestFailure("assertSkin: unknown since \"\(since)\"", expected: "lastCheck", line: world.step.line)
+    }
+    let listArgs = args.filter { ["contains", "notContains", "inOrder", "exactly"].contains($0.key) }
+    let from = game.lastCheck
+    var all: [[String: Any]] = []
+    var messages: [[String: Any]] = []
+    // The page's script round trips land a little after the SDK acts: retry the list check for a while.
+    let deadline = Date().addingTimeInterval(listArgs.isEmpty && args["count"] == nil ? 0 : 5)
+    while true {
+        await settleGame(world)
+        all = game.sent
+        messages = args["since"] != nil ? Array(all.dropFirst(min(from, all.count))) : all
+        do {
+            try await checkYamlList(world, "messages sent to the skin", messages, listArgs)
+            try checkCount(world, messages, args["count"])
+            break
+        } catch {
+            if Date() > deadline { game.lastCheck = all.count; throw error }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+    }
+    game.lastCheck = all.count
+    if args["served"] != nil || args["loads"] != nil || args["loadedUrl"] != nil {
+        let (presentation, view) = try newestView(world, "assertSkin")
+        let html = (try? String(contentsOf: presentation.entryFile, encoding: .utf8)) ?? ""
+        // iOS always loads the cached file; its CSP is the meta tag the cache wrote into it.
+        let served: [String: Any] = [
+            "source": "cache",
+            "csp": html.contains("http-equiv=\"Content-Security-Policy\""),
+        ]
+        if let want = args["served"], !YamlMatch.matches(served, want) {
+            throw YamlTestFailure("assertSkin served", expected: YamlMatch.json(want), actual: YamlMatch.json(served),
+                                  line: world.step.line)
+        }
+        let loads = view.backForwardList.backList.count + (view.backForwardList.currentItem == nil ? 0 : 1)
+        if let want = args["loads"] as? Int, want != loads {
+            throw YamlTestFailure("assertSkin loads", expected: "\(want)", actual: "\(loads)", line: world.step.line)
+        }
+        if let want = args["loadedUrl"] as? String, want != presentation.entryFile.absoluteString {
+            throw YamlTestFailure("assertSkin loadedUrl", expected: want, actual: presentation.entryFile.absoluteString,
+                                  line: world.step.line)
+        }
+    }
+}
+
+/// `count: { match, equals }` over [messages].
+@MainActor func checkCount(_ world: YamlWorld, _ messages: [[String: Any]], _ count: Any?) throws {
+    guard let count else { return }
+    guard let map = count as? [String: Any], let want = map["equals"] as? Int, let match = map["match"] else {
+        throw YamlTestFailure("count needs match and equals", expected: "count: { match: {...}, equals: 1 }",
+                              line: world.step.line)
+    }
+    let got = messages.filter { YamlMatch.matches($0, match) }.count
+    if got != want {
+        throw YamlTestFailure(
+            "count: \(YamlMatch.json(match)) matched \(got) messages", expected: "\(want)",
+            actual: "\(got) of \(messages.count) messages:\n" +
+                messages.enumerated().map { "    \($0.offset + 1). \(YamlMatch.json($0.element))" }.joined(separator: "\n"),
+            line: world.step.line)
+    }
+}
+
+/// Whether any window of the app shows an element labelled `label`.
+@MainActor func yamlAnyWindowHasLabel(_ label: String) -> Bool {
+    let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+    return windows.contains { window in
+        !window.isHidden && YamlWorld.find(in: window, where: { object in
+            object.accessibilityLabel == label && !object.accessibilityFrame.isEmpty
+        }) != nil
+    }
+}
+
+@MainActor private func assertGame(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    _ = yamlGame(world)
+    func read() -> [String: Any] {
+        let active = SDKInstance.shared.controller.activeGame
+        let current = active ?? GamePresenter.loading
+        let muteButton = yamlAnyWindowHasLabel("Unmute") ? "unmute" : yamlAnyWindowHasLabel("Mute") ? "mute" : "none"
+        var have: [String: Any] = [
+            "open": GamePresenter.isBusy,
+            "shown": active.map { $0.isReady && !$0.isClosing && !$0.didFinish } ?? false,
+            "spinner": yamlAnyWindowHasLabel("Loading"),
+            "closeButton": yamlAnyWindowHasLabel("Close"),
+            "muteButton": muteButton,
+            "muted": current?.isMuted ?? false,
+        ]
+        if let chanceId = current?.request.chanceId { have["chanceId"] = chanceId }
+        return have
+    }
+    // The open runs through the grant, the skin download and the page's round trips: wait for a while.
+    let deadline = Date().addingTimeInterval(5)
+    var have: [String: Any] = [:]
+    while true {
+        await settleGame(world)
+        have = read()
+        let snapshot = have
+        let problems = args.filter { key, want in !YamlMatch.matches(snapshot[key], want) }
+        if problems.isEmpty { return }
+        if Date() > deadline {
+            throw YamlTestFailure(
+                "assertGame: " + problems.keys.sorted()
+                    .map { "\($0): expected \(YamlMatch.json(args[$0])), got \(YamlMatch.json(snapshot[$0]))" }
+                    .joined(separator: "; "),
+                expected: YamlMatch.json(args), actual: YamlMatch.json(have), line: world.step.line)
+        }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+    }
+}
+
+// MARK: - The skin disk cache
+
+/// `<skinId>/<version>` to the cache's entry file.
+@MainActor private func skinFile(_ world: YamlWorld, _ skin: String) throws -> URL {
+    let parts = skin.split(separator: "/", omittingEmptySubsequences: false)
+    guard parts.count >= 2, let version = Int(parts.last!), let dir = YamlGameSession.skinsDir else {
+        throw YamlTestFailure("bad skin \"\(skin)\"", expected: "<skinId>/<version>, like wheel/3", line: world.step.line)
+    }
+    let id = parts.dropLast().joined(separator: "/")
+    return dir.appendingPathComponent(SkinFileCache.directoryName(skinId: id, version: version))
+        .appendingPathComponent(SkinFileCache.fileName)
+}
+
+@MainActor private func assertSkinCache(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = yamlGame(world)
+    await settleGame(world)
+    let fm = FileManager.default
+    func size(_ url: URL) -> Int? {
+        (try? fm.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue
+    }
+    var problems: [String] = []
+    if let skin = args["skin"] as? String {
+        let file = try skinFile(world, skin)
+        let got = size(file)
+        if let want = args["present"] as? Bool, (got != nil) != want {
+            problems.append("\(skin) present: expected \(want), got \(got != nil)")
+        }
+        if args.keys.contains("bytes"), !YamlMatch.matches(got, args["bytes"]) {
+            problems.append("\(skin) bytes: expected \(YamlMatch.json(args["bytes"])), got \(got.map(String.init) ?? "null")")
+        }
+    }
+    var entries: [URL] = []
+    if let dir = YamlGameSession.skinsDir, let walk = fm.enumerator(at: dir, includingPropertiesForKeys: nil) {
+        for case let url as URL in walk where url.lastPathComponent == SkinFileCache.fileName { entries.append(url) }
+    }
+    if args.keys.contains("files"), !YamlMatch.matches(entries.count, args["files"]) {
+        problems.append("files: expected \(YamlMatch.json(args["files"])), got \(entries.count)")
+    }
+    if args.keys.contains("totalBytes") {
+        let total = entries.compactMap(size).reduce(0, +)
+        if !YamlMatch.matches(total, args["totalBytes"]) {
+            problems.append("totalBytes: expected \(YamlMatch.json(args["totalBytes"])), got \(total)")
+        }
+    }
+    if !problems.isEmpty {
+        throw YamlTestFailure(
+            "assertSkinCache: " + problems.joined(separator: "; "),
+            actual: entries.map { "\($0.path) (\(size($0) ?? 0) bytes)" }.joined(separator: ", "),
+            line: world.step.line)
+    }
+}
+
+@MainActor private func seedSkinCache(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = yamlGame(world)
+    var files: [(file: URL, bytes: Int, idleDays: Int)] = []
+    for item in args["files"] as? [Any] ?? [] {
+        guard let map = item as? [String: Any], let skin = map["skin"] as? String else {
+            throw YamlTestFailure("seedSkinCache: an item needs skin", expected: "{ skin: wheel/3, bytes: 1000 }",
+                                  line: world.step.line)
+        }
+        files.append((try skinFile(world, skin), map["bytes"] as? Int ?? 1_000, map["idleDays"] as? Int ?? 0))
+    }
+    let clear = args["clear"] as? Bool == true
+    let write: @MainActor () async -> Void = {
+        let fm = FileManager.default
+        if clear { YamlGameSession.clearSkinCache() }
+        for (file, bytes, idleDays) in files {
+            try? fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            fm.createFile(atPath: file.path, contents: nil)
+            // Sparse: the cache reads only sizes and times, never these bytes.
+            if let handle = try? FileHandle(forWritingTo: file) {
+                try? handle.truncate(atOffset: UInt64(bytes))
+                try? handle.close()
+            }
+            try? fm.setAttributes(
+                [.modificationDate: Date().addingTimeInterval(-Double(idleDays) * 86_400)], ofItemAtPath: file.path)
+        }
+    }
+    // Before launchApp the files are what earlier sessions left: written by the launch, after its clearState wipe.
+    if world.launched { await write() } else { world.preLaunch.append(write) }
+}

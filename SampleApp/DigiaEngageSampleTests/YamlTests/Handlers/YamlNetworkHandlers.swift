@@ -61,6 +61,8 @@ let yamlNetworkHandlers: [String: YamlHandler] = [
     let name = once ? "mockApiOnce" : "mockApi"
     var args = args
     let endpoint = try endpointName(world, args["endpoint"])
+    // A game endpoint makes this a gamification test: the fake skin answers its game web views.
+    if endpoint.hasPrefix("gamification") || endpoint == "skinBundle" { _ = yamlGame(world) }
     if let items = args["campaigns"] {
         if endpoint != "getCampaigns" || once || args["body"] != nil {
             throw YamlTestFailure(

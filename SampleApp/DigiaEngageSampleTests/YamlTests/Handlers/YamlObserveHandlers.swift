@@ -317,6 +317,13 @@ private func record(_ record: TimelineRecord) -> [String: Any] {
     return out
 }
 
+/// The list checks below, for other handler files (`assertSkin`, `assertRewardsPage received`).
+@MainActor func checkYamlList(
+    _ world: YamlWorld, _ what: String, _ actual: [[String: Any]], _ args: [String: Any]
+) async throws {
+    try await check(world, what, actual, args)
+}
+
 /// `contains`, `notContains`, `inOrder` (a subsequence) and `exactly`, over
 /// [actual]. Fails listing every actual item.
 @MainActor private func check(

@@ -109,6 +109,9 @@ final class YamlWorld {
     /// Whether `launchApp` has booted the SDK since the last `stopApp`.
     var launched = false
 
+    /// The gamification test's fake skin and game state (`commands-gamification.yaml`); nil in every other test.
+    var game: YamlGameSession?
+
     /// The network log size at the `clearState` launch; `mockApi` rules set
     /// before `launchApp` survive across launches within one test.
     var apiBaseline = 0
@@ -297,6 +300,8 @@ final class YamlWorld {
         if clearState {
             // Splash tests only: a fresh install has an empty splash cache folder (and a folder at all).
             if isSplashTest { clearSplashFiles() }
+            // Gamification tests only: a fresh install has an empty skin cache.
+            if game != nil { YamlGameSession.clearSkinCache() }
             network.clearLog()
             mounts.items = []
             mounts.belowFold = []
@@ -730,6 +735,8 @@ final class YamlWorld {
 
     func tearDown() {
         UIView.setAnimationsEnabled(true)
+        game?.end()
+        game = nil
         stop()
         clearSplashCache(self)
         StoryRailState.thumbnailPlaybackDisabledForTesting = false
@@ -841,6 +848,8 @@ final class YamlWorld {
             if services.sessionReporter.isBusy && !network.isHolding("session") { return true }
         }
         if splashIsBusy { return true }
+        // Gamification tests only: a closing game, or a game page still loading.
+        if game?.isBusy == true { return true }
         return false
     }
 
