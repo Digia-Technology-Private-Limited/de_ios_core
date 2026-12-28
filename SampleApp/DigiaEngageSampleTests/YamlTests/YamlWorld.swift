@@ -76,6 +76,9 @@ final class YamlWorld {
     /// Whether the plain host screen draws a `DigiaHost`: `launchApp host: none` and `unmountHost` take it down,
     /// `mountHost` and `remountHost` put it back.
     var hostMounted = true
+    /// `launchApp host: auto`: the app draws no host of its own and calls `Digia.attach(to: window)`, so the SDK
+    /// adds its own `DigiaHostView`. Kept from the first launch, as `host` is ignored on a relaunch.
+    var attachesHost = false
 
     /// `useViewHost`: every launch of the test builds the app from UIKit views and the SDK's View API
     /// (`YamlViewHostScreen`) instead of SwiftUI's `DigiaHost`.
@@ -226,13 +229,13 @@ final class YamlWorld {
     func bootForTest(
         clearState: Bool, mountPhone: Bool, mountTablet: Bool = false, mountHost: Bool = true, background: Bool = false,
         waitForReady: Bool = true, device: [String: Any]? = nil, withCep: Bool = true, wrapper: String? = nil,
-        realNetwork: Bool = false, analytics: AnalyticsConfig? = nil, fontFamily: String? = nil
+        realNetwork: Bool = false, analytics: AnalyticsConfig? = nil, fontFamily: String? = nil, attachHost: Bool = false
     ) async throws {
         let sdk = SDKInstance.shared
         // A relaunch keeps the first launch's host: the contract ignores `host`
         // on a relaunch, so golden files stay on the phone frame across their
         // stopApp/relaunch rounds.
-        if !bootedOnce { phoneHost = mountPhone; tabletHost = mountTablet; bootedOnce = true }
+        if !bootedOnce { phoneHost = mountPhone; tabletHost = mountTablet; attachesHost = attachHost; bootedOnce = true }
         if let old = window {
             // A relaunch is a new process: the old screen goes with it.
             old.isHidden = true
@@ -816,6 +819,8 @@ final class YamlWorld {
             }
             window.rootViewController = splashHostRoot(self, host)
             window.makeKeyAndVisible()
+            // host: auto: the screen above draws no DigiaHost; the SDK adds its own to the window's root.
+            if attachesHost { Digia.attach(to: window) }
             // Floaters read the device box from the app's window; pin it to
             // this window, as `deliverFloater` does for the harness, or the
             // window lands partly off-screen on a larger simulator.

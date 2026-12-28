@@ -44,10 +44,10 @@ let yamlCoreHandlers: [String: YamlHandler] = [
 @MainActor private func launchApp(_ world: YamlWorld, _ args: [String: Any]) async throws {
     let host = args["host"] as? String ?? "plain"
     let sidewaysPhone = host == "phoneLandscape" && world.isSplashTest
-    if host != "plain" && host != "phone" && host != "tablet" && host != "none" && !sidewaysPhone {
+    if host != "plain" && host != "phone" && host != "tablet" && host != "none" && host != "auto" && !sidewaysPhone {
         throw YamlTestFailure(
             "unknown host \"\(host)\"",
-            expected: "plain, phone, tablet or none (no DigiaHost: nothing draws the SDK)",
+            expected: "plain, phone, tablet, none (no DigiaHost: nothing draws the SDK) or auto (Digia.attach(to:))",
             line: world.step.line)
     }
     let device = args["device"] as? [String: Any]
@@ -85,7 +85,8 @@ let yamlCoreHandlers: [String: YamlHandler] = [
         clearState: args["clearState"] as? Bool ?? false,
         mountPhone: host == "phone" || sidewaysPhone,
         mountTablet: host == "tablet",
-        mountHost: host != "none",
+        // auto: the app's screen draws no DigiaHost; Digia.attach(to:) adds the SDK's own.
+        mountHost: host != "none" && host != "auto",
         background: args["background"] as? Bool ?? false,
         waitForReady: args["waitForReady"] as? Bool ?? true,
         device: device,
@@ -93,7 +94,8 @@ let yamlCoreHandlers: [String: YamlHandler] = [
         wrapper: args["wrapper"] as? String,
         realNetwork: networkMode == "real",
         analytics: analytics,
-        fontFamily: config?["fontFamily"] as? String)
+        fontFamily: config?["fontFamily"] as? String,
+        attachHost: host == "auto")
 }
 
 /// `launchApp config`: the DigiaConfig keys a test may override (`analytics: { enabled, maxBatchSize,
