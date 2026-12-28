@@ -183,6 +183,17 @@ private func severity(of raw: Any?, line: Int) throws -> DigiaLogSeverity {
             actual: "\(args["url"] as Any)",
             line: world.step.line)
     }
+    if Digia.isRewardsDeepLink(url) {
+        // The rewards page, through the real entry point (commands-gamification.yaml): served by the stub page.
+        _ = try world.sdk
+        _ = yamlGame(world)
+        if let root = world.window?.rootViewController { _ = Digia.handleDeepLink(url, from: root) }
+        try? await world.waitUntil("the rewards page", timeout: 5) {
+            RewardsPageViewController.currentForTesting != nil || world.network.isHolding("gamificationGetRewards")
+        }
+        await world.settle()
+        return
+    }
     guard Digia.isDebugSettingsDeepLink(url) else { return }
     guard world.launched, let window = world.window,
           let root = window.rootViewController

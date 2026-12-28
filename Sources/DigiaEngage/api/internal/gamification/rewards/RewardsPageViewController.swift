@@ -28,6 +28,14 @@ final class RewardsPageViewController: UIViewController, WKNavigationDelegate, W
 
     private static weak var current: RewardsPageViewController?
 
+    /// Test seam: the open page and its web view, for the YAML driver's assertions.
+    static var currentForTesting: RewardsPageViewController? { current }
+    var webViewForTesting: WKWebView { webView }
+
+    /// Test seam: when set, the page's load goes here instead of `webView.load` (the YAML driver serves a stub page
+    /// at the page URL). Nil in production.
+    static var pageLoadForTesting: ((WKWebView, URL) -> Void)?
+
     /// Presents the page full screen over the top-most view controller. A page
     /// already open stays the only one.
     static func present(resolveURL: @escaping () async -> URL) {
@@ -258,7 +266,11 @@ final class RewardsPageViewController: UIViewController, WKNavigationDelegate, W
             let url = await resolve()
             guard let self, !Task.isCancelled, token == self.loadToken else { return }
             self.pageURL = url
-            self.webView.load(URLRequest(url: url))
+            if let load = Self.pageLoadForTesting {
+                load(self.webView, url)
+            } else {
+                self.webView.load(URLRequest(url: url))
+            }
             let timer = DispatchWorkItem { [weak self] in
                 guard let self, self.state == .loading else { return }
                 log.w("Rewards page sent no ready in time")

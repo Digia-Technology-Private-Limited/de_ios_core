@@ -20,10 +20,10 @@ let yamlGamificationHandlers: [String: YamlHandler] = [
     "assertGameSensors": assertGameSensors,
     "assertGamePrewarm": assertGamePrewarm,
     "emitMemoryWarning": emitMemoryWarning,
-    "openRewards": unsupported("openRewards is not implemented yet"),
-    "mockRewardsPage": unsupported("mockRewardsPage is not implemented yet"),
-    "rewardsPageSend": unsupported("rewardsPageSend is not implemented yet"),
-    "assertRewardsPage": unsupported("assertRewardsPage is not implemented yet"),
+    "openRewards": openRewards,
+    "mockRewardsPage": mockRewardsPage,
+    "rewardsPageSend": rewardsPageSend,
+    "assertRewardsPage": assertRewardsPage,
 ]
 
 /// The test's fake skin, made on first use (a gamification command or a game `mockApi` endpoint): only a
@@ -63,6 +63,65 @@ let yamlGamificationHandlers: [String: YamlHandler] = [
     /// The haptic styles that reached the platform, in order.
     var hapticsPlayed: [String] = []
 
+    /// `mockRewardsPage`: how the stub rewards page answers its load, and what the driver read back from it.
+    var rewardsLoadMode = "auto"
+    var rewardsReadyDelayMs: Int64?
+    var rewardsLoads = 0
+    var rewardsLoadedUrl: String?
+    var rewardsLog: [[String: Any]] = []
+    var rewardsLastCheck = 0
+    private var rewardsInitAt: TimeInterval?
+    private var rewardsReadied = false
+
+    /// Serves the stub page at the page URL (seam `RewardsPageViewController.pageLoadForTesting`).
+    private func loadRewardsPage(_ view: WKWebView, _ url: URL) {
+        rewardsLoads += 1
+        rewardsLoadedUrl = url.absoluteString
+        rewardsLog = []
+        rewardsInitAt = nil
+        rewardsReadied = false
+        switch rewardsLoadMode {
+        case "hold": return
+        case "fail":
+            let page = RewardsPageViewController.currentForTesting
+            DispatchQueue.main.async {
+                page?.webView(view, didFailProvisionalNavigation: nil,
+                              withError: NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotConnectToHost))
+            }
+        default:
+            let stub = FixtureLoader.workspaceURL()
+                .flatMap { try? String(contentsOf: $0.appendingPathComponent(YamlNetworkFake.defaultSkinPath), encoding: .utf8) }
+            view.loadHTMLString(stub ?? "", baseURL: url)
+        }
+    }
+
+    /// Reads the rewards page's log and answers its `init` with `ready` as `mockRewardsPage` says.
+    private func pollRewards() async {
+        guard let world, let page = RewardsPageViewController.currentForTesting else { return }
+        let view = page.webViewForTesting
+        let log = await Self.readLog(view)
+        if log.count >= rewardsLog.count { rewardsLog = log }
+        guard !rewardsReadied, rewardsLoadMode == "auto" else { return }
+        if rewardsInitAt == nil, rewardsLog.contains(where: { $0["type"] as? String == "init" }) {
+            rewardsInitAt = world.clock.nowSeconds
+        }
+        guard let initAt = rewardsInitAt else { return }
+        if let delay = rewardsReadyDelayMs {
+            if delay < 0 || world.clock.nowSeconds - initAt < Double(delay) / 1000 { return }
+        }
+        rewardsReadied = true
+        await Self.post(view, #"{"type":"ready"}"#)
+    }
+
+    /// The open rewards page is still on its way to `ready` (auto), unless the test holds `getRewards`.
+    private var rewardsBusy: Bool {
+        guard let page = RewardsPageViewController.currentForTesting, page.state == .loading,
+              rewardsLoadMode == "auto", rewardsReadyDelayMs == nil,
+              world?.network.isHolding("gamificationGetRewards") != true
+        else { return false }
+        return true
+    }
+
     var motionActive: [String] {
         motionRunning.filter { $0.source.value != nil }.flatMap { $0.running.keys.sorted() }
     }
@@ -92,6 +151,7 @@ let yamlGamificationHandlers: [String: YamlHandler] = [
         // The phone's motion hardware and haptic engine are fakes the driver reads (design §7.3).
         GameMotionSource.hardwareForTesting = { [weak self] source, running in self?.motionChanged(source, running) }
         GameHaptics.fireOverrideForTesting = { [weak self] style in self?.hapticsPlayed.append(style.rawValue) }
+        RewardsPageViewController.pageLoadForTesting = { [weak self] view, url in self?.loadRewardsPage(view, url) }
         poller = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 await self?.poll()
@@ -108,6 +168,8 @@ let yamlGamificationHandlers: [String: YamlHandler] = [
         GameMotionSource.hardwareForTesting = nil
         GameHaptics.fireOverrideForTesting = nil
         GameDeviceInfo.fakePhoneForTesting = nil
+        RewardsPageViewController.pageLoadForTesting = nil
+        RewardsPageViewController.currentForTesting?.dismiss(animated: false)
         GamePresenter.dismiss(reason: "user")
         // `SDKInstance.resetForTesting` leaves the presenter's statics: the next test must not find this game busy.
         for game in [SDKInstance.shared.controller.activeGame, GamePresenter.loading].compactMap({ $0 }) {
@@ -128,6 +190,19 @@ let yamlGamificationHandlers: [String: YamlHandler] = [
     /// still loading: the web content process takes real time, and Android's fake page commits at once, so a test's
     /// next step (`background`, `advanceTime`) expects the commit already done.
     var isBusy: Bool {
+        if rewardsBusy { return true }
+        // A game trigger asks for its grant off the main actor, so the fake network can look idle before the request
+        // reaches it: wait while a gamification delivery is still pending, unless a game is loading (its own wait
+        // above) or the test holds the grant.
+        if GamePresenter.loading == nil, world?.network.isHolding("gamificationGrantChance") != true,
+           let world {
+            let gameKeys = Set(world.campaigns.filter { $0["campaignType"] as? String == "gamification" }
+                .compactMap { $0["campaignKey"] as? String })
+            if world.cep.deliveries.contains(where: {
+                gameKeys.contains($0.trigger.campaignKey) && $0.presentation.state == .pending
+                    && $0.presentation.outcome.settledValue == nil
+            }) { return true }
+        }
         if let loading = GamePresenter.loading, !loading.didFinish {
             // The page still loading, or (auto ready) the skin's `ready` round trip still to come.
             if loading.webCoordinator?.view.isLoading == true || readyDelayMs == nil { return true }
@@ -144,6 +219,7 @@ let yamlGamificationHandlers: [String: YamlHandler] = [
     /// Notes a new game, reads the newest page's log, and answers `init` with `ready` as `mockSkin` says.
     func poll() async {
         guard let world else { return }
+        await pollRewards()
         if let live = SDKInstance.shared.controller.activeGame ?? GamePresenter.loading,
            !views.contains(where: { $0.game === live })
         {
@@ -654,4 +730,116 @@ private let gameThermal: [String: ProcessInfo.ThermalState] = [
     _ = try world.sdk
     NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
     await settleGame(world)
+}
+
+// MARK: - The rewards page
+
+@MainActor private func openRewards(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    _ = yamlGame(world)
+    Digia.openRewards()
+    // The page is presented after getRewards resolves its URL.
+    try? await world.waitUntil("the rewards page", timeout: 5) {
+        RewardsPageViewController.currentForTesting != nil || world.network.isHolding("gamificationGetRewards")
+    }
+    await settleGame(world)
+}
+
+@MainActor private func mockRewardsPage(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    let game = yamlGame(world)
+    if let load = args["load"] as? String {
+        guard ["auto", "hold", "fail"].contains(load) else {
+            throw YamlTestFailure("mockRewardsPage: unknown load \"\(load)\"", expected: "auto, hold or fail",
+                                  line: world.step.line)
+        }
+        game.rewardsLoadMode = load
+    }
+    if args["httpStatus"] != nil || args["webView"] != nil {
+        throw YamlTestFailure("unsupported on ios: mockRewardsPage httpStatus / webView need an SDK seam",
+                              line: world.step.line)
+    }
+    if args.keys.contains("ready") {
+        switch args["ready"] {
+        case let text as String where text == "auto": game.rewardsReadyDelayMs = nil
+        case let text as String where text == "never": game.rewardsReadyDelayMs = -1
+        case let ms as Int: game.rewardsReadyDelayMs = Int64(ms)
+        case let text as String:
+            guard let ms = yamlDurationMs(text) else {
+                throw YamlTestFailure("mockRewardsPage: bad ready \"\(text)\"",
+                                      expected: "auto, never or a duration like 2s", line: world.step.line)
+            }
+            game.rewardsReadyDelayMs = ms
+        default:
+            throw YamlTestFailure("mockRewardsPage: bad ready", expected: "auto, never or a duration like 2s",
+                                  line: world.step.line)
+        }
+    }
+}
+
+@MainActor private func rewardsPageSend(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    _ = yamlGame(world)
+    guard let page = RewardsPageViewController.currentForTesting else {
+        throw YamlTestFailure("rewardsPageSend: the rewards page is not open", expected: "openRewards first",
+                              line: world.step.line)
+    }
+    let raw: String
+    if let text = args["raw"] as? String {
+        raw = text
+    } else {
+        var message: [String: Any] = ["type": args["type"] as? String ?? ""]
+        if let payload = try world.json(args["payload"]) { message["payload"] = payload }
+        raw = String(decoding: try JSONSerialization.data(withJSONObject: message), as: UTF8.self)
+    }
+    await YamlGameSession.post(page.webViewForTesting, raw)
+    try? await Task.sleep(nanoseconds: 30_000_000)
+    await settleGame(world)
+}
+
+@MainActor private func assertRewardsPage(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    let game = yamlGame(world)
+    if let received = args["received"] as? [String: Any], let since = received["since"],
+       since as? String != "lastCheck" {
+        throw YamlTestFailure("assertRewardsPage: unknown since \"\(since)\"", expected: "lastCheck",
+                              line: world.step.line)
+    }
+    let from = game.rewardsLastCheck
+    func read() -> [String: Any] {
+        let page = RewardsPageViewController.currentForTesting
+        let open = page.map { $0.view.window != nil && !$0.isBeingDismissed } ?? false
+        var have: [String: Any] = ["open": open, "loads": game.rewardsLoads]
+        have["state"] = open ? "\(page!.state)" : "closed"
+        if let url = game.rewardsLoadedUrl { have["loadedUrl"] = url }
+        return have
+    }
+    let plain = args.filter { $0.key != "received" }
+    let deadline = Date().addingTimeInterval(5)
+    while true {
+        await settleGame(world)
+        let have = read()
+        var failure: Error?
+        let problems = plain.filter { key, want in !YamlMatch.matches(have[key], want) }
+        if !problems.isEmpty {
+            failure = YamlTestFailure(
+                "assertRewardsPage: " + problems.keys.sorted()
+                    .map { "\($0): expected \(YamlMatch.json(plain[$0])), got \(YamlMatch.json(have[$0]))" }
+                    .joined(separator: "; "),
+                expected: YamlMatch.json(plain), actual: YamlMatch.json(have), line: world.step.line)
+        } else if let received = args["received"] as? [String: Any] {
+            let all = game.rewardsLog
+            let messages = received["since"] != nil ? Array(all.dropFirst(min(from, all.count))) : all
+            do {
+                try await checkYamlList(world, "messages sent to the rewards page", messages,
+                                        received.filter { ["contains", "notContains", "inOrder", "exactly"].contains($0.key) })
+                try checkCount(world, messages, received["count"])
+            } catch {
+                failure = error
+            }
+        }
+        guard let failure else { break }
+        if Date() > deadline { game.rewardsLastCheck = game.rewardsLog.count; throw failure }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+    }
+    game.rewardsLastCheck = game.rewardsLog.count
 }
