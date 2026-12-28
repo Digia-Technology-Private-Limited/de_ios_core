@@ -148,6 +148,7 @@ let yamlGamificationHandlers: [String: YamlHandler] = [
         let clock = world.clock
         // The game's 15 s load, 5 s ready, 30 s skin `http` and 5 s device-facts timers count on the test clock.
         GameTimerSleep.forTesting = { try await clock.sleep(nanoseconds: $0) }
+        GameTimerSleep.nowForTesting = { clock.nowSeconds }
         // The phone's motion hardware and haptic engine are fakes the driver reads (design §7.3).
         GameMotionSource.hardwareForTesting = { [weak self] source, running in self?.motionChanged(source, running) }
         GameHaptics.fireOverrideForTesting = { [weak self] style in self?.hapticsPlayed.append(style.rawValue) }
@@ -165,6 +166,7 @@ let yamlGamificationHandlers: [String: YamlHandler] = [
         poller?.cancel()
         poller = nil
         GameTimerSleep.forTesting = nil
+        GameTimerSleep.nowForTesting = nil
         GameAvailability.resetForTesting()
         GameMotionSource.hardwareForTesting = nil
         GameHaptics.fireOverrideForTesting = nil
