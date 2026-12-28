@@ -70,7 +70,7 @@ final class UserContextManager {
     private var missingHashReported = false
 
     let attributes: UserAttributes
-    let eligibility: LiveEligibility
+    let liveEligibility: LiveEligibility
     private var context: UserContext?
 
     /// Requests are numbered as they start.
@@ -100,8 +100,8 @@ final class UserContextManager {
         attributes = UserAttributes(storage: storage, nowMs: nowMs)
         // Before the campaign download: an attribute set during it must not replace the saved ones.
         attributes.load(storage.string(forKey: ownerKey))
-        eligibility = LiveEligibility(networkClient: networkClient, nowMs: nowMs)
-        eligibility.manager = self
+        liveEligibility = LiveEligibility(networkClient: networkClient, nowMs: nowMs)
+        liveEligibility.manager = self
     }
 
     /// Whatever the backend merged, with any local change the backend has not
@@ -114,9 +114,9 @@ final class UserContextManager {
     /// A status in `campaignEligibility` replaces the campaign's place in `campaigns`.
     var eligibleCampaigns: [String] {
         guard let context else { return [] }
-        guard let current = eligibility.current else { return context.campaigns }
+        guard let current = liveEligibility.current else { return context.campaigns }
         let ordinary = context.campaigns.filter { current.campaigns[$0] == nil }
-        return ordinary + current.campaigns.keys.filter { eligibility.isEligible($0) }
+        return ordinary + current.campaigns.keys.filter { liveEligibility.isEligible($0) }
     }
 
     /// For the log: `missing`, `stale` or `fresh`.
@@ -141,7 +141,7 @@ final class UserContextManager {
         userHash = restoredUserId == nil ? nil : restoredUserHash
         let reply = savedReply
         context = UserContext(json: reply)
-        eligibility.restore(reply?["campaignEligibility"])
+        liveEligibility.restore(reply?["campaignEligibility"])
     }
 
     private var savedReply: [String: Any]? { storage.json(forKey: contextKey) as? [String: Any] }
@@ -178,7 +178,7 @@ final class UserContextManager {
         appliedRequest = requestCount
         appliedContextRequest = requestCount
         // Decides the triggers that wait, so only now that nothing of the previous user is left.
-        eligibility.reset()
+        liveEligibility.reset()
     }
 
     /// Whether ``dropPreviousUser(_:)`` named the user the host app asked for last. A user change
@@ -306,10 +306,11 @@ final class UserContextManager {
             appliedContextRequest = ticket
             if ticket > appliedRequest {
                 appliedRequest = ticket
-                eligibility.contextApplied(payload["campaignEligibility"], marksRecent: marksRecent)
+                liveEligibility.contextApplied(payload["campaignEligibility"], marksRecent: marksRecent)
             }
             log.d("User context ready (campaigns=\(context?.campaigns.count ?? 0), attributes=\(context?.attributes.count ?? 0))")
-            storeContext(payload)
+            storeEligibility(in: payload)
+            onContextSettled?()
         } catch {
             // The cached copy is kept: an expired context on a dead network is
             // better than none.
@@ -323,24 +324,19 @@ final class UserContextManager {
         }
     }
 
-    /// A restart during a failed evaluation must not resurrect the old decision.
-    func invalidateCachedEligibility() {
-        guard var json = savedReply else { return }
-        json["campaignEligibility"] = eligibility.cached
+    /// Saves `reply`, or the saved one, with the eligibility as it is now: a restart must not bring
+    /// back an older decision.
+    func storeEligibility(in reply: [String: Any]? = nil) {
+        guard var json = reply ?? savedReply else { return }
+        json["campaignEligibility"] = liveEligibility.cached
         storage.set(json: json, forKey: contextKey)
-    }
-
-    private func storeContext(_ reply: [String: Any]?) {
-        var json = reply ?? [:]
-        json["campaignEligibility"] = eligibility.cached
-        storage.set(json: json, forKey: contextKey)
-        onContextSettled?()
     }
 
     /// The reply to the `/eval` call of `ticket` changed the eligibility.
     func eligibilityChanged(_ ticket: Int) {
         appliedRequest = ticket
-        storeContext(savedReply)
+        storeEligibility()
+        onContextSettled?()
     }
 
     /// The context's lifetime. A JSON number only (a boolean is not one), whole

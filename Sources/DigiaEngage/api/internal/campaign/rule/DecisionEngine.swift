@@ -21,11 +21,11 @@ protocol DecisionFacts: AnyObject {
     /// The audience state, for the `not_in_audience` log.
     var audienceContext: String { get }
     /// Whether the campaign's eligibility is being evaluated again.
-    func awaitsEvaluation(_ campaign: CampaignModel) -> Bool
+    func awaitsEligibility(_ campaign: CampaignModel) -> Bool
 }
 
 extension DecisionFacts {
-    func awaitsEvaluation(_ campaign: CampaignModel) -> Bool { false }
+    func awaitsEligibility(_ campaign: CampaignModel) -> Bool { false }
 }
 
 /// Shows a campaign the SDK fired itself; `firedBy` names the cause in logs.
@@ -191,7 +191,7 @@ final class DecisionEngine {
 
     /// Decides `candidates` now, except those whose eligibility is being evaluated again.
     private func decideOrWait(_ signal: RuleSignal, ageMs: Int, candidates: [CampaignModel]) throws {
-        let waiting = Set(candidates.filter { facts.awaitsEvaluation($0) }.map(\.campaignKey))
+        let waiting = Set(candidates.filter { facts.awaitsEligibility($0) }.map(\.campaignKey))
         if !waiting.isEmpty, ageMs < Self.maxEvaluationWaitMs {
             evaluationHoldId += 1
             let id = evaluationHoldId
@@ -206,7 +206,7 @@ final class DecisionEngine {
     }
 
     /// A second event during the request may require a follow-up before a campaign can decide.
-    func evaluationEnded(pending: Set<String>) {
+    func eligibilitySettled(pending: Set<String>) {
         let triggers = evaluationHeld
         evaluationHeld.removeAll()
         guard facts.ready, gate.isOpen else { return }

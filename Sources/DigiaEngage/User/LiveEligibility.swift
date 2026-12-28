@@ -37,7 +37,7 @@ struct CampaignEligibility {
     func status(_ campaignKey: String) -> String? { campaigns[campaignKey]?["status"] as? String }
 
     /// The campaigns that `event` can change.
-    func campaigns(changedBy event: [String: Any]) -> [String] {
+    func campaignsChangedBy(_ event: [String: Any]) -> [String] {
         (changedBy[Self.key(event)] ?? [])
             .filter { $0.campaignId == nil || $0.campaignId == event["campaignId"] as? String }.map(\.campaignKey)
     }
@@ -57,7 +57,7 @@ final class LiveEligibility {
     weak var manager: UserContextManager?
 
     /// Called when an evaluation ended, good or bad.
-    var onEvaluationEnded: ((Set<String>) -> Void)?
+    var onEligibilitySettled: ((Set<String>) -> Void)?
     /// The server's time, where the SDK knows it.
     var serverNowMs: (() -> Int64?)?
     private var evaluationTime: TrustedTimeAnchor?
@@ -101,14 +101,14 @@ final class LiveEligibility {
             event["displayStyle"] = properties?["display_style"]
             event["ctaRole"] = properties?["cta_role"]
         }
-        let changed = current?.campaigns(changedBy: event) ?? []
+        let changed = current?.campaignsChangedBy(event) ?? []
         if answered && changed.isEmpty { return }
         recentEvents.append(event)
         // One over the limit is enough to know that there are too many.
         if recentEvents.count > Self.maxRecentEvents + (answered ? 1 : 0) { recentEvents.removeFirst() }
         let priorCount = marked.count
         mark(changed)
-        if marked.count != priorCount { manager?.invalidateCachedEligibility() }
+        if marked.count != priorCount { manager?.storeEligibility() }
     }
 
     private func needsEvaluation(_ key: String) -> Bool {
@@ -137,9 +137,9 @@ final class LiveEligibility {
         answered = true
         current = CampaignEligibility(raw)
         guard let current else { return stop() }
-        recentEvents.removeAll { current.campaigns(changedBy: $0).isEmpty }
+        recentEvents.removeAll { current.campaignsChangedBy($0).isEmpty }
         // The stored counts may miss what just happened.
-        if marksRecent { mark(recentEvents.flatMap(current.campaigns(changedBy:))) }
+        if marksRecent { mark(recentEvents.flatMap(current.campaignsChangedBy)) }
     }
 
     /// Discards the previous user’s events and in-flight evaluation.
@@ -157,7 +157,7 @@ final class LiveEligibility {
         marked = []
         recentEvents = []
         overflowRefreshAtMs = 0
-        onEvaluationEnded?([])
+        onEligibilitySettled?([])
     }
 
     private func mark(_ campaignKeys: [String]) {
@@ -168,29 +168,34 @@ final class LiveEligibility {
         evaluation = Task { [weak self] in
             // Groups the events of one action.
             await MonotonicClock.sleep(ms: 100)
-            while let self, !Task.isCancelled {
-                self.markedDuringCall = []
-                self.calling = true
-                await self.evaluate()
-                guard !Task.isCancelled else { return }
-                self.calling = false
-                let again = !self.markedDuringCall.isEmpty
-                if !again { self.evaluation = nil }
-                self.onEvaluationEnded?(self.markedDuringCall)
-                if !again { return }
-            }
+            await self?.evaluateMarked()
+        }
+    }
+
+    /// Evaluates until nothing was marked during the last call.
+    private func evaluateMarked() async {
+        while !Task.isCancelled {
+            markedDuringCall = []
+            calling = true
+            await evaluate()
+            guard !Task.isCancelled else { return }
+            calling = false
+            let isDone = markedDuringCall.isEmpty
+            if isDone { evaluation = nil }
+            onEligibilitySettled?(markedDuringCall)
+            if isDone { return }
         }
     }
 
     /// A failed call leaves campaigns marked until the next event or trigger.
     private func evaluate() async {
         guard let manager, let userId = manager.userId, let held = current,
-              let url = URL(string: DigiaEndpoints.eligibility) else { return }
+              let url = URL(string: DigiaEndpoints.eval) else { return }
         // Later than now means the clock was set back; the server refuses that too.
         let now = nowMs()
         let allowed = now - Self.recentEventAgeMs ... now
         recentEvents.removeAll { !allowed.contains($0["occurredAt"] as? Int64 ?? 0) }
-        let events = recentEvents.filter { !held.campaigns(changedBy: $0).isEmpty }
+        let events = recentEvents.filter { !held.campaignsChangedBy($0).isEmpty }
         if events.count > Self.maxRecentEvents {
             // At most once a minute; until then this counts as a failed call.
             guard !(0..<60_000).contains(nowMs() - overflowRefreshAtMs) else { return }

@@ -114,7 +114,7 @@ final class AnalyticsService {
     }
 
     /// Told of each queued event: its `/track` entry and when it happened.
-    var onQueued: ((_ entry: [String: Any], _ occurredAt: Date) -> Void)?
+    var onEvent: ((_ entry: [String: Any], _ occurredAt: Date) -> Void)?
 
     // MARK: - Public
 
@@ -303,7 +303,7 @@ final class AnalyticsService {
             maxEvents: maxQueueEvents
         )
         let evicted = max(0, sizeBefore + 1 - queue.size)
-        onQueued?(payloadMap, occurredAt)
+        onEvent?(payloadMap, occurredAt)
         log.d(
             "Event enqueued (event='\(eventName)', eventId=\(eventId), queueSize=\(queue.size), flushBatchSize=\(config.flushBatchSize))"
         )

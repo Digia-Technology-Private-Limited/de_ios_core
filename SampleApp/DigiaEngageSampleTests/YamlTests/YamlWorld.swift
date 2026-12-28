@@ -815,7 +815,7 @@ final class YamlWorld {
             if services.analyticsService?.isDispatching == true { return true }
             if services.appEventsService?.isDispatching == true { return true }
             if services.sessionReporter.isBusy && !network.isHolding("session") { return true }
-            if services.userContextManager.eligibility.calling && !network.isHolding("eval") { return true }
+            if services.userContextManager.liveEligibility.calling && !network.isHolding("eval") { return true }
         }
         if splashIsBusy { return true }
         return false
