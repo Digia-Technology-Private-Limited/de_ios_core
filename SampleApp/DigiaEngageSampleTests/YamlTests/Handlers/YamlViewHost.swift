@@ -62,6 +62,11 @@ final class YamlViewHostScreen: UIViewController {
         attach(host)
     }
 
+    /// The host view a `DigiaHostViewController` around this screen put up: `unmountHost` takes it down.
+    func adoptHost(_ host: DigiaHostView?) {
+        self.host = host
+    }
+
     func unmountHost() {
         host?.removeFromSuperview()
         host = nil

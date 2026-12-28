@@ -793,8 +793,18 @@ final class YamlWorld {
             // host: none boots the SDK with no DigiaHost at all: accepted
             // deliveries pend for a surface that never comes.
             let host: UIViewController
-            if useViewHost {
-                host = YamlViewHostScreen(mounts: mounts, withHost: mountHost)
+            if useViewHost && mountHost {
+                // The UIKit set-up the SDK documents first: its `DigiaHostViewController` as the window's root,
+                // holding the app's navigation controller, whose screen draws no host of its own.
+                let screen = YamlViewHostScreen(mounts: mounts, withHost: false)
+                let navigation = UINavigationController(rootViewController: screen)
+                navigation.setNavigationBarHidden(true, animated: false)
+                let root = DigiaHostViewController(content: navigation)
+                root.loadViewIfNeeded()
+                screen.adoptHost(root.view.subviews.compactMap { $0 as? DigiaHostView }.last)
+                host = root
+            } else if useViewHost {
+                host = YamlViewHostScreen(mounts: mounts, withHost: false)
             } else if mountHost {
                 host = UIHostingController(rootView: DigiaHost { YamlHostHome(mounts: mounts) }
                 .environment(\.canvasLottieRuntime, CanvasLottieRuntime(playbackMode: .frozen(progress: 0.5)))
