@@ -1128,7 +1128,47 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
     private var rules: [String: Rule] = [:]
     private var once: [String: [Rule]] = [:]
     private var log: [YamlRequest] = []
-    private var held: [String: [CheckedContinuation<NetworkResponse?, Never>]] = [:]
+    private var held: [String: [Held]] = [:]
+
+    /// One request a `hang` rule parks until `releaseApi`, or until its own read timeout passes in real time, as a
+    /// real request's would. Guarded by [lock].
+    private final class Held: @unchecked Sendable {
+        var continuation: CheckedContinuation<NetworkResponse?, Never>?
+        var timedOut = false
+    }
+
+    /// Parks a request on [endpoint]. Nil when it is released with no answer; throws `URLError(.timedOut)` when
+    /// [timeout] (seconds, real time) passes first. A request without a timeout waits for `releaseApi`.
+    private func hold(_ endpoint: String, timeout: TimeInterval?) async throws -> NetworkResponse? {
+        let request = Held()
+        let answer = await withCheckedContinuation { continuation in
+            lock.withLock {
+                request.continuation = continuation
+                held[endpoint, default: []].append(request)
+            }
+            guard let timeout, timeout > 0 else { return }
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { [self] in
+                let continuation: CheckedContinuation<NetworkResponse?, Never>? = lock.withLock {
+                    guard let continuation = request.continuation else { return nil }
+                    request.continuation = nil
+                    request.timedOut = true
+                    held[endpoint]?.removeAll { $0 === request }
+                    return continuation
+                }
+                continuation?.resume(returning: nil)
+            }
+        }
+        if lock.withLock({ request.timedOut }) { throw URLError(.timedOut) }
+        return answer
+    }
+
+    /// Takes the continuations out of [requests]; call under [lock].
+    private static func take(_ requests: [Held]) -> [CheckedContinuation<NetworkResponse?, Never>] {
+        requests.compactMap { request in
+            defer { request.continuation = nil }
+            return request.continuation
+        }
+    }
     private var _inFlightCount = 0
 
     /// Unheld requests currently inside `execute` / `executeMultipart`.
@@ -1328,11 +1368,7 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
             if rule.hang {
                 tracked = false
                 endInFlight()
-                let heldAnswer = await withCheckedContinuation { continuation in
-                    lock.lock()
-                    held[endpoint, default: []].append(continuation)
-                    lock.unlock()
-                }
+                let heldAnswer = try await hold(endpoint, timeout: request.readTimeout)
                 if let heldAnswer { return heldAnswer }
             } else if rule.networkError {
                 throw URLError(.notConnectedToInternet)
@@ -1366,12 +1402,7 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
             if rule.hang {
                 tracked = false
                 endInFlight()
-                let heldAnswer = await withCheckedContinuation { continuation in
-                    lock.lock()
-                    held[endpoint, default: []].append(continuation)
-                    lock.unlock()
-                }
-                if let heldAnswer { return .reply(heldAnswer) }
+                if let heldAnswer = try? await hold(endpoint, timeout: nil) { return .reply(heldAnswer) }
             } else if rule.networkError {
                 return .drop
             } else if let response = answer(rule) {
@@ -1457,7 +1488,7 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
     /// Answers every held request as the harness would, so none outlives the test.
     func releaseAll() {
         lock.withLock {
-            let all = held.values.flatMap { $0 }
+            let all = Self.take(held.values.flatMap { $0 })
             held.removeAll()
             return all
         }.forEach { $0.resume(returning: nil) }
@@ -1467,7 +1498,7 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
     /// Returns false when nothing was held.
     func release(endpoint: String, with rule: Rule?) -> Bool {
         lock.lock()
-        let pending = held.removeValue(forKey: endpoint) ?? []
+        let pending = Self.take(held.removeValue(forKey: endpoint) ?? [])
         if rules[endpoint]?.hang == true { rules.removeValue(forKey: endpoint) }
         lock.unlock()
         guard !pending.isEmpty else { return false }
@@ -1494,11 +1525,7 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
             if rule.hang {
                 tracked = false
                 endInFlight()
-                let heldAnswer = await withCheckedContinuation { continuation in
-                    lock.lock()
-                    held[endpoint, default: []].append(continuation)
-                    lock.unlock()
-                }
+                let heldAnswer = try await hold(endpoint, timeout: nil)
                 if let heldAnswer { return heldAnswer }
             } else if rule.networkError {
                 throw URLError(.notConnectedToInternet)
