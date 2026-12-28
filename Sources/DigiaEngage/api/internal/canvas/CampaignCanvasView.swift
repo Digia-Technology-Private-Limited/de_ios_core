@@ -637,6 +637,7 @@ struct CampaignCanvasStage: View {
                 .ignoresSafeArea()
             )
         }
+        layer.closeOnFailure(of: environment.digiaCampaignKey) { layer.dismiss() }
     }
 }
 

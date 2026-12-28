@@ -218,6 +218,7 @@ struct CanvasCarouselRenderer: View {
     @GestureState private var isTouching = false
     @State private var lastReportedIndex: Int?
     @State private var motion = CarouselStripMotion()
+    @Environment(\.digiaCampaignKey) private var campaignKey
     @Environment(\.canvasInteractions) private var reportInteraction
 
     /// Clones on each end of a looping strip. A strip parked on a clone,
@@ -528,6 +529,11 @@ struct CanvasCarouselRenderer: View {
         restart()
     }
 
+    /// The `carousel.timer` fault point.
+    private func autoPlayPasses() -> Bool {
+        ShieldPoint.pass(.carousel, .timer, SDKInstance.shared.inlineController.getCampaign(campaignKey: campaignKey))
+    }
+
     private func startAutoPlay(
         autoPlay: Bool,
         autoPlayInterval: TimeInterval,
@@ -550,6 +556,7 @@ struct CanvasCarouselRenderer: View {
                     do { try await sleep(intervalNs) } catch { return }
                     guard !Task.isCancelled else { return }
                     guard !motion.fingerDown else { continue }
+                    guard autoPlayPasses() else { return }
                     let current = motion.restingPage?.page ?? scrollPosition ?? (loopEnabled ? loopClones : 0)
                     guard let next = carouselAutoPlayNextPage(
                         current: current,
@@ -571,7 +578,7 @@ struct CanvasCarouselRenderer: View {
             Task { @MainActor in
                 // A finger holds the strip or it is still travelling: leave it.
                 // The settle that follows restarts a full interval.
-                guard !motion.fingerDown, motion.isAtRest else { return }
+                guard !motion.fingerDown, motion.isAtRest, autoPlayPasses() else { return }
                 // Advance from where the strip really is, not from the
                 // binding, which keeps the target of an interrupted slide.
                 let current = motion.restingPage?.page ?? scrollPosition ?? (loopEnabled ? loopClones : 0)
@@ -834,6 +841,12 @@ struct CanvasStoryRailRenderer: View {
             handover?.release()
             openHandover = nil
             openIndex = nil
+        }
+        layer.closeOnFailure(of: environment.digiaCampaignKey) {
+            handover?.release()
+            openHandover = nil
+            openIndex = nil
+            layer.dismiss()
         }
     }
 }

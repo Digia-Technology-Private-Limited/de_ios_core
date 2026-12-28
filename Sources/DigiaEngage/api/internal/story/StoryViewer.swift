@@ -690,6 +690,7 @@ struct StoryViewer<Chrome: View>: View {
     /// The campaign whose story is open: an inline one's, else the story floater's.
     private var shieldPayload: CEPTriggerPayload? {
         SDKInstance.shared.controller.activeStoryOverlay?.payload
+            ?? SDKInstance.shared.inlineController.getCampaign(campaignKey: campaignKey)
             ?? SDKInstance.shared.floaterStoryOrchestrator.state?.payload
     }
 

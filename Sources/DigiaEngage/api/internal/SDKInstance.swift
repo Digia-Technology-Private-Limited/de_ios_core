@@ -1455,6 +1455,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             }
             if replaced { continue }
             if controller.activeStoryOverlay?.payload.cepCampaignId == id { controller.dismissStoryOverlay() }
+            StoryLayer.closeForFailure(campaignKey: target.campaignKey)
             for surface in surfaces {
                 surface.dismissForFailure(cepCampaignId: id)
             }

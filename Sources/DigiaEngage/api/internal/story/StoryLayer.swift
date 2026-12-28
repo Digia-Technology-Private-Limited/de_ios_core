@@ -47,6 +47,25 @@ final class StoryLayer {
 
     init() {}
 
+    /// The open rail and canvas stories by campaign key, so a failed campaign's story does not
+    /// stay on screen after the campaign itself is gone.
+    private static var closers: [String: () -> Void] = [:]
+
+    /// Registers this layer's story as `campaignKey`'s; `close` also clears the opener's state.
+    func closeOnFailure(of campaignKey: String?, _ close: @escaping () -> Void) {
+        guard let campaignKey, let presented else { return }
+        Self.closers[campaignKey] = { [weak presented, weak self] in
+            // A later story in this layer is not this campaign's to close.
+            guard let presented, self?.presented === presented else { return }
+            close()
+        }
+    }
+
+    static func closeForFailure(campaignKey: String?) {
+        guard let campaignKey else { return }
+        closers.removeValue(forKey: campaignKey)?()
+    }
+
     /// Presents `content`, replacing whatever this layer already shows. `onEscape` is the hardware
     /// keyboard's ESC (e.g. simulator). Returns whether presentation actually began.
     @discardableResult

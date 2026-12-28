@@ -175,6 +175,7 @@ struct CanvasSurveyPanel: View {
     }
 
     private func primary() {
+        guard ShieldPoint.pass(.survey, .callback, SDKInstance.shared.surveyOrchestrator.state?.payload) else { return }
         if showingWelcome {
             SDKInstance.shared.surveyReporter.reportSurveyWelcomeStart()
             SDKInstance.shared.surveyReporter.reportSurveyStartClicked()

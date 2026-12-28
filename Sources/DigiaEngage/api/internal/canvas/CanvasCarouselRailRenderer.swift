@@ -11,6 +11,7 @@ import UIKit
 /// The insets are padding inside the scroll content rather than content margins, so a scroll
 /// offset, a scroll target and a stop are all the same number.
 struct CanvasCarouselRailRenderer: View {
+    @Environment(\.digiaCampaignKey) private var campaignKey
     let widget: CampaignCanvasWidget
     let isDark: Bool
     let onAction: (CampaignCanvasActionRequest) -> Void
@@ -356,6 +357,9 @@ struct CanvasCarouselRailRenderer: View {
             return
         }
         let advance: @MainActor (Bool) -> Void = { animated in
+            guard ShieldPoint.pass(
+                .carousel, .timer, SDKInstance.shared.inlineController.getCampaign(campaignKey: campaignKey))
+            else { return }
             let current = restingStop ?? layout.initialStop
             guard let next = nextStop(from: current, layout: layout), let proxy = motion.proxy else { return }
             advancedAutomatically = true
