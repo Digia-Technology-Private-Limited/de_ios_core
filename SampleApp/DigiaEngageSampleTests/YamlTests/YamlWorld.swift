@@ -883,15 +883,16 @@ final class YamlWorld {
     func untilDoneOrHeld(
         _ what: String, endpoint: String, _ call: @escaping @MainActor () async -> Void
     ) async throws {
-        let before = network.logSnapshot(from: 0).filter { $0.endpoint == endpoint }.count
+        var started = false
         var done = false
         Task { @MainActor in
+            started = true
             await call()
             done = true
         }
         try await waitUntil("\(what) to finish", timeout: 10) {
-            done || (self.network.isHolding(endpoint)
-                && self.network.logSnapshot(from: 0).filter { $0.endpoint == endpoint }.count > before)
+            // A second write can be queued behind the held request.
+            done || (started && self.network.hasHeldRequest(endpoint))
         }
     }
 
@@ -1256,6 +1257,10 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
     /// Whether a `hang` rule holds the endpoint now.
     func isHolding(_ endpoint: String) -> Bool {
         lock.withLock { rules[endpoint]?.hang == true || !(held[endpoint]?.isEmpty ?? true) }
+    }
+
+    func hasHeldRequest(_ endpoint: String) -> Bool {
+        lock.withLock { !(held[endpoint]?.isEmpty ?? true) }
     }
 
     /// Answers every held request as the harness would, so none outlives the test.
