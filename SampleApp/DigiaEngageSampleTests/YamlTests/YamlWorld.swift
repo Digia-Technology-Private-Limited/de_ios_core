@@ -260,6 +260,7 @@ final class YamlWorld {
         // test process (the story and canvas videos it leaves flaky).
         // `rebufferVideos` lasts for one test: no player a new launch sees is buffering.
         YamlFakePlayer.setRebuffering(false)
+        YamlFakePlayer.resetForLaunch()
         MediaServices.override(videoPool: pipFixtureServed
             ? pipPlayerPool(MediaServices.current.videoLoader)
             : yamlVideoPlayerPool(MediaServices.current.videoLoader))

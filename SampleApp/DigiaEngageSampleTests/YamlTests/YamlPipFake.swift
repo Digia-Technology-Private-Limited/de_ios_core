@@ -27,6 +27,7 @@ class YamlFakePlayer: AVPlayer {
 
     init(startsPlaying: Bool) {
         self.playing = startsPlaying
+        self.launch = Self.launches
         super.init()
         Self.live.add(self)
     }
@@ -36,6 +37,52 @@ class YamlFakePlayer: AVPlayer {
 
     /// How often the player went from paused to playing. A second start is a paused video playing again.
     private(set) var playStarts = 0
+
+    /// `setVideoDecoders`: how many fakes may hold a working item at once, as the phone's hardware
+    /// decoders allow; `nil` (every launch) is unlimited. An item made beyond it fails the way
+    /// AVFoundation fails one with no decoder free (`AVError.decoderTemporarilyUnavailable`).
+    nonisolated(unsafe) private(set) static var decoderCapacity: Int?
+
+    /// Which launch made this fake: fakes of earlier tests may still be alive, and hold no decoder of this one.
+    nonisolated(unsafe) private static var launches = 0
+    private let launch: Int
+
+    /// Every launch: no decoder limit, and only the fakes made from now on count.
+    static func resetForLaunch() {
+        decoderCapacity = nil
+        launches += 1
+    }
+
+    static func setDecoderCapacity(_ capacity: Int) { decoderCapacity = capacity }
+
+    /// The fakes the running launch made.
+    static var launched: [YamlFakePlayer] { live.allObjects.filter { $0.launch == launches } }
+
+    /// Whether this fake holds a decoder now: it has an item that has not failed.
+    var holdsDecoder: Bool {
+        guard let item = currentItem else { return false }
+        return item.status != .failed
+    }
+
+    /// Whether a new item made now finds no decoder free. `except` is the fake the item is for.
+    static func decoderBusy(except player: YamlFakePlayer? = nil) -> Bool {
+        guard let capacity = decoderCapacity else { return false }
+        return launched.filter { $0 !== player && $0.holdsDecoder }.count >= capacity
+    }
+
+    /// Bumped by every start, so `evictVideo` can find the most recently started fake.
+    nonisolated(unsafe) private static var starts = 0
+    private(set) var startedAt = 0
+
+    /// `evictVideo`: the OS takes this playing fake's decoder, as on decoder pressure. AVFoundation
+    /// says so by failing the playing item with `AVError.mediaServicesWereReset` (or
+    /// `.decoderTemporarilyUnavailable`); the engine hears it on `AVPlayerItemFailedToPlayToEndTime`.
+    @MainActor func loseDecoder() {
+        guard let item = currentItem else { return }
+        NotificationCenter.default.post(
+            name: .AVPlayerItemFailedToPlayToEndTime, object: item,
+            userInfo: [AVPlayerItemFailedToPlayToEndTimeErrorKey: AVError(.decoderTemporarilyUnavailable)])
+    }
 
     /// Whether the player plays now with sound: what the phone lists as audio playing.
     var playsAudibly: Bool { playing && !isMuted && volume > 0 }
@@ -127,7 +174,11 @@ class YamlFakePlayer: AVPlayer {
             guard !self.playing || stallEnds else { return }
             self.willChangeValue(for: \.rate)
             self.willChangeValue(for: \.timeControlStatus)
-            if !self.playing { self.playStarts += 1 }
+            if !self.playing {
+                self.playStarts += 1
+                Self.starts += 1
+                self.startedAt = Self.starts
+            }
             self.playing = true
             if stallEnds { self.networkStalled = false }
             self.didChangeValue(for: \.timeControlStatus)
@@ -204,9 +255,15 @@ final class YamlFakePipPlayer: YamlFakePlayer {
     /// display (f38), exactly as the Flutter fake throwing on such URLs does.
     /// Anything else is the usual frozen clip below.
     init(url: String) {
-        self.stubItem = Self.stub(for: url)
+        self.stubItem = Self.stub(for: url, decoderBusy: YamlFakePlayer.decoderBusy())
         super.init(startsPlaying: true)
     }
+
+    /// The pool let go of the item (`replaceCurrentItem(with: nil)`): the stub stays for the
+    /// getter below, but the fake no longer holds a decoder.
+    private var itemReleased = false
+
+    override var holdsDecoder: Bool { !itemReleased && super.holdsDecoder }
 
     private static func playable(_ url: String) -> Bool {
         if url.contains("does-not-exist") {
@@ -232,8 +289,8 @@ final class YamlFakePipPlayer: YamlFakePlayer {
         return true
     }
 
-    private static func stub(for url: String) -> YamlFakePipItem {
-        YamlFakePipItem(playable: playable(url))
+    private static func stub(for url: String, decoderBusy: Bool) -> YamlFakePipItem {
+        YamlFakePipItem(playable: playable(url), decoderBusy: decoderBusy)
     }
 
     override func currentTime() -> CMTime { CMTime(seconds: 4, preferredTimescale: 600) }
@@ -253,8 +310,12 @@ final class YamlFakePipPlayer: YamlFakePlayer {
     override func replaceCurrentItem(with item: AVPlayerItem?) {
         guard let item,
               let url = objc_getAssociatedObject(item, &yamlFakeURLKey) as? String
-        else { return }
-        let next = Self.stub(for: url)
+        else {
+            if item == nil { itemReleased = true }
+            return
+        }
+        itemReleased = false
+        let next = Self.stub(for: url, decoderBusy: YamlFakePlayer.decoderBusy(except: self))
         willChangeValue(for: \.currentItem)
         stubItem = next
         didChangeValue(for: \.currentItem)
@@ -284,9 +345,11 @@ final class YamlFakeVideoPlayer: YamlFakePlayer {
 /// (its status is pinned below), so only the duration here is ever read.
 final class YamlFakePipItem: AVPlayerItem {
     private let playable: Bool
+    private let decoderBusy: Bool
 
-    init(playable: Bool = true) {
+    init(playable: Bool = true, decoderBusy: Bool = false) {
         self.playable = playable
+        self.decoderBusy = decoderBusy
         super.init(asset: AVMutableComposition(), automaticallyLoadedAssetKeys: nil)
     }
 
@@ -294,8 +357,32 @@ final class YamlFakePipItem: AVPlayerItem {
 
     /// Ready from the first observation, so the orchestrator reveals the
     /// window instead of abandoning the load — or failed, so it drops the
-    /// campaign before display exactly as an unloadable file does.
-    override var status: Status { playable ? .readyToPlay : .failed }
+    /// campaign before display exactly as an unloadable file does, or (beyond
+    /// `setVideoDecoders`) as an item with no decoder free does.
+    override var status: Status { playable && !decoderBusy ? .readyToPlay : .failed }
+
+    override var error: Error? { decoderBusy ? AVError(.decoderTemporarilyUnavailable) : super.error }
+}
+
+/// An item made beyond `setVideoDecoders` by the general pool. Like an item AVFoundation finds no
+/// decoder for, it starts unknown and fails a moment later (`AVError.decoderTemporarilyUnavailable`):
+/// an item failed from its first read is not heard by a showing that starts watching after the borrow.
+final class YamlDecoderBusyItem: AVPlayerItem {
+    private var failed = false
+
+    /// An empty asset: the player never loads a file for it, so only the failure below is seen.
+    init() {
+        super.init(asset: AVMutableComposition(), automaticallyLoadedAssetKeys: nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            guard let self else { return }
+            self.willChangeValue(for: \.status)
+            self.failed = true
+            self.didChangeValue(for: \.status)
+        }
+    }
+
+    override var status: Status { failed ? .failed : .unknown }
+    override var error: Error? { failed ? AVError(.decoderTemporarilyUnavailable) : nil }
 }
 
 /// The URL each pool-made item was created for, kept on it so the pip fake
@@ -337,6 +424,7 @@ func yamlVideoPlayerPool(_ loader: MediaResourceLoader) -> VideoPlayerPool {
         maxPlayers: 3,
         makeItem: { url in
             YamlReelsLoads.noteHanded(url.absoluteString)
+            if YamlFakePlayer.decoderBusy() { return YamlDecoderBusyItem() }
             return mediaVideoItem(for: url, loader: loader)
         },
         releaseItem: { loader.cancelLoading(for: $0) },

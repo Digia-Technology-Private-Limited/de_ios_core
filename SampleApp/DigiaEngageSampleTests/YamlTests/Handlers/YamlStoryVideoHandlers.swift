@@ -30,12 +30,32 @@ let yamlStoryVideoHandlers: [String: YamlHandler] = [
         YamlFakePlayer.setRebuffering(args["on"] as? Bool ?? false)
         await world.settle()
     },
-    "setVideoDecoders": unsupported(
-        "the driver can only fail every playing video at once (MediaVideoTestFaults is a broadcast); a per-player "
-            + "decoder limit needs a test-only SDK seam"),
-    "evictVideo": unsupported(
-        "iOS gives an app no signal that the OS took one playing AVPlayer; a per-player eviction needs a test-only "
-            + "SDK seam"),
+    // The fakes hold the decoders (`YamlFakePlayer.decoderCapacity`): an item made beyond the limit fails with
+    // AVFoundation's decoder-busy error, which the engine and the floater handle as on a phone.
+    "setVideoDecoders": { world, args in
+        _ = try world.sdk
+        guard let capacity = args["capacity"] as? Int, capacity >= 0 else {
+            throw YamlTestFailure("setVideoDecoders needs a capacity of 0 or more", line: world.step.line)
+        }
+        YamlFakePlayer.setDecoderCapacity(capacity)
+    },
+    // The OS takes a playing video's decoder: its item fails with AVFoundation's decoder error.
+    "evictVideo": { world, args in
+        _ = try world.sdk
+        let playing = YamlFakePlayer.launched.filter { $0.rate > 0 }
+        if args["campaign"] != nil, playing.count > 1 {
+            throw YamlTestFailure(
+                "evictVideo: campaign",
+                expected: "one playing video (iOS cannot tell which player a campaign's video holds)",
+                actual: "\(playing.count) playing videos", line: world.step.line)
+        }
+        guard let player = playing.max(by: { $0.startedAt < $1.startedAt }) else {
+            throw YamlTestFailure(
+                "evictVideo", expected: "a playing video", actual: "no video plays", line: world.step.line)
+        }
+        player.loseDecoder()
+        await world.settle()
+    },
     "mockPoster": { _, _ in
         throw YamlTestFailure(
             "mockPoster is not supported on iOS",
@@ -642,6 +662,15 @@ private func pointOnScreen(_ point: String, in window: UIWindow) throws -> CGPoi
         if let presented = vc.presentedViewController { out.append(contentsOf: findPlayerVCs(presented)) }
         return out
     }
+    // A video whose player was taken shows its still with a play glyph and no player controls: play taps the glyph.
+    if action == "play", canvasPlayer(world, slot: slot, in: window) == nil,
+       let glyph = lostStillGlyph(world, slot: slot, in: window)
+    {
+        let frame = glyph.accessibilityFrame
+        try TouchSynthesizer.tap(at: window.convert(CGPoint(x: frame.midX, y: frame.midY), from: nil), in: window)
+        await world.settle()
+        return
+    }
     guard let playerVC = findPlayerVCs(window.rootViewController).last, let player = playerVC.player else {
         throw YamlTestFailure(
             "no canvas AVPlayerViewController found in slot \"\(slot)\"",
@@ -757,11 +786,16 @@ private func pointOnScreen(_ point: String, in window: UIWindow) throws -> CGPoi
 
 /// Whether the mounted [slot] shows the "Play video" glyph a canvas video draws once its player was taken.
 @MainActor private func slotShowsLostStill(_ world: YamlWorld, slot: String, in window: UIWindow) -> Bool {
+    lostStillGlyph(world, slot: slot, in: window) != nil
+}
+
+/// The "Play video" glyph of [slot]'s lost still, if it shows one.
+@MainActor private func lostStillGlyph(_ world: YamlWorld, slot: String, in window: UIWindow) -> NSObject? {
     guard let slotView = YamlWorld.find(in: window, where: { YamlWorld.identifier(of: $0) == "slot:\(slot)" }),
           !slotView.accessibilityFrame.isEmpty
-    else { return false }
+    else { return nil }
     let slotFrame = slotView.accessibilityFrame
-    return YamlWorld.findAll(in: window, where: { $0.accessibilityLabel == "Play video" }).contains { glyph in
+    return YamlWorld.findAll(in: window, where: { $0.accessibilityLabel == "Play video" }).first { glyph in
         slotFrame.contains(CGPoint(x: glyph.accessibilityFrame.midX, y: glyph.accessibilityFrame.midY))
     }
 }
