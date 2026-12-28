@@ -490,7 +490,7 @@ private func bodyContains(_ have: Any?, _ want: Any?) -> Bool {
     if endpoint == "getCampaigns", raw != nil {
         body = ["data": ["response": ["campaigns": try campaigns(world, raw)]]]
     } else if let parsed = try world.json(raw) {
-        if endpoint == "userContext", let inner = parsed as? [String: Any] {
+        if ["userContext", "eval"].contains(endpoint), let inner = parsed as? [String: Any] {
             // The inner response, wrapped as every Engage endpoint answers.
             body = ["isSuccess": true, "data": ["response": inner]]
         } else {
