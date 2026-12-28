@@ -195,11 +195,11 @@ final class LiveEligibility {
 
     /// A failed call leaves campaigns marked until the next event or trigger.
     private func evaluate() async {
-        guard let manager, let userId = manager.userId, let held = current,
+        guard !marked.isEmpty, let manager, let userId = manager.userId, let held = current,
               let url = URL(string: DigiaEndpoints.eval) else { return }
-        // Later than now means the clock was set back; the server refuses that too.
+        // Allow a minute for events stamped with server time, as on Android and Flutter.
         let now = nowMs()
-        let allowed = now - Self.recentEventAgeMs ... now
+        let allowed = now - Self.recentEventAgeMs ... (now + 60_000)
         recentEvents.removeAll { !allowed.contains($0["occurredAt"] as? Int64 ?? 0) }
         let events = recentEvents.filter { !held.campaignsChangedBy($0).isEmpty }
         if events.count > Self.maxRecentEvents {
