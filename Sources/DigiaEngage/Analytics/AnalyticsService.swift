@@ -570,6 +570,9 @@ final class AnalyticsService {
         if let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String {
             ctx["app_build_number"] = build
         }
+        if let packageName = Bundle.main.bundleIdentifier {
+            ctx["app_package_name"] = packageName
+        }
         var sysInfo = utsname()
         uname(&sysInfo)
         let machine = withUnsafePointer(to: &sysInfo.machine) {
