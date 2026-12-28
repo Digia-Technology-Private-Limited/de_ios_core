@@ -5,7 +5,11 @@ import Foundation
 /// and structured diagnostic records. Mirrors `handlers/observe.dart`.
 let yamlObserveHandlers: [String: YamlHandler] = [
     "assertEvents": { try await check($0, "events", events($0), $1) },
-    "assertCep": { try await check($0, "CEP calls", cepCalls($0), $1) },
+    "assertCep": { world, args in
+        var rest = args
+        let plugin = rest.removeValue(forKey: "plugin") as? String
+        try await check(world, "CEP calls", cepCalls(world, try cepPlugin(world, plugin)), rest)
+    },
     "assertLog": assertLog,
     "assertAppEvents": { try await check($0, "app events", appEvents($0), $1) },
     "assertHealth": { try await check($0, "health rows", healthRows($0), $1) },
@@ -239,9 +243,24 @@ private func verdict(_ window: [TimelineRecord], _ key: String) -> (verdict: Str
 /// `{ call: trigger, campaignKey, cepCampaignId, accepted, state, outcome,
 /// reason }` for every delivery (`outcome`/`reason` once it settled), plus
 /// `{ call: setup|teardown|onScreenChanged|trackEvent, ... }` in call order.
-@MainActor private func cepCalls(_ world: YamlWorld) -> [[String: Any]] {
-    world.cep.calls + world.cep.deliveries.map {
-        trigger($0.trigger, $0.presentation, signals: world.cep.signals[ObjectIdentifier($0.presentation)] ?? [])
+/// The fake plugin `assertCep plugin` names: `first` (or none) is the one launchApp attached.
+@MainActor private func cepPlugin(_ world: YamlWorld, _ id: String?) throws -> YamlRecordingCep {
+    guard let id, id != "first" else { return world.cep }
+    guard let plugin = world.extraCeps[id] else {
+        throw YamlTestFailure(
+            "no CEP plugin \"\(id)\"", expected: "first, or a registerCep id: \(world.extraCeps.keys.sorted())",
+            line: world.step.line)
+    }
+    return plugin
+}
+
+/// The plugin's calls and one `{ call: trigger, ... }` per delivery, in the order they happened.
+@MainActor private func cepCalls(_ world: YamlWorld, _ cep: YamlRecordingCep) -> [[String: Any]] {
+    cep.order.map { index in
+        if index >= 0 { return cep.calls[index] }
+        let delivery = cep.deliveries[-1 - index]
+        return trigger(delivery.trigger, delivery.presentation,
+                       signals: cep.signals[ObjectIdentifier(delivery.presentation)] ?? [])
     }
 }
 

@@ -24,6 +24,18 @@ let yamlStoryVideoHandlers: [String: YamlHandler] = [
     "assertMedia": assertMedia,
     "assertStoryCache": assertStoryCache,
     "tapCanvasVideoControl": tapCanvasVideoControl,
+    "assertCanvasVideo": assertCanvasVideo,
+    "rebufferVideos": { world, args in
+        _ = try world.sdk
+        YamlFakePlayer.setRebuffering(args["on"] as? Bool ?? false)
+        await world.settle()
+    },
+    "setVideoDecoders": unsupported(
+        "the driver can only fail every playing video at once (MediaVideoTestFaults is a broadcast); a per-player "
+            + "decoder limit needs a test-only SDK seam"),
+    "evictVideo": unsupported(
+        "iOS gives an app no signal that the OS took one playing AVPlayer; a per-player eviction needs a test-only "
+            + "SDK seam"),
     "mockPoster": { _, _ in
         throw YamlTestFailure(
             "mockPoster is not supported on iOS",
@@ -637,6 +649,16 @@ private func pointOnScreen(_ point: String, in window: UIWindow) throws -> CGPoi
             line: world.step.line)
     }
     switch action {
+    case "mute", "unmute":
+        // AVKit's own mute button sets the player's isMuted, as this does; the player in this slot, not the last one.
+        guard let slotPlayer = canvasPlayer(world, slot: slot, in: window) else {
+            throw YamlTestFailure(
+                "no canvas video player found in slot \"\(slot)\"",
+                expected: "a visible digia/videoPlayer with showControls: true",
+                line: world.step.line)
+        }
+        slotPlayer.isMuted = action == "mute"
+        await world.settle()
     case "pause":
         player.pause()
         await world.settle()
@@ -699,10 +721,67 @@ private func pointOnScreen(_ point: String, in window: UIWindow) throws -> CGPoi
     default:
         throw YamlTestFailure(
             "tapCanvasVideoControl: unknown action \"\(action)\"",
-            expected: "play, pause or fullscreen",
+            expected: "play, pause, fullscreen, mute or unmute",
             actual: action,
             line: world.step.line)
     }
+}
+
+/// The player of the `AVPlayerViewController` drawn inside the mounted [slot] (its centre inside the slot's frame), or nil.
+@MainActor private func canvasPlayer(_ world: YamlWorld, slot: String, in window: UIWindow) -> AVPlayer? {
+    guard let slotView = YamlWorld.find(in: window, where: { YamlWorld.identifier(of: $0) == "slot:\(slot)" }),
+          !slotView.accessibilityFrame.isEmpty
+    else { return nil }
+    let slotFrame = window.convert(slotView.accessibilityFrame, from: window.screen.coordinateSpace)
+    func walk(_ vc: UIViewController?) -> [AVPlayerViewController] {
+        guard let vc else { return [] }
+        var out: [AVPlayerViewController] = []
+        if let p = vc as? AVPlayerViewController { out.append(p) }
+        for child in vc.children { out += walk(child) }
+        return out + walk(vc.presentedViewController)
+    }
+    return walk(window.rootViewController).last { playerVC in
+        guard playerVC.player != nil, playerVC.view.window === window else { return false }
+        let frame = playerVC.view.convert(playerVC.view.bounds, to: window)
+        return slotFrame.contains(CGPoint(x: frame.midX, y: frame.midY))
+    }?.player
+}
+
+/// The embedded `digia/videoPlayer` in [slot]: whether it plays now and whether it plays muted. Polls, as a play the
+/// step before asked for reports a beat later.
+@MainActor private func assertCanvasVideo(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    let slot = args["slot"] as? String ?? ""
+    let wantPlaying = args["playing"] as? Bool
+    let wantMuted = args["muted"] as? Bool
+    if wantPlaying == nil && wantMuted == nil {
+        throw YamlTestFailure(
+            "assertCanvasVideo: nothing to check", expected: "playing or muted", line: world.step.line)
+    }
+    guard world.mounts.slotMounted(slot), let window = world.window else {
+        throw YamlTestFailure(
+            "no slot \"\(slot)\" is mounted", expected: "a mountSlot before this step", line: world.step.line)
+    }
+    func state() -> (playing: Bool, muted: Bool)? {
+        canvasPlayer(world, slot: slot, in: window).map { ($0.rate > 0, $0.isMuted) }
+    }
+    func holds(_ got: (playing: Bool, muted: Bool)?) -> Bool {
+        guard let got else { return false }
+        return (wantPlaying.map { $0 == got.playing } ?? true) && (wantMuted.map { $0 == got.muted } ?? true)
+    }
+    let deadline = Date().addingTimeInterval(3)
+    var got = state()
+    while !holds(got), Date() <= deadline {
+        try? await Task.sleep(nanoseconds: 15_000_000)
+        got = state()
+    }
+    if holds(got) { return }
+    throw YamlTestFailure(
+        "canvas video in slot \"\(slot)\"",
+        expected: [wantPlaying.map { "playing: \($0)" }, wantMuted.map { "muted: \($0)" }]
+            .compactMap { $0 }.joined(separator: ", "),
+        actual: got.map { "playing: \($0.playing), muted: \($0.muted)" } ?? "no video player in the slot",
+        line: world.step.line)
 }
 
 /// The splash-mode video players seen this launch: each `SplashVideoSurface` makes one `SplashPlayerView`. A view is

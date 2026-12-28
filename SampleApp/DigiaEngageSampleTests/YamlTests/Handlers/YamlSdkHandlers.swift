@@ -29,6 +29,11 @@ let yamlSdkHandlers: [String: YamlHandler] = [
         }
     },
     "clearUserId": { world, _ in whenRunning(world) { Digia.clearUserId() } },
+    "burst": burst,
+    "setWindowFocus": unsupported("iOS has no window-focus signal separate from the app's active state"),
+    "setNetworkOnline": unsupported(
+        "the SDK makes its NetworkMonitor in SDKInstance.shared's private init (PathNetworkMonitor over NWPathMonitor); "
+            + "a connectivity override needs a test-only SDK seam approved in review"),
     "setUserAttributes": { world, args in
         let attributes = args["attributes"] as? [String: Any] ?? [:]
         guard world.launched else {
@@ -199,6 +204,54 @@ let yamlSdkHandlers: [String: YamlHandler] = [
 /// Mirrors what a host app calling it before `initialize` gets.
 private func setUserAttributes(_ attributes: [String: Any]) {
     Digia.setUserAttributes(attributes)
+}
+
+/// SDK calls back to back in one tick, with no settling between them: each step makes the public call its own
+/// handler makes, without that handler's wait. Settles once after the last, waiting for a context sync it started.
+@MainActor private func burst(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    let allowed: Set<String> = ["setUserId", "clearUserId", "setUserAttributes", "trackEvent", "setCurrentScreen", "triggerCep"]
+    guard let contract = world.contract else { throw YamlTestFailure("burst: no contract", line: world.step.line) }
+    var calls: [@MainActor () throws -> Void] = []
+    for item in args["steps"] as? [Any] ?? [] {
+        guard let map = item as? [String: Any], map.count == 1, let name = map.keys.first else {
+            throw YamlTestFailure(
+                "burst: each step is one command", expected: "- setUserId: meera", line: world.step.line)
+        }
+        guard allowed.contains(name) else {
+            throw YamlTestFailure(
+                "burst: \"\(name)\" is not an SDK call", expected: allowed.sorted().joined(separator: ", "),
+                line: world.step.line)
+        }
+        let value = map[name].flatMap { $0 is NSNull ? nil : $0 }
+        let a = try contract.bind(YamlStep(name: name, rawArg: value, line: world.step.line, written: "- \(name)"))
+        switch name {
+        case "setUserId":
+            let userId = a["userId"] as? String ?? ""
+            let userHash = a["userHash"] as? String
+            calls.append {
+                if let userHash { Digia.setUserId(userId, userHash: userHash) } else { Digia.setUserId(userId) }
+            }
+        case "clearUserId": calls.append { Digia.clearUserId() }
+        case "setUserAttributes":
+            let attributes = a["attributes"] as? [String: Any] ?? [:]
+            calls.append { setUserAttributes(attributes) }
+        case "trackEvent":
+            let event = a["name"] as? String ?? ""
+            let properties = a["properties"] as? [String: Any] ?? [:]
+            calls.append { Digia.trackEvent(name: event, properties: properties) }
+        case "setCurrentScreen":
+            let screen = a["name"] as? String ?? ""
+            calls.append { Digia.setCurrentScreen(name: screen) }
+        default:
+            calls.append { try fireTrigger(world, a) }
+        }
+    }
+    for call in calls { try call() }
+    await world.settle()
+    try await world.waitUntil("the burst's context sync to finish", timeout: 10) {
+        !SDKInstance.shared.engine.isAwaitingContext || world.network.isHolding("userContext")
+    }
 }
 
 /// Runs [call] now while the app runs; before `launchApp` (or after

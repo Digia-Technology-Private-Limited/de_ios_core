@@ -7,9 +7,9 @@ import UIKit
 /// commands that drive the host app rather than the SDK's public calls.
 /// Mirrors `handlers/host.dart`.
 let yamlHostHandlers: [String: YamlHandler] = [
-    "mountSlot": { YamlReelsHostHeight.record($1); try await mount($0, "slot", $1["key"] as? String ?? "") },
+    "mountSlot": { YamlReelsHostHeight.record($1); try await mount($0, "slot", $1["key"] as? String ?? "", align: $1["align"] as? String) },
     "unmountSlot": { try await unmount($0, "slot", $1["key"] as? String ?? "") },
-    "mountAnchor": { try await mount($0, "anchor", $1["key"] as? String ?? "") },
+    "mountAnchor": { try await mount($0, "anchor", $1["key"] as? String ?? "", align: $1["align"] as? String) },
     "unmountAnchor": { try await unmount($0, "anchor", $1["key"] as? String ?? "") },
     "tapAnchor": { try await tapAnchor($0, $1["key"] as? String ?? "") },
     "assertAnchorTapped": { try await assertAnchorTapped($0, $1["key"] as? String ?? "", count: $1["count"] as? Int ?? -1) },
@@ -38,7 +38,7 @@ let yamlHostHandlers: [String: YamlHandler] = [
     },
 ]
 
-@MainActor private func mount(_ world: YamlWorld, _ kind: String, _ key: String) async throws {
+@MainActor private func mount(_ world: YamlWorld, _ kind: String, _ key: String, align: String? = nil) async throws {
     let item = YamlHostMounts.Item(kind: kind, key: key)
     if world.mounts.items.contains(item) || world.mounts.belowFold.contains(item) {
         throw YamlTestFailure(
@@ -46,7 +46,14 @@ let yamlHostHandlers: [String: YamlHandler] = [
             expected: "unmount it first",
             line: world.step.line)
     }
+    if let align, !["left", "center", "right"].contains(align) {
+        throw YamlTestFailure(
+            "unknown align \"\(align)\"",
+            expected: "left, center or right",
+            line: world.step.line)
+    }
     if kind == "anchor" { world.mounts.anchorTaps[key] = nil }
+    world.mounts.aligns[item] = align
     world.mounts.items.append(item)
     await settleExposure(world)
 }

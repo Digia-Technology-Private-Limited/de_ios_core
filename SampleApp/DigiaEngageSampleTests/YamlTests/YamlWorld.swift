@@ -179,6 +179,13 @@ final class YamlWorld {
     /// installs; clipboard, share and review come from `platform`.
     var customKVReceived: [[String: Any]] = []
 
+    /// Fake CEP plugins `registerCep` registered since the last launchApp, by id (`assertCep plugin`).
+    var extraCeps: [String: YamlRecordingCep] = [:]
+
+    /// What the host's deep-link and open-URL handlers received since launchApp, once `setActionHandler` swapped
+    /// that kind (seeded with the links the SDK's own opener had received until then); see `assertHostHandled`.
+    var hostLinks: [String: [String]] = [:]
+
     // MARK: - Boot, relaunch, teardown
 
     /// Boots the real SDK serving [campaigns] through the fake network, with
@@ -187,7 +194,7 @@ final class YamlWorld {
     func bootForTest(
         clearState: Bool, mountPhone: Bool, mountTablet: Bool = false, mountHost: Bool = true, background: Bool = false,
         waitForReady: Bool = true, device: [String: Any]? = nil, withCep: Bool = true, wrapper: String? = nil,
-        realNetwork: Bool = false
+        realNetwork: Bool = false, analytics: AnalyticsConfig? = nil
     ) async throws {
         let sdk = SDKInstance.shared
         // A relaunch keeps the first launch's host: the contract ignores `host`
@@ -217,6 +224,8 @@ final class YamlWorld {
         // the `mockApi` step above); every other suite gets the general fake,
         // because a real player never loads the fixture media reliably in a
         // test process (the story and canvas videos it leaves flaky).
+        // `rebufferVideos` lasts for one test: no player a new launch sees is buffering.
+        YamlFakePlayer.setRebuffering(false)
         MediaServices.override(videoPool: pipFixtureServed
             ? pipPlayerPool(MediaServices.current.videoLoader)
             : yamlVideoPlayerPool(MediaServices.current.videoLoader))
@@ -411,7 +420,10 @@ final class YamlWorld {
         // defers `initialize`) draws the app's first screen before `initialize`.
         let screenFirst = splashDrawsScreenBeforeInitialize(self)
         if screenFirst { try mount(mountPhone: phoneHost, mountTablet: tabletHost, mountHost: mountHost) }
-        let config = DigiaConfig(apiKey: "test-api-key", fontFamily: GoldenFonts.family, wrapperBinding: wrapper)
+        // `launchApp config` overrides the analytics keys only; without it, today's config exactly.
+        let config = analytics.map {
+            DigiaConfig(apiKey: "test-api-key", fontFamily: GoldenFonts.family, analyticsConfig: $0, wrapperBinding: wrapper)
+        } ?? DigiaConfig(apiKey: "test-api-key", fontFamily: GoldenFonts.family, wrapperBinding: wrapper)
         // Everything `initialize` does for this launch; a splash test can hold it back (`deferInitialize`) until
         // `initializeSdk`.
         let initializeApp: @MainActor () async throws -> Void = { [self] in
@@ -514,6 +526,8 @@ final class YamlWorld {
                 // A previous install's device ID, seeding a returning device.
                 // Identity storage is scoped, so the key carries its domain.
                 defaults?.set("\(value)", forKey: "identity.device_id")
+            } else if key.hasPrefix("raw:"), let storageKey = rawStorageKey(String(key.dropFirst(4))) {
+                defaults?.set("\(value)", forKey: storageKey)
             }
         }
     }
@@ -1345,11 +1359,22 @@ private final class YamlSseSubscription: CancellableSubscription, @unchecked Sen
 /// is ready, as the contract says), and records every call the SDK makes.
 @MainActor
 final class YamlRecordingCep: DigiaCEPPlugin {
-    let id = "yaml-test"
+    /// `yaml-test` for the plugin `launchApp` attaches; a `registerCep` plugin carries its own.
+    init(id: String = "yaml-test") { self.id = id }
+    let id: String
     private(set) var host: DigiaCEPHost?
 
     /// `{ call: setup|teardown|onScreenChanged|trackEvent, ... }`, in order.
     private(set) var calls: [[String: Any]] = []
+
+    /// The calls and the deliveries in the order they happened: an index into `calls`, or `-1 - n` for delivery n.
+    /// `assertCep` reads it, so a trigger sits between the calls around it, as on Android and Flutter.
+    private(set) var order: [Int] = []
+
+    private func record(_ call: [String: Any]) {
+        order.append(calls.count)
+        calls.append(call)
+    }
 
     /// Every delivery, in delivery order, with the trigger as delivered.
     private(set) var deliveries: [(trigger: CEPTriggerPayload, presentation: any CampaignPresentation)] = []
@@ -1373,26 +1398,27 @@ final class YamlRecordingCep: DigiaCEPPlugin {
         _ = presentation.onSignal { [weak self] signal in
             self?.signals[key, default: []].append(signal.type)
         }
+        order.append(-1 - deliveries.count)
         deliveries.append((payload, presentation))
     }
 
     func attach(host: DigiaCEPHost) {
         self.host = host
-        calls.append(["call": "setup"])
+        record(["call": "setup"])
         flush()
     }
 
     func detach() {
-        calls.append(["call": "teardown"])
+        record(["call": "teardown"])
         host = nil
     }
 
     func onScreenChanged(_ screenName: String) {
-        calls.append(["call": "onScreenChanged", "screenName": screenName])
+        record(["call": "onScreenChanged", "screenName": screenName])
     }
 
     func trackEvent(_ eventName: String, properties: [String: Any]) {
-        calls.append(["call": "trackEvent", "name": eventName, "properties": properties])
+        record(["call": "trackEvent", "name": eventName, "properties": properties])
     }
 
     func onHostReady() {
@@ -1678,6 +1704,10 @@ final class YamlHostMounts: ObservableObject {
     /// counted by the box's tap handler. Reset when the anchor is mounted.
     var anchorTaps: [String: Int] = [:]
 
+    /// Where a slot or anchor mounted with `align` sits in the host column
+    /// (`left`, `center`, `right`). One without keeps the stretched layout exactly.
+    @Published var aligns: [Item: String] = [:]
+
     func slotMounted(_ key: String) -> Bool {
         items.contains(Item(kind: "slot", key: key)) || belowFold.contains(Item(kind: "slot", key: key))
     }
@@ -1747,6 +1777,19 @@ struct YamlHostHome: View {
 
     @ViewBuilder
     private func hostSlot(_ item: YamlHostMounts.Item) -> some View {
+        if let align = mounts.aligns[item] {
+            // `mountSlot`/`mountAnchor align`: a slot half the column's width, an anchor box 96 wide, at that edge.
+            let edge: Alignment = align == "left" ? .leading : align == "right" ? .trailing : .center
+            YamlAlignedBox(widthFactor: item.kind == "slot" ? 0.5 : nil, fixedWidth: 96, edge: edge) {
+                unalignedSlot(item)
+            }
+        } else {
+            unalignedSlot(item)
+        }
+    }
+
+    @ViewBuilder
+    private func unalignedSlot(_ item: YamlHostMounts.Item) -> some View {
         if item.kind == "slot" {
             // A test hook for tapSlot (and any slot-frame lookup): the driver
             // host, never the SDK. `children: .contain`, like the SDK's own
@@ -1768,6 +1811,30 @@ struct YamlHostHome: View {
                     .onTapGesture { mounts.anchorTaps[item.key, default: 0] += 1 }
             }
         }
+    }
+}
+
+/// `mountSlot`/`mountAnchor align`: its one child gets [widthFactor] of the offered width (or [fixedWidth]) and the
+/// full offered height, placed at [edge] of the column.
+struct YamlAlignedBox: Layout {
+    let widthFactor: CGFloat?
+    let fixedWidth: CGFloat
+    let edge: Alignment
+
+    private func childWidth(_ total: CGFloat) -> CGFloat { widthFactor.map { total * $0 } ?? fixedWidth }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 390
+        let size = subviews.first?.sizeThatFits(ProposedViewSize(width: childWidth(width), height: proposal.height)) ?? .zero
+        return CGSize(width: width, height: size.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let child = subviews.first else { return }
+        let width = childWidth(bounds.width)
+        let x: CGFloat = edge == .leading ? bounds.minX : edge == .trailing ? bounds.maxX - width : bounds.midX - width / 2
+        child.place(at: CGPoint(x: x, y: bounds.minY), anchor: .topLeading,
+                    proposal: ProposedViewSize(width: width, height: bounds.height))
     }
 }
 

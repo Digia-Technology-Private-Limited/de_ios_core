@@ -47,7 +47,7 @@ class YamlFakePlayer: AVPlayer {
     /// Frozen except for the play/pause flag below: the chrome shows the
     /// pause glyph and the progress stays where the seek put it.
     override var rate: Float {
-        get { playing && !networkStalled ? 1 : 0 }
+        get { playing && !networkStalled && !rebuffering ? 1 : 0 }
         // The engine starts a player by writing `rate` (a real player's play
         // does the same), not by calling `play()` on it.
         set { if newValue > 0 { play() } else { pause() } }
@@ -57,7 +57,23 @@ class YamlFakePlayer: AVPlayer {
     /// a stall, so the fake reports the same playing flag here.
     override var timeControlStatus: AVPlayer.TimeControlStatus {
         guard playing else { return .paused }
-        return networkStalled ? .waitingToPlayAtSpecifiedRate : .playing
+        return networkStalled || rebuffering ? .waitingToPlayAtSpecifiedRate : .playing
+    }
+
+    /// `rebufferVideos: true`: this player had started and now waits for data at its playhead, still wanting to
+    /// play, until `rebufferVideos: false`. Only players that already started; reset at every boot.
+    private var rebuffering = false
+
+    /// Puts every live fake that already started into (or out of) buffering.
+    @MainActor static func setRebuffering(_ on: Bool) {
+        for player in live.allObjects where on ? player.playStarts > 0 : player.rebuffering {
+            guard player.rebuffering != on else { continue }
+            player.willChangeValue(for: \.rate)
+            player.willChangeValue(for: \.timeControlStatus)
+            player.rebuffering = on
+            player.didChangeValue(for: \.timeControlStatus)
+            player.didChangeValue(for: \.rate)
+        }
     }
 
     /// The network dropped under this turn (`failVideo: network`): as a real
