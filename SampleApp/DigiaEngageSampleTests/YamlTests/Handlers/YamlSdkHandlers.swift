@@ -169,12 +169,20 @@ let yamlSdkHandlers: [String: YamlHandler] = [
         // Held requests count this time against their own read timeout, in
         // small slices so one ends near its limit, as on Android.
         let by = Int64((args["by"] as! YamlDuration).milliseconds)
+        // Measured on a monotonic clock: a 10 ms sleep really takes longer,
+        // so the step ends at `by` and counts the time that truly passed.
+        let start = DispatchTime.now().uptimeNanoseconds
         var waited: Int64 = 0
         while waited < by {
             let slice = min(10, by - waited)
-            try? await Task.sleep(nanoseconds: UInt64(slice) * 1_000_000)
-            waited += slice
-            world.network.addRealWait(ms: slice)
+            do {
+                try await Task.sleep(nanoseconds: UInt64(slice) * 1_000_000)
+            } catch {
+                break
+            }
+            let now = Int64((DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
+            world.network.addRealWait(ms: now - waited)
+            waited = now
         }
         await world.settle()
     },
