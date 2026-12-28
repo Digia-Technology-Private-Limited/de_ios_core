@@ -13,6 +13,7 @@ final class UserAttributes {
     /// What one request carries. Only ``settle(_:reply:outcome:)`` reads the rest.
     struct Batch {
         let fields: [String: Any]
+        var hasChanges: Bool { !changes.isEmpty }
         fileprivate let owner: String
         fileprivate let changes: [String: [String: Any]]
     }
@@ -123,7 +124,9 @@ final class UserAttributes {
 
     func prepare(force: Bool, always: Bool) -> Batch? {
         let sent = changes[owner] ?? [:]
-        guard force || always || !sent.isEmpty else { return nil }
+        // A legacy server can only store sets. Retry its pending removals at the next
+        // scheduled context fetch, or immediately if the host requests them again.
+        guard force || always || sent.values.contains(where: { $0["legacy"] == nil }) else { return nil }
         var fields: [String: Any] = ["attributeChangesId": UUID().uuidString]
         fields["attributeChanges"] = sent.sorted { $0.key < $1.key }.map { name, change in
             var item: [String: Any] = ["name": name, "op": change["value"] == nil ? "remove" : "set"]
@@ -148,6 +151,8 @@ final class UserAttributes {
                   pending["id"] as? String == change["id"] as? String else { continue }
             if confirmed || dropped.contains(name) || (legacy && sentMap?[name] != nil) {
                 changes[batch.owner]?[name] = nil
+            } else if legacy && change["value"] == nil {
+                changes[batch.owner]?[name]?["legacy"] = true
             }
         }
         saveChanges()

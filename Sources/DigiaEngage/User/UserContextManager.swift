@@ -288,9 +288,23 @@ final class UserContextManager {
         await refreshNow(force: force, holdsCampaigns: holdsCampaigns && opened == nil)
     }
 
+    // Prepare the next write only after the preceding acknowledgement. A slow
+    // request for one account must not delay another account's context.
+    private var writes: [String: [CheckedContinuation<Void, Never>]] = [:]
+
     private func refreshNow(force: Bool, holdsCampaigns: Bool) async {
-        guard configured, let userId, let url = URL(string: DigiaEndpoints.userContext),
-              let batch = attributes.prepare(force: force, always: needsRefresh) else { return }
+        guard configured, let userId, let url = URL(string: DigiaEndpoints.userContext) else { return }
+        let generation = switchCount
+        while writes[userId] != nil {
+            await withCheckedContinuation { writes[userId]?.append($0) }
+            guard switchCount == generation else { return }
+        }
+        guard let batch = attributes.prepare(force: force, always: needsRefresh) else { return }
+        let writing = batch.hasChanges
+        if writing { writes[userId] = [] }
+        defer {
+            if writing { writes.removeValue(forKey: userId)?.forEach { $0.resume() } }
+        }
         var body = batch.fields
         body["userId"] = userId
         body["userHash"] = userHash
