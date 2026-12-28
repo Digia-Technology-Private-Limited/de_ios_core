@@ -23,7 +23,7 @@ func buildSdkVersion(
 }
 
 /// Carries a value the SDK only reads across a thread hop.
-private struct UncheckedSendable<T>: @unchecked Sendable {
+struct UncheckedSendable<T>: @unchecked Sendable {
     let value: T
     init(_ value: T) { self.value = value }
 }

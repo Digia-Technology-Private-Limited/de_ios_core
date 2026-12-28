@@ -702,6 +702,17 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         )
         self.services = services
         services.userContextManager.onContextSettled = { SplashController.shared.requestSelection() }
+        let eligibility = services.userContextManager.eligibility
+        eligibility.onEvaluationEnded = { [weak self] pending in
+            self?.engine.evaluationEnded(pending: pending)
+        }
+        eligibility.serverNowMs = { [weak self] in self?.currentTimeAnchor?.nowMs() }
+        services.appEventsService?.onQueued = { [weak eligibility] in
+            eligibility?.record($0, occurredAt: $1, isAppEvent: true)
+        }
+        services.analyticsService?.onQueued = { [weak eligibility] in
+            eligibility?.record($0, occurredAt: $1, isAppEvent: false)
+        }
         let splash = SplashController.shared
         splash.selectionInputs = { [weak self] in self?.splashSelectionInputs() }
         // Campaigns wait while the splash is armed or showing, and run in order after it. The engine

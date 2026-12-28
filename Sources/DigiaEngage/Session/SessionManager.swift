@@ -15,6 +15,7 @@ final class SessionManager: @unchecked Sendable {
 
     private let storage: LocalStorage
     private let clock: () -> Int64
+    var now: Date { Date(timeIntervalSince1970: Double(clock()) / 1000) }
     private let timeoutMs: Int64
     private let lock = NSLock()
 

@@ -113,6 +113,9 @@ final class AnalyticsService {
         }
     }
 
+    /// Told of each queued event: its `/track` entry and when it happened.
+    var onQueued: ((_ entry: [String: Any], _ occurredAt: Date) -> Void)?
+
     // MARK: - Public
 
     /// Records a rich, campaign-grouped ``EngageAnalyticsEvent``. The event's
@@ -261,6 +264,7 @@ final class AnalyticsService {
         occurredAt: Date? = nil
     ) -> Int {
         let eventId = UUID().uuidString
+        let occurredAt = occurredAt ?? sessionManager.now
         sessionManager.touch()
 
         let copiedStatic = Self.deepCopyMap(staticContext)
@@ -271,7 +275,7 @@ final class AnalyticsService {
         var payloadMap: [String: Any] = [
             "event_id": eventId,
             "event_name": eventName,
-            "occurred_at": isoString(occurredAt ?? Date()),
+            "occurred_at": isoString(occurredAt),
             "anonymous_id": identityManager.deviceId,
             "session_id": sessionManager.sessionId,
         ]
@@ -299,6 +303,7 @@ final class AnalyticsService {
             maxEvents: maxQueueEvents
         )
         let evicted = max(0, sizeBefore + 1 - queue.size)
+        onQueued?(payloadMap, occurredAt)
         log.d(
             "Event enqueued (event='\(eventName)', eventId=\(eventId), queueSize=\(queue.size), flushBatchSize=\(config.flushBatchSize))"
         )
