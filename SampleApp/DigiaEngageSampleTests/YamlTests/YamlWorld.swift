@@ -1350,6 +1350,11 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
         lock.withLock { rules[endpoint]?.hang == true || !(held[endpoint]?.isEmpty ?? true) }
     }
 
+    /// Whether a request to the endpoint is parked by a `hang` rule now (armed alone is not enough).
+    func hasParked(_ endpoint: String) -> Bool {
+        lock.withLock { !(held[endpoint]?.isEmpty ?? true) }
+    }
+
     /// Answers every held request as the harness would, so none outlives the test.
     func releaseAll() {
         lock.withLock {
