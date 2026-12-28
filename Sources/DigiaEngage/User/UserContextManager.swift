@@ -229,9 +229,13 @@ final class UserContextManager {
 
     private func refreshNow(force: Bool, holdsCampaigns: Bool) async {
         guard configured, let userId, let url = URL(string: DigiaEndpoints.userContext) else { return }
+        var waited = 0
         while writes[userId] != nil {
             await withCheckedContinuation { writes[userId]?.append($0) }
-            guard self.userId == userId else { return }
+            waited += 1
+            // The second write waited for was prepared after this call, so it carried its changes.
+            // Offline, a burst must not time out once per call.
+            guard self.userId == userId, waited < 2 else { return }
         }
         guard let batch = attributes.prepare(force: force, isDue: needsRefresh) else { return }
         if batch.hasChanges { writes[userId] = [] }
