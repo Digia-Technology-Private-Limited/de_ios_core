@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
-# lint-trap-safety.sh — fail on CPU-trap-producing operators in production code.
+# lint-crash-safety.sh — fail on CPU-trap-producing operators in production code.
 #
 # A Swift runtime trap (`!` on nil, `as!` on the wrong type, `try!`) is `brk #1`:
 # uncatchable by design and fatal inside a host app. SwiftLint's
 # force_unwrapping misses `)!` call-result unwraps and IUO declarations, so
 # this script is the real enforcement (SwiftLint's `.swiftlint.yml` ban is the
-# complement). The throws toolkit (`api/internal/shield/Throws.swift`) is the
-# replacement; `// trap-safe: <why>` marks provably-safe sites inline.
+# complement). `// trap-safe: <why>` marks provably-safe sites inline.
 #
 # Fails on:
 #   - `!` force unwrap, `as!`, `try!` in Sources/ (except the ALLOWLIST below)
@@ -19,7 +18,7 @@
 # are stripped only outside strings, so `https://` and `"...!"` neither hide
 # nor cause violations. Needs python3 (the repo's other Scripts use it too).
 #
-# Usage: ./Scripts/lint-trap-safety.sh
+# Usage: ./Scripts/lint-crash-safety.sh
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -115,9 +114,9 @@ while IFS= read -r -d '' file; do
     if [[ "$code" == *'JSONSerialization.data('* ]]; then is_json=1; fi
     if [[ "$is_bang" == 1 || "$is_cast" == 1 || "$is_trap" == 1 ]]; then
       if ! allowlisted "$rel" "$raw"; then
-        if [[ "$is_bang" == 1 ]]; then echo "trap-safety[force_unwrap] $rel:$lineno: $raw"; fi
-        if [[ "$is_cast" == 1 ]]; then echo "trap-safety[force_cast_try] $rel:$lineno: $raw"; fi
-        if [[ "$is_trap" == 1 ]]; then echo "trap-safety[explicit_trap] $rel:$lineno: $raw"; fi
+        if [[ "$is_bang" == 1 ]]; then echo "crash-safety[force_unwrap] $rel:$lineno: $raw"; fi
+        if [[ "$is_cast" == 1 ]]; then echo "crash-safety[force_cast_try] $rel:$lineno: $raw"; fi
+        if [[ "$is_trap" == 1 ]]; then echo "crash-safety[explicit_trap] $rel:$lineno: $raw"; fi
         failures=$((failures + 1))
       fi
     fi
@@ -128,7 +127,7 @@ while IFS= read -r -d '' file; do
         if [[ "$p" == *'isValidJSONObject'* ]]; then guarded=1; break; fi
       done
       if [[ "$rel" != *'api/internal/utils/JSONSafe.swift'* && "$guarded" == 0 ]]; then
-        echo "trap-safety[json_encode] $rel:$lineno: route through JSONSafe.data (or pre-guard isValidJSONObject): $raw"
+        echo "crash-safety[json_encode] $rel:$lineno: route through JSONSafe.data (or pre-guard isValidJSONObject): $raw"
         failures=$((failures + 1))
       fi
     fi
@@ -140,13 +139,13 @@ done < <(find "$SRC" -name '*.swift' -print0)
 # Stale-allowlist check: every entry must have matched at least once.
 while IFS= read -r entry; do
   if ! grep -qFx "$entry" "$matched_tmp" 2>/dev/null; then
-    echo "trap-safety[stale_allowlist] allowlist entry matched nothing (remove it): $entry"
+    echo "crash-safety[stale_allowlist] allowlist entry matched nothing (remove it): $entry"
     failures=$((failures + 1))
   fi
 done < <(printf '%s\n' "${ALLOWLIST[@]}")
 
 if [[ "$failures" -gt 0 ]]; then
-  echo "trap-safety: $failures violation(s)"
+  echo "crash-safety: $failures violation(s)"
   exit 1
 fi
-echo "trap-safety: clean"
+echo "crash-safety: clean"

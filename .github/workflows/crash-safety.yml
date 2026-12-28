@@ -1,0 +1,14 @@
+name: crash-safety
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  lint:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: No trap-producing operators in Sources
+        run: ./Scripts/lint-crash-safety.sh

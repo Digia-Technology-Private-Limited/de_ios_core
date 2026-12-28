@@ -1,9 +1,8 @@
 # Shield Phase 2b: trap-producing operators are errors in production code.
 #
 # A Swift runtime trap (`!` on nil, `as!` on the wrong type, `try!`) is
-# `brk #1` — uncatchable by design and fatal inside a host app. The throws
-# toolkit (`api/internal/shield/Throws.swift`) is the replacement; see also
-# `Scripts/lint-trap-safety.sh`, which enforces the same bans plus the
+# `brk #1` — uncatchable by design and fatal inside a host app. See also
+# `Scripts/lint-crash-safety.sh`, which enforces the same bans plus the
 # `JSONSerialization` / `fatalError` / `precondition` allowlists without
 # needing SwiftLint installed.
 #
