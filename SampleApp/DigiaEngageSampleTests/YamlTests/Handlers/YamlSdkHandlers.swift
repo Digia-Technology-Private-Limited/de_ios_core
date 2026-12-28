@@ -214,7 +214,10 @@ private func setUserAttributes(_ attributes: [String: Any]) {
     guard let contract = world.contract else { throw YamlTestFailure("burst: no contract", line: world.step.line) }
     var calls: [@MainActor () throws -> Void] = []
     for item in args["steps"] as? [Any] ?? [] {
-        guard let map = item as? [String: Any], map.count == 1, let name = map.keys.first else {
+        // A bare `- clearUserId` is one command with no argument.
+        let map: [String: Any]
+        if let bare = item as? String { map = [bare: NSNull()] } else if let one = item as? [String: Any] { map = one } else { map = [:] }
+        guard map.count == 1, let name = map.keys.first else {
             throw YamlTestFailure(
                 "burst: each step is one command", expected: "- setUserId: meera", line: world.step.line)
         }
