@@ -303,6 +303,11 @@ final class YamlWorld {
         FloaterStoryOrchestrator.disableExitAnimationForTesting = true
         InlineCarouselRenderer.autoPlaySleepForTesting = { try await clock.sleep(nanoseconds: $0) }
         DigiaInlineCanvasView.tickSleepForTesting = { try await clock.sleep(nanoseconds: $0) }
+        // Games: the haptics throttle, the prewarm discard timers and the rewards page's ready timeout.
+        GameHaptics.nowForTesting = { clock.nowSeconds }
+        GamePrewarmer.sleepForTesting = { try await clock.sleep(nanoseconds: $0) }
+        GamePrewarmer.nowForTesting = { Date(timeIntervalSinceReferenceDate: clock.nowSeconds) }
+        RewardsPageViewController.readySleepForTesting = { try await clock.sleep(nanoseconds: $0) }
         TrustedTimeAnchor.monotonicNsecForTesting = { UInt64(max(0, time.monotonicMs)) * 1_000_000 }
         // Waits, cap windows, the session and the user context all count on
         // the test's clocks, from before the SDK starts.
@@ -919,6 +924,10 @@ final class YamlWorld {
         FloaterStoryOrchestrator.disableExitAnimationForTesting = false
         InlineCarouselRenderer.autoPlaySleepForTesting = nil
         DigiaInlineCanvasView.tickSleepForTesting = nil
+        GameHaptics.nowForTesting = nil
+        GamePrewarmer.sleepForTesting = nil
+        GamePrewarmer.nowForTesting = nil
+        RewardsPageViewController.readySleepForTesting = nil
         TrustedTimeAnchor.monotonicNsecForTesting = nil
         SurveyClock.sleepForTesting = nil
         SurveyClock.nowForTesting = nil

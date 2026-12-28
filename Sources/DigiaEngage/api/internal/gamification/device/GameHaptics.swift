@@ -32,7 +32,7 @@ final class GameHaptics {
     private var lastFiredAt: TimeInterval?
 
     init(
-        now: @escaping () -> TimeInterval = { Date().timeIntervalSinceReferenceDate },
+        now: @escaping () -> TimeInterval = { GameHaptics.nowForTesting?() ?? Date().timeIntervalSinceReferenceDate },
         fire: @escaping @MainActor (GameHapticStyle) -> Void = GameHaptics.systemFire,
         isAllowed: @escaping @MainActor () -> Bool = { GameDeviceInfo.hapticsAllowedNow() }
     ) {
@@ -52,6 +52,9 @@ final class GameHaptics {
         fire(style)
         return true
     }
+
+    /// Test seam: when set, the throttle reads this clock (seconds) instead of the wall clock. Nil in production.
+    static var nowForTesting: (() -> TimeInterval)?
 
     /// Test seam: when set, a style that reaches the platform goes here instead of a feedback generator. Nil in
     /// production.
