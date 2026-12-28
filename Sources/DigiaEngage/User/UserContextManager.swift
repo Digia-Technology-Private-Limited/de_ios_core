@@ -120,7 +120,10 @@ final class UserContextManager {
         announced = false
         userId = restoredUserId
         userHash = restoredUserId == nil ? nil : restoredUserHash
-        context = UserContext(json: storage.json(forKey: contextKey))
+        let reply = storage.json(forKey: contextKey) as? [String: Any]
+        context = UserContext(json: reply)
+        // Fetched with another hash: usable until the refresh, which may now return imported attributes.
+        if (reply?["userHash"] as? String) != userHash { context?.expiresAtMs = 0 }
     }
 
     /// Merges `new` into what we already hold and syncs if anything moved.
@@ -292,6 +295,7 @@ final class UserContextManager {
                 )
             }
             payload["expiresAtMs"] = nowMs() + Self.expirySeconds(payload["expiresInSeconds"]) * 1000
+            payload["userHash"] = body["userHash"]
             context = UserContext(json: payload)
             appliedRequest = ticket
             log.d("User context ready (campaigns=\(context?.campaigns.count ?? 0), attributes=\(context?.attributes.count ?? 0))")
