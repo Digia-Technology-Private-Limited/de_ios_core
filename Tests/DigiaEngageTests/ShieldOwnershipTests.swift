@@ -64,4 +64,51 @@ struct ShieldOwnershipTests {
         #expect(CrashDiagnostics.ourCrashFrames(callStackTree: Data("[1".utf8)) == nil)
         #expect(CrashDiagnostics.ourCrashFrames(callStackTree: tree([])) == nil)
     }
+
+    /// The shape Apple documents: the tree under a `callStackTree` key.
+    @Test("a wrapped tree is read the same as a bare one")
+    func metricKitWrappedTree() throws {
+        let bare = tree([(true, ["libswiftCore.dylib", "DigiaEngage", "HostApp", "dyld"])])
+        let wrapped = Data("{\"callStackTree\":".utf8) + bare + Data("}".utf8)
+        #expect(CrashDiagnostics.ourCrashFrames(callStackTree: wrapped) == ["DigiaEngage+0x101"])
+    }
+
+    @Test("with no thread blamed, the crash is nobody's")
+    func metricKitNoAttributedThread() {
+        let unsure = tree([(false, ["libswiftCore.dylib", "DigiaEngage", "HostApp", "dyld"])])
+        #expect(CrashDiagnostics.ourCrashFrames(callStackTree: unsure) == nil)
+    }
+
+    @Test("an impossible offset reads as zero", arguments: ["-1", "1.5", "1e30", "\"12\""])
+    func metricKitOddOffset(offset: String) {
+        let json = """
+            {"callStacks":[{"threadAttributed":true,"callStackRootFrames":
+            [{"binaryName":"DigiaEngage","offsetIntoBinaryTextSegment":\(offset)}]}]}
+            """
+        #expect(CrashDiagnostics.ourCrashFrames(callStackTree: Data(json.utf8)) == ["DigiaEngage+0x0"])
+    }
+
+    /// A stack overflow is one long chain. MetricKit delivers on a background
+    /// thread with a 512 KB stack, and reading it must not overflow that one.
+    @Test("a very deep call stack is read on a small stack", arguments: [200, 250, 5_000])
+    func metricKitDeepTree(depth: Int) {
+        let json = Data(
+            ("{\"callStacks\":[{\"threadAttributed\":true,\"callStackRootFrames\":["
+                + String(repeating: "{\"binaryName\":\"DigiaEngage\",\"offsetIntoBinaryTextSegment\":1,\"subFrames\":[", count: depth)
+                + String(repeating: "]}", count: depth) + "]}]}").utf8)
+        final class Box: @unchecked Sendable { var frames: [String]? }
+        let box = Box()
+        let done = DispatchSemaphore(value: 0)
+        let thread = Thread {
+            box.frames = CrashDiagnostics.ourCrashFrames(callStackTree: json)
+            done.signal()
+        }
+        thread.stackSize = 512 * 1_024
+        thread.start()
+        done.wait()
+        // Past the parser's own nesting limit the tree is unread, never a crash.
+        #expect(box.frames == nil || box.frames?.first == "DigiaEngage+0x1")
+        if depth <= 250 { #expect(box.frames?.count == 10) }
+    }
+
 }
