@@ -610,8 +610,9 @@ final class WeakMotionSource {
 // MARK: - Device, sensors, prewarm
 
 /// The `setGameDevice` profiles (`commands-gamification.yaml`). iOS reads only what `UIDevice` / `ProcessInfo`
-/// report: `lowMemory`, `lowRamDevice` (iOS derives it from RAM), `memoryClassMb` and `soundOn` (iOS has no mute-switch
-/// API) are accepted and have no iOS fact to pin.
+/// report: `lowMemory`, `lowRamDevice` (iOS derives it from RAM), `memoryClassMb`, `soundOn` (iOS has no mute-switch
+/// API) and `haptics` (iOS has no readable haptics setting; `hapticsAllowed` is `!reducedMotion`) are accepted and have
+/// no iOS fact to pin.
 private let gameDeviceProfiles: [String: [String: Any]] = {
     let flagship: [String: Any] = [
         "ramMb": 12288, "availableRamMb": 6144, "lowMemory": false, "lowRamDevice": false, "memoryClassMb": 512,
@@ -666,7 +667,6 @@ private let gameThermal: [String: ProcessInfo.ThermalState] = [
         powerSave: facts["powerSave"] as? Bool ?? false,
         thermal: thermal,
         reducedMotion: facts["reducedMotion"] as? Bool ?? false,
-        haptics: facts["haptics"] as? Bool ?? true,
         sensors: sensors)
 }
 

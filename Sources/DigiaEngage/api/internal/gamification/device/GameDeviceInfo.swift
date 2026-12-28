@@ -173,8 +173,7 @@ struct GameDeviceInfo: Equatable, Sendable {
     }
 
     static func hapticsAllowedNow() -> Bool {
-        if let phone = fakePhoneForTesting { return phone.haptics }
-        return !UIAccessibility.isReduceMotionEnabled
+        !(fakePhoneForTesting?.reducedMotion ?? UIAccessibility.isReduceMotionEnabled)
     }
 
     /// The facts a fake phone reports (`setGameDevice` in the YAML driver).
@@ -187,7 +186,6 @@ struct GameDeviceInfo: Equatable, Sendable {
         var powerSave: Bool
         var thermal: ProcessInfo.ThermalState
         var reducedMotion: Bool
-        var haptics: Bool
         var sensors: [String]
     }
 
@@ -222,7 +220,7 @@ struct GameDeviceInfo: Equatable, Sendable {
             model: deviceModel(),
             locale: deviceLocale,
             timezone: TimeZone.current.identifier,
-            hapticsAllowed: phone?.haptics ?? !reducedMotion,
+            hapticsAllowed: !reducedMotion,
             reducedMotion: reducedMotion,
             tier: GameDeviceTier.evaluate(facts),
             ramMb: ramMb,
