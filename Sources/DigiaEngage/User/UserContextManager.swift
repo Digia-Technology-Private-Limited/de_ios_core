@@ -74,7 +74,7 @@ struct UserContext {
         campaigns = (map["campaigns"] as? [Any] ?? []).compactMap { $0 as? String }
         attributes = typedAttributes(map["attributes"])
         expiresAtMs = (map["expiresAtMs"] as? NSNumber)?.int64Value ?? 0
-        hasCompleteAttributes = map["attributeInfo"] != nil || map["attributeChangesId"] != nil
+        hasCompleteAttributes = map["attributeInfo"] is [String: Any]
     }
 }
 

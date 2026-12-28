@@ -125,7 +125,7 @@ final class UserAttributes {
         let sent = changes[owner] ?? [:]
         guard force || always || !sent.isEmpty else { return nil }
         var fields: [String: Any] = ["attributeChangesId": UUID().uuidString]
-        fields["attributeChanges"] = sent.map { name, change in
+        fields["attributeChanges"] = sent.sorted { $0.key < $1.key }.map { name, change in
             var item: [String: Any] = ["name": name, "op": change["value"] == nil ? "remove" : "set"]
             item["value"] = change["value"]
             return item
