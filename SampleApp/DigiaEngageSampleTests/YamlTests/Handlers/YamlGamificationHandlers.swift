@@ -194,8 +194,10 @@ let yamlGamificationHandlers: [String: YamlHandler] = [
     /// next step (`background`, `advanceTime`) expects the commit already done.
     var isBusy: Bool {
         if rewardsBusy { return true }
-        // A skin download writes its file off the main actor after the fake network answered: wait for the write.
-        if SDKInstance.shared.gamification.hasPrefetchInFlightForTesting { return true }
+        // A skin download writes its file off the main actor after the fake network answered: wait for the write,
+        // unless the test holds the skin download on purpose.
+        if SDKInstance.shared.gamification.hasPrefetchInFlightForTesting,
+           world?.network.isHolding("skinBundle") != true { return true }
         // A game trigger asks for its grant off the main actor, so the fake network can look idle before the request
         // reaches it: wait while a gamification delivery is still pending, unless a game is loading (its own wait
         // above) or the test holds the grant.
