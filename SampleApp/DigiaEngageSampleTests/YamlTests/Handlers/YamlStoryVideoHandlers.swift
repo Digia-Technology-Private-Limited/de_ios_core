@@ -755,6 +755,17 @@ private func pointOnScreen(_ point: String, in window: UIWindow) throws -> CGPoi
     }?.player
 }
 
+/// Whether the mounted [slot] shows the "Play video" glyph a canvas video draws once its player was taken.
+@MainActor private func slotShowsLostStill(_ world: YamlWorld, slot: String, in window: UIWindow) -> Bool {
+    guard let slotView = YamlWorld.find(in: window, where: { YamlWorld.identifier(of: $0) == "slot:\(slot)" }),
+          !slotView.accessibilityFrame.isEmpty
+    else { return false }
+    let slotFrame = slotView.accessibilityFrame
+    return YamlWorld.findAll(in: window, where: { $0.accessibilityLabel == "Play video" }).contains { glyph in
+        slotFrame.contains(CGPoint(x: glyph.accessibilityFrame.midX, y: glyph.accessibilityFrame.midY))
+    }
+}
+
 /// The embedded `digia/videoPlayer` in [slot]: whether it plays now and whether it plays muted. Polls, as a play the
 /// step before asked for reports a beat later.
 @MainActor private func assertCanvasVideo(_ world: YamlWorld, _ args: [String: Any]) async throws {
@@ -770,11 +781,14 @@ private func pointOnScreen(_ point: String, in window: UIWindow) throws -> CGPoi
         throw YamlTestFailure(
             "no slot \"\(slot)\" is mounted", expected: "a mountSlot before this step", line: world.step.line)
     }
+    // No player counts as not playing only while the slot shows the lost-still play glyph; an empty slot is no video.
     func state() -> (playing: Bool, muted: Bool)? {
-        canvasPlayer(world, slot: slot, in: window).map { ($0.rate > 0, $0.isMuted) }
+        if let player = canvasPlayer(world, slot: slot, in: window) { return (player.rate > 0, player.isMuted) }
+        return slotShowsLostStill(world, slot: slot, in: window) ? (false, false) : nil
     }
     func holds(_ got: (playing: Bool, muted: Bool)?) -> Bool {
         guard let got else { return false }
+        if canvasPlayer(world, slot: slot, in: window) == nil { return wantPlaying == false && wantMuted == nil }
         return (wantPlaying.map { $0 == got.playing } ?? true) && (wantMuted.map { $0 == got.muted } ?? true)
     }
     let deadline = Date().addingTimeInterval(3)
@@ -788,7 +802,7 @@ private func pointOnScreen(_ point: String, in window: UIWindow) throws -> CGPoi
         "canvas video in slot \"\(slot)\"",
         expected: [wantPlaying.map { "playing: \($0)" }, wantMuted.map { "muted: \($0)" }]
             .compactMap { $0 }.joined(separator: ", "),
-        actual: got.map { "playing: \($0.playing), muted: \($0.muted)" } ?? "no video player in the slot",
+        actual: got.map { "playing: \($0.playing), muted: \($0.muted)" } ?? "no canvas video in slot",
         line: world.step.line)
 }
 
