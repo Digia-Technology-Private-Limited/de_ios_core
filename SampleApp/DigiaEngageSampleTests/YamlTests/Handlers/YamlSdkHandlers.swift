@@ -166,8 +166,16 @@ let yamlSdkHandlers: [String: YamlHandler] = [
     "waitRealTime": { world, args in
         // Real seconds with the main actor free: SDK tasks sleeping on the
         // real clock (the live-test reconnect backoff) wake and run.
-        let by = (args["by"] as! YamlDuration).milliseconds
-        try? await Task.sleep(nanoseconds: UInt64(max(by, 0)) * 1_000_000)
+        // Held requests count this time against their own read timeout, in
+        // small slices so one ends near its limit, as on Android.
+        let by = Int64((args["by"] as! YamlDuration).milliseconds)
+        var waited: Int64 = 0
+        while waited < by {
+            let slice = min(10, by - waited)
+            try? await Task.sleep(nanoseconds: UInt64(slice) * 1_000_000)
+            waited += slice
+            world.network.addRealWait(ms: slice)
+        }
         await world.settle()
     },
     "setTime": { world, args in

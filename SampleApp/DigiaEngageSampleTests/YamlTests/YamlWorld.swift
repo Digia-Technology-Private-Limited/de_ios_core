@@ -1147,32 +1147,52 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
     private var log: [YamlRequest] = []
     private var held: [String: [Held]] = [:]
 
-    /// One request a `hang` rule parks until `releaseApi`, or until its own read timeout passes in real time, as a
-    /// real request's would. Guarded by [lock].
+    /// One request a `hang` rule parks until `releaseApi`, or until its own read timeout passes in the real time the
+    /// test waits (`waitRealTime`), as a real request's would. Guarded by [lock].
     private final class Held: @unchecked Sendable {
         var continuation: CheckedContinuation<NetworkResponse?, Never>?
         var timedOut = false
+        /// The read timeout in ms, and [realWaitedMs] when the request was parked; nil limit waits for `releaseApi`.
+        var limitMs: Int64?
+        var waitedAtStart: Int64 = 0
+    }
+
+    /// Real milliseconds the test has waited (`waitRealTime`); a held request's own timeout counts these, not the
+    /// harness's own run time, so a test that holds a request and moves only its clock keeps it held. Guarded by [lock].
+    private var realWaitedMs: Int64 = 0
+
+    /// Adds [ms] of real waiting and ends every held request whose own read timeout has now passed.
+    func addRealWait(ms: Int64) {
+        let expired: [CheckedContinuation<NetworkResponse?, Never>] = lock.withLock {
+            realWaitedMs += ms
+            var due: [CheckedContinuation<NetworkResponse?, Never>] = []
+            for endpoint in held.keys {
+                held[endpoint]?.removeAll { request in
+                    guard let limit = request.limitMs, realWaitedMs - request.waitedAtStart >= limit,
+                          let continuation = request.continuation else { return false }
+                    request.continuation = nil
+                    request.timedOut = true
+                    due.append(continuation)
+                    return true
+                }
+            }
+            return due
+        }
+        expired.forEach { $0.resume(returning: nil) }
     }
 
     /// Parks a request on [endpoint]. Nil when it is released with no answer; throws `URLError(.timedOut)` when
-    /// [timeout] (seconds, real time) passes first. A request without a timeout waits for `releaseApi`.
+    /// [timeout] (seconds of `waitRealTime`) passes first. A request without a timeout waits for `releaseApi`.
     private func hold(_ endpoint: String, timeout: TimeInterval?) async throws -> NetworkResponse? {
         let request = Held()
         let answer = await withCheckedContinuation { continuation in
             lock.withLock {
                 request.continuation = continuation
-                held[endpoint, default: []].append(request)
-            }
-            guard let timeout, timeout > 0 else { return }
-            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { [self] in
-                let continuation: CheckedContinuation<NetworkResponse?, Never>? = lock.withLock {
-                    guard let continuation = request.continuation else { return nil }
-                    request.continuation = nil
-                    request.timedOut = true
-                    held[endpoint]?.removeAll { $0 === request }
-                    return continuation
+                if let timeout, timeout > 0 {
+                    request.limitMs = Int64(timeout * 1000)
+                    request.waitedAtStart = realWaitedMs
                 }
-                continuation?.resume(returning: nil)
+                held[endpoint, default: []].append(request)
             }
         }
         if lock.withLock({ request.timedOut }) { throw URLError(.timedOut) }
