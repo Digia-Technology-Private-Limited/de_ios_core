@@ -21,4 +21,5 @@ let yamlAllHandlers: [String: YamlHandler] = mergeYamlHandlers([
     yamlStoryVideoHandlers,
     yamlUiAssertionHandlers,
     yamlUiHandlers,
+    yamlViewHostHandlers,
 ])

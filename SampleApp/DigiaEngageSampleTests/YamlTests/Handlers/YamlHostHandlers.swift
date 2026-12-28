@@ -551,7 +551,11 @@ let yamlHostHandlers: [String: YamlHandler] = [
     guard !world.hostMounted else {
         throw YamlTestFailure("mountHost: a host is already mounted", expected: "host: none or unmountHost before mountHost", line: world.step.line)
     }
-    window.rootViewController = plainHostRoot(world, withDigiaHost: true)
+    if let screen = yamlViewHostScreen(world) {
+        screen.mountHost()
+    } else {
+        window.rootViewController = plainHostRoot(world, withDigiaHost: true)
+    }
     window.layoutIfNeeded()
     world.hostMounted = true
     // The stand-in host the SDK reset registered may still be there (`host: none`): wait for the real one.
@@ -567,7 +571,11 @@ let yamlHostHandlers: [String: YamlHandler] = [
     guard world.hostMounted else {
         throw YamlTestFailure("unmountHost: no plain host is mounted", expected: "a DigiaHost over the plain host screen", line: world.step.line)
     }
-    window.rootViewController = plainHostRoot(world, withDigiaHost: false)
+    if let screen = yamlViewHostScreen(world) {
+        screen.unmountHost()
+    } else {
+        window.rootViewController = plainHostRoot(world, withDigiaHost: false)
+    }
     window.layoutIfNeeded()
     world.hostMounted = false
     // The test reset registered a stand-in host (`SDKInstance.testHostId`); the SDK must see none at all.

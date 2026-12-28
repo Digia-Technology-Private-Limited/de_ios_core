@@ -67,14 +67,24 @@ let yamlNavigationHandlers: [String: YamlHandler] = [
 
 private final class YamlPlainScreen: UIViewController {}
 
+/// A screen comes on top: reported as a navigation controller's observer does, or, in the View host
+/// (`useViewHost`), as a classic view controller does from `viewDidAppear` with `digiaScreen`.
+@MainActor private func showScreen(_ world: YamlWorld, _ vc: UIViewController) {
+    if world.useViewHost {
+        if let name = vc.restorationIdentifier ?? vc.title { vc.digiaScreen(name) }
+        return
+    }
+    let observer = DigiaNavigationScreenObserver()
+    let nav = UINavigationController()
+    observer.navigationController(nav, didShow: vc, animated: false)
+}
+
 @MainActor private func pushScreen(_ world: YamlWorld, _ args: [String: Any]) async throws {
     _ = try world.sdk
     let (rid, t) = try navName(args, world: world)
     let vc = makeScreenVC(restorationId: rid, title: t)
     world.navStack.append(YamlNavEntry(viewController: vc, isDialog: false))
-    let observer = DigiaNavigationScreenObserver()
-    let nav = UINavigationController()
-    observer.navigationController(nav, didShow: vc, animated: false)
+    showScreen(world, vc)
     await world.settle()
 }
 
@@ -84,9 +94,7 @@ private final class YamlPlainScreen: UIViewController {}
     let vc = makeScreenVC(restorationId: rid, title: t)
     if !world.navStack.isEmpty { world.navStack.removeLast() }
     world.navStack.append(YamlNavEntry(viewController: vc, isDialog: false))
-    let observer = DigiaNavigationScreenObserver()
-    let nav = UINavigationController()
-    observer.navigationController(nav, didShow: vc, animated: false)
+    showScreen(world, vc)
     await world.settle()
 }
 
@@ -108,9 +116,7 @@ private final class YamlPlainScreen: UIViewController {}
             await world.settle()
             return
         }
-        let observer = DigiaNavigationScreenObserver()
-        let nav = UINavigationController()
-        observer.navigationController(nav, didShow: revealed.viewController, animated: false)
+        showScreen(world, revealed.viewController)
     } else {
         Digia.setCurrentScreen(name: "")
     }

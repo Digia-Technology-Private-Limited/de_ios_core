@@ -77,6 +77,10 @@ final class YamlWorld {
     /// `mountHost` and `remountHost` put it back.
     var hostMounted = true
 
+    /// `useViewHost`: every launch of the test builds the app from UIKit views and the SDK's View API
+    /// (`YamlViewHostScreen`) instead of SwiftUI's `DigiaHost`.
+    var useViewHost = false
+
     /// The first launch's host, kept across stopApp/relaunch rounds in one
     /// test: the contract ignores `host` on a relaunch.
     var phoneHost = false
@@ -719,7 +723,9 @@ final class YamlWorld {
             // nothing (existing overlay goldens keep matching), the mounted
             // slots otherwise, so slot content can be golden-tested.
             let phoneMounts = self.mounts
-            let host = UIHostingController(rootView: DigiaHost { YamlPhoneHome(mounts: phoneMounts, topInset: device.safeArea.top) }
+            let host: UIViewController = useViewHost
+                ? YamlViewHostScreen(mounts: phoneMounts, topInset: device.safeArea.top, withHost: true)
+                : UIHostingController(rootView: DigiaHost { YamlPhoneHome(mounts: phoneMounts, topInset: device.safeArea.top) }
                 .environment(\.canvasLottieRuntime, CanvasLottieRuntime(playbackMode: .frozen(progress: 0.5)))
                 .transaction { $0.animation = nil; $0.disablesAnimations = true })
             rootVC.addChild(host)
@@ -786,7 +792,9 @@ final class YamlWorld {
             // host: none boots the SDK with no DigiaHost at all: accepted
             // deliveries pend for a surface that never comes.
             let host: UIViewController
-            if mountHost {
+            if useViewHost {
+                host = YamlViewHostScreen(mounts: mounts, withHost: mountHost)
+            } else if mountHost {
                 host = UIHostingController(rootView: DigiaHost { YamlHostHome(mounts: mounts) }
                 .environment(\.canvasLottieRuntime, CanvasLottieRuntime(playbackMode: .frozen(progress: 0.5)))
                     .transaction { $0.animation = nil; $0.disablesAnimations = true })
