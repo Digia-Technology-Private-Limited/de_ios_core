@@ -438,8 +438,8 @@ private struct StoryThumbnailVideo: View {
     }
 
     private func milliseconds(_ time: CMTime) -> Int64 {
-        guard time.isNumeric, time.seconds.isFinite else { return 0 }
-        return Int64(time.seconds * 1_000)
+        guard time.isNumeric else { return 0 }
+        return DigiaSafe.int64(time.seconds * 1_000) ?? 0
     }
 }
 

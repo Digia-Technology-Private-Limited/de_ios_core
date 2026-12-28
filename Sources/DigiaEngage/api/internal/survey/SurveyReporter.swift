@@ -325,8 +325,8 @@ final class SurveyReporter {
         default: return nil
         }
         return (
-            min: block.scaleMin.map { Int($0.rounded()) } ?? defaults.min,
-            max: block.scaleMax.map { Int($0.rounded()) } ?? defaults.max
+            min: block.scaleMin.flatMap { DigiaSafe.int($0.rounded()) } ?? defaults.min,
+            max: block.scaleMax.flatMap { DigiaSafe.int($0.rounded()) } ?? defaults.max
         )
     }
 
