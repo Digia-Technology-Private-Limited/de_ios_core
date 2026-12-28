@@ -50,8 +50,10 @@ private func runSteps(
     let stem = test.path.split(separator: "/").last.map(String.init) ?? test.path
     world.testStem = stem.hasSuffix(".yaml") ? String(stem.dropLast(5)) : stem
     YamlReelsDriver.shared.begin(yamlDir: yamlDir)
+    YamlShield.begin(world)
     defer {
         world.tearDown()
+        YamlShield.end()
         YamlReelsDriver.shared.end()
     }
     // `TEST_RUNNER_YAML_KEEP_GOING=1`: a failed step is recorded and the file
