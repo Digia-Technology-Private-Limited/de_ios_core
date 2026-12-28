@@ -81,9 +81,9 @@ final class DecisionEngine {
     static let maxEvaluationWaitMs = 5_000
 
     /// Triggers that wait for one, and the campaigns that wait. The rest were decided at once.
-    private typealias HeldTrigger = (id: Int, signal: RuleSignal, atMs: Int, campaignKeys: Set<String>)
+    /// One that waited too long is dropped by the next ``eligibilitySettled(pending:)``.
+    private typealias HeldTrigger = (signal: RuleSignal, atMs: Int, campaignKeys: Set<String>)
     private var evaluationHeld: [HeldTrigger] = []
-    private var evaluationHoldId = 0
 
     /// Reports each unusable rule once per session, not on every signal.
     private var reportedRuleFailures: Set<String> = []
@@ -193,14 +193,8 @@ final class DecisionEngine {
     private func decideOrWait(_ signal: RuleSignal, ageMs: Int, candidates: [CampaignModel]) throws {
         let waiting = Set(candidates.filter { facts.awaitsEligibility($0) }.map(\.campaignKey))
         if !waiting.isEmpty, ageMs < Self.maxEvaluationWaitMs {
-            evaluationHoldId += 1
-            let id = evaluationHoldId
             if evaluationHeld.count == SignalGate.maxHeld { evaluationHeld.removeFirst() }
-            evaluationHeld.append((id, signal, nowMs() - ageMs, waiting))
-            Task { [weak self] in
-                await MonotonicClock.sleep(ms: Self.maxEvaluationWaitMs - ageMs)
-                self?.evaluationHeld.removeAll { $0.id == id }
-            }
+            evaluationHeld.append((signal, nowMs() - ageMs, waiting))
         }
         try decide(signal, ageMs: ageMs, candidates: candidates.filter { !waiting.contains($0.campaignKey) })
     }
@@ -212,7 +206,7 @@ final class DecisionEngine {
         guard facts.ready, gate.isOpen else { return }
         for held in triggers where nowMs() - held.atMs < Self.maxEvaluationWaitMs {
             let remaining = held.campaignKeys.intersection(pending)
-            if !remaining.isEmpty { evaluationHeld.append((held.id, held.signal, held.atMs, remaining)) }
+            if !remaining.isEmpty { evaluationHeld.append((held.signal, held.atMs, remaining)) }
             let resolved = held.campaignKeys.subtracting(pending)
             guard !resolved.isEmpty else { continue }
             do {
