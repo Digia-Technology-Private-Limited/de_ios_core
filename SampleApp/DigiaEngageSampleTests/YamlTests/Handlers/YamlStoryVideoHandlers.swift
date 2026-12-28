@@ -42,16 +42,24 @@ let yamlStoryVideoHandlers: [String: YamlHandler] = [
     // The OS takes a playing video's decoder: its item fails with AVFoundation's decoder error.
     "evictVideo": { world, args in
         _ = try world.sdk
-        let playing = YamlFakePlayer.launched.filter { $0.rate > 0 }
-        if args["campaign"] != nil, playing.count > 1 {
-            throw YamlTestFailure(
-                "evictVideo: campaign",
-                expected: "one playing video (iOS cannot tell which player a campaign's video holds)",
-                actual: "\(playing.count) playing videos", line: world.step.line)
+        var playing = YamlFakePlayer.launched.filter { $0.rate > 0 }
+        let campaign = args["campaign"] as? String
+        if let campaign {
+            // The player of the campaign's video: a fake whose item was made for a video file the campaign names.
+            guard let body = world.campaigns.first(where: { $0["campaignKey"] as? String == campaign }) else {
+                throw YamlTestFailure(
+                    "evictVideo: no campaign \"\(campaign)\"", expected: "a campaign mockApi served",
+                    line: world.step.line)
+            }
+            let files = Set(yamlVideoURLs(in: body).map(yamlVideoFileName))
+            playing = playing.filter { $0.sourceURL.map { files.contains(yamlVideoFileName($0)) } ?? false }
         }
         guard let player = playing.max(by: { $0.startedAt < $1.startedAt }) else {
             throw YamlTestFailure(
-                "evictVideo", expected: "a playing video", actual: "no video plays", line: world.step.line)
+                "evictVideo: no playing video\(campaign.map { " for \"\($0)\"" } ?? "")",
+                expected: "a playing video",
+                actual: "playing: \(YamlFakePlayer.launched.filter { $0.rate > 0 }.map { $0.sourceURL ?? "?" })",
+                line: world.step.line)
         }
         player.loseDecoder()
         await world.settle()
@@ -69,6 +77,23 @@ let yamlStoryVideoHandlers: [String: YamlHandler] = [
             actual: "file-loaded videos, with no poster seam to observe")
     },
 ]
+
+/// Every video URL a campaign body names (strings ending in a video extension), as Android's `videoUrlsOf`.
+private func yamlVideoURLs(in json: Any?) -> [String] {
+    switch json {
+    case let object as [String: Any]: return object.values.flatMap(yamlVideoURLs)
+    case let array as [Any]: return array.flatMap(yamlVideoURLs)
+    case let string as String:
+        return string.range(of: #"\.(mp4|m3u8|webm|mov)(\?.*)?$"#, options: .regularExpression) != nil ? [string] : []
+    default: return []
+    }
+}
+
+/// A video URL's file name, without its query.
+private func yamlVideoFileName(_ url: String) -> String {
+    String(url.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first ?? "")
+        .split(separator: "/").last.map(String.init) ?? url
+}
 
 /// Every story-video turn the running test has seen, sampled from the live
 /// view hierarchy. Held strongly: an `ObjectIdentifier` of a released player

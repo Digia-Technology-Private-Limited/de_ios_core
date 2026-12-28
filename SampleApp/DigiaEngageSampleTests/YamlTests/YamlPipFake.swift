@@ -70,6 +70,9 @@ class YamlFakePlayer: AVPlayer {
         return launched.filter { $0 !== player && $0.holdsDecoder }.count >= capacity
     }
 
+    /// The URL the fake's current item was made for, so `evictVideo campaign` can find the campaign's player.
+    var sourceURL: String?
+
     /// Bumped by every start, so `evictVideo` can find the most recently started fake.
     nonisolated(unsafe) private static var starts = 0
     private(set) var startedAt = 0
@@ -257,6 +260,7 @@ final class YamlFakePipPlayer: YamlFakePlayer {
     init(url: String) {
         self.stubItem = Self.stub(for: url, decoderBusy: YamlFakePlayer.decoderBusy())
         super.init(startsPlaying: true)
+        sourceURL = url
     }
 
     /// The pool let go of the item (`replaceCurrentItem(with: nil)`): the stub stays for the
@@ -315,6 +319,7 @@ final class YamlFakePipPlayer: YamlFakePlayer {
             return
         }
         itemReleased = false
+        sourceURL = url
         let next = Self.stub(for: url, decoderBusy: YamlFakePlayer.decoderBusy(except: self))
         willChangeValue(for: \.currentItem)
         stubItem = next
@@ -334,6 +339,11 @@ final class YamlFakeVideoPlayer: YamlFakePlayer {
     init(item: AVPlayerItem?) {
         super.init(startsPlaying: false)
         replaceCurrentItem(with: item)
+    }
+
+    override func replaceCurrentItem(with item: AVPlayerItem?) {
+        if let item { sourceURL = objc_getAssociatedObject(item, &yamlFakeURLKey) as? String }
+        super.replaceCurrentItem(with: item)
     }
 
     override func currentTime() -> CMTime {
@@ -425,7 +435,9 @@ func yamlVideoPlayerPool(_ loader: MediaResourceLoader) -> VideoPlayerPool {
         makeItem: { url in
             YamlReelsLoads.noteHanded(url.absoluteString)
             if YamlFakePlayer.decoderBusy() { return YamlDecoderBusyItem() }
-            return mediaVideoItem(for: url, loader: loader)
+            let item = mediaVideoItem(for: url, loader: loader)
+            objc_setAssociatedObject(item, &yamlFakeURLKey, url.absoluteString, .OBJC_ASSOCIATION_RETAIN)
+            return item
         },
         releaseItem: { loader.cancelLoading(for: $0) },
         makePlayer: { DigiaVideoPlayer(player: YamlFakeVideoPlayer(item: $0)) })
