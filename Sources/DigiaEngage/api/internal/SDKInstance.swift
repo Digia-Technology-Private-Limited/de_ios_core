@@ -200,7 +200,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     private var pendingUserChange: PendingUserChange?
 
     // DMC: the Digia-decided campaign engine and the state its wiring keeps
-    // (see SDKInstance+CampaignDecisions.swift). Stored here because extensions cannot.
+    // (see SDKInstance+DMC.swift). Stored here because extensions cannot.
     /// Decides which Digia-owned campaign each rule signal shows.
     lazy var engine: DecisionEngine = {
         let engine = makeDecisionEngine()
