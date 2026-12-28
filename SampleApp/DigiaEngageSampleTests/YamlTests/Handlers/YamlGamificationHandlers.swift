@@ -15,11 +15,11 @@ let yamlGamificationHandlers: [String: YamlHandler] = [
     "assertGame": assertGame,
     "assertSkinCache": assertSkinCache,
     "seedSkinCache": seedSkinCache,
-    "setGameDevice": unsupported("setGameDevice is not implemented yet"),
-    "emitMotionSample": unsupported("emitMotionSample is not implemented yet"),
-    "assertGameSensors": unsupported("assertGameSensors is not implemented yet"),
-    "assertGamePrewarm": unsupported("assertGamePrewarm is not implemented yet"),
-    "emitMemoryWarning": unsupported("emitMemoryWarning is not implemented yet"),
+    "setGameDevice": setGameDevice,
+    "emitMotionSample": emitMotionSample,
+    "assertGameSensors": assertGameSensors,
+    "assertGamePrewarm": assertGamePrewarm,
+    "emitMemoryWarning": emitMemoryWarning,
     "openRewards": unsupported("openRewards is not implemented yet"),
     "mockRewardsPage": unsupported("mockRewardsPage is not implemented yet"),
     "rewardsPageSend": unsupported("rewardsPageSend is not implemented yet"),
@@ -52,11 +52,46 @@ let yamlGamificationHandlers: [String: YamlHandler] = [
 
     private var poller: Task<Void, Never>?
 
+    /// `setGameDevice`: the facts so far (a profile resets them, every other key overrides).
+    var deviceFacts: [String: Any]?
+
+    /// The motion streams the SDK opened and closed, and what each motion source runs now (design §7.3).
+    var motionStarted: [(sensor: String, hz: Double)] = []
+    var motionStopped: [String] = []
+    private var motionRunning: [(source: WeakMotionSource, running: [String: Double])] = []
+
+    /// The haptic styles that reached the platform, in order.
+    var hapticsPlayed: [String] = []
+
+    var motionActive: [String] {
+        motionRunning.filter { $0.source.value != nil }.flatMap { $0.running.keys.sorted() }
+    }
+
+    /// The live motion sources running [sensor].
+    func motionSources(running sensor: String) -> [GameMotionSource] {
+        motionRunning.compactMap { $0.running[sensor] != nil ? $0.source.value : nil }
+    }
+
+    private func motionChanged(_ source: GameMotionSource, _ running: [String: Double]) {
+        let index = motionRunning.firstIndex { $0.source.value === source }
+        let before = index.map { motionRunning[$0].running } ?? [:]
+        for (sensor, hz) in running.sorted(by: { $0.key < $1.key }) where before[sensor] == nil {
+            motionStarted.append((sensor, hz))
+        }
+        for sensor in before.keys.sorted() where running[sensor] == nil { motionStopped.append(sensor) }
+        if let index { motionRunning[index].running = running } else {
+            motionRunning.append((WeakMotionSource(source), running))
+        }
+    }
+
     init(world: YamlWorld) {
         self.world = world
         let clock = world.clock
         // The game's 15 s load, 5 s ready, 30 s skin `http` and 5 s device-facts timers count on the test clock.
         GameTimerSleep.forTesting = { try await clock.sleep(nanoseconds: $0) }
+        // The phone's motion hardware and haptic engine are fakes the driver reads (design §7.3).
+        GameMotionSource.hardwareForTesting = { [weak self] source, running in self?.motionChanged(source, running) }
+        GameHaptics.fireOverrideForTesting = { [weak self] style in self?.hapticsPlayed.append(style.rawValue) }
         poller = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 await self?.poll()
@@ -70,6 +105,9 @@ let yamlGamificationHandlers: [String: YamlHandler] = [
         poller?.cancel()
         poller = nil
         GameTimerSleep.forTesting = nil
+        GameMotionSource.hardwareForTesting = nil
+        GameHaptics.fireOverrideForTesting = nil
+        GameDeviceInfo.fakePhoneForTesting = nil
         GamePresenter.dismiss(reason: "user")
         // `SDKInstance.resetForTesting` leaves the presenter's statics: the next test must not find this game busy.
         for game in [SDKInstance.shared.controller.activeGame, GamePresenter.loading].compactMap({ $0 }) {
@@ -90,8 +128,9 @@ let yamlGamificationHandlers: [String: YamlHandler] = [
     /// still loading: the web content process takes real time, and Android's fake page commits at once, so a test's
     /// next step (`background`, `advanceTime`) expects the commit already done.
     var isBusy: Bool {
-        if let loading = GamePresenter.loading, !loading.didFinish, loading.webCoordinator?.view.isLoading == true {
-            return true
+        if let loading = GamePresenter.loading, !loading.didFinish {
+            // The page still loading, or (auto ready) the skin's `ready` round trip still to come.
+            if loading.webCoordinator?.view.isLoading == true || readyDelayMs == nil { return true }
         }
         return [SDKInstance.shared.controller.activeGame, GamePresenter.loading].contains { game in
             guard let game else { return false }
@@ -485,4 +524,134 @@ private func yamlDurationMs(_ text: String) -> Int64? {
     }
     // Before launchApp the files are what earlier sessions left: written by the launch, after its clearState wipe.
     if world.launched { await write() } else { world.preLaunch.append(write) }
+}
+
+final class WeakMotionSource {
+    weak var value: GameMotionSource?
+    init(_ value: GameMotionSource) { self.value = value }
+}
+
+// MARK: - Device, sensors, prewarm
+
+/// The `setGameDevice` profiles (`commands-gamification.yaml`). iOS reads only what `UIDevice` / `ProcessInfo`
+/// report: `lowMemory`, `lowRamDevice` (iOS derives it from RAM), `memoryClassMb` and `soundOn` (iOS has no mute-switch
+/// API) are accepted and have no iOS fact to pin.
+private let gameDeviceProfiles: [String: [String: Any]] = {
+    let flagship: [String: Any] = [
+        "ramMb": 12288, "availableRamMb": 6144, "lowMemory": false, "lowRamDevice": false, "memoryClassMb": 512,
+        "cores": 8, "batteryPercent": 90, "charging": false, "powerSave": false, "thermal": "nominal",
+        "reducedMotion": false, "haptics": true, "soundOn": true, "sensors": [String](),
+    ]
+    return [
+        "flagship": flagship,
+        "mid": flagship.merging(["ramMb": 3072, "availableRamMb": 1536, "memoryClassMb": 192]) { $1 },
+        "low": flagship.merging([
+            "ramMb": 1536, "availableRamMb": 768, "memoryClassMb": 96, "cores": 4, "lowRamDevice": true,
+        ]) { $1 },
+    ]
+}()
+
+private let gameThermal: [String: ProcessInfo.ThermalState] = [
+    "nominal": .nominal, "fair": .fair, "serious": .serious, "critical": .critical,
+]
+
+@MainActor private func setGameDevice(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    let game = yamlGame(world)
+    if args["osSupported"] as? Bool == false {
+        // The iOS floor is a compile-time `#available(iOS 17, *)` in `GamePresenter.open`: no seam reads it.
+        throw YamlTestFailure("unsupported on ios: setGameDevice osSupported false needs an SDK OS-floor seam",
+                              line: world.step.line)
+    }
+    var facts = game.deviceFacts ?? gameDeviceProfiles["flagship"]!
+    if let profile = args["profile"] as? String {
+        guard let base = gameDeviceProfiles[profile] else {
+            throw YamlTestFailure("setGameDevice: unknown profile \"\(profile)\"", expected: "flagship, mid or low",
+                                  line: world.step.line)
+        }
+        facts = base
+    }
+    for (key, value) in args where key != "profile" { facts[key] = value }
+    guard let thermal = gameThermal[facts["thermal"] as? String ?? ""] else {
+        throw YamlTestFailure("setGameDevice: unknown thermal \"\(facts["thermal"] ?? "")\"",
+                              expected: "nominal, fair, serious or critical", line: world.step.line)
+    }
+    let sensors = facts["sensors"] as? [String] ?? []
+    for sensor in sensors where !GameMotionSource.allSensorNames.contains(sensor) {
+        throw YamlTestFailure("setGameDevice: unknown sensor \"\(sensor)\"",
+                              expected: GameMotionSource.orderedSensorNames.joined(separator: ", "), line: world.step.line)
+    }
+    game.deviceFacts = facts
+    GameDeviceInfo.fakePhoneForTesting = GameDeviceInfo.FakePhone(
+        ramMb: facts["ramMb"] as? Int ?? 0,
+        availableRamMb: facts["availableRamMb"] as? Int,
+        cores: facts["cores"] as? Int ?? 0,
+        batteryPercent: facts["batteryPercent"] as? Int,
+        charging: facts["charging"] as? Bool,
+        powerSave: facts["powerSave"] as? Bool ?? false,
+        thermal: thermal,
+        reducedMotion: facts["reducedMotion"] as? Bool ?? false,
+        haptics: facts["haptics"] as? Bool ?? true,
+        sensors: sensors)
+}
+
+@MainActor private func emitMotionSample(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    let game = yamlGame(world)
+    let sensor = args["sensor"] as? String ?? ""
+    guard GameMotionSource.allSensorNames.contains(sensor) else {
+        throw YamlTestFailure("emitMotionSample: unknown sensor \"\(sensor)\"",
+                              expected: GameMotionSource.orderedSensorNames.joined(separator: ", "), line: world.step.line)
+    }
+    func number(_ key: String) -> Double { (args[key] as? Double) ?? (args[key] as? Int).map(Double.init) ?? 0 }
+    // Reaches only a source running this sensor: none while unsubscribed or in the background.
+    for source in game.motionSources(running: sensor) {
+        source.emitForTesting(sensor: sensor, x: number("x"), y: number("y"), z: number("z"))
+    }
+    try? await Task.sleep(nanoseconds: 20_000_000)
+    await settleGame(world)
+}
+
+@MainActor private func assertGameSensors(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    let game = yamlGame(world)
+    await settleGame(world)
+    let have: [String: Any] = [
+        "haptics": ["played": game.hapticsPlayed, "count": game.hapticsPlayed.count],
+        "motion": [
+            "started": game.motionStarted.map { start -> [String: Any] in
+                let hz: Any = start.hz == start.hz.rounded() ? Int(start.hz) : start.hz
+                return ["sensor": start.sensor, "hz": hz]
+            },
+            "stopped": game.motionStopped,
+            "active": game.motionActive,
+        ],
+    ]
+    if !YamlMatch.matches(have, args) {
+        throw YamlTestFailure("assertGameSensors", expected: YamlMatch.json(args), actual: YamlMatch.json(have),
+                              line: world.step.line)
+    }
+}
+
+@MainActor private func assertGamePrewarm(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    _ = yamlGame(world)
+    let key = args["campaignKey"] as? String ?? ""
+    let want = args["kind"] as? String ?? ""
+    // The engine is built and a game warmed off the next main-actor turns: wait for a while.
+    let deadline = Date().addingTimeInterval(5)
+    var got = ""
+    while true {
+        await settleGame(world)
+        got = GamePrewarmer.warmKind(campaignKey: key)
+        if got == want { return }
+        if Date() > deadline { break }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+    }
+    throw YamlTestFailure("assertGamePrewarm: \(key)", expected: want, actual: got, line: world.step.line)
+}
+
+@MainActor private func emitMemoryWarning(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+    await settleGame(world)
 }

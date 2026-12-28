@@ -53,7 +53,15 @@ final class GameHaptics {
         return true
     }
 
+    /// Test seam: when set, a style that reaches the platform goes here instead of a feedback generator. Nil in
+    /// production.
+    static var fireOverrideForTesting: ((GameHapticStyle) -> Void)?
+
     private static func systemFire(_ style: GameHapticStyle) {
+        if let fire = fireOverrideForTesting {
+            fire(style)
+            return
+        }
         switch style {
         case .selection:
             UISelectionFeedbackGenerator().selectionChanged()
