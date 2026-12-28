@@ -121,14 +121,14 @@ final class UserContextManager {
 
     /// For the log: `missing`, `stale` or `fresh`.
     var contextState: String {
-        guard let context else { return "missing" }
-        return context.isExpired(nowMs: nowMs()) ? "stale" : "fresh"
+        guard context != nil else { return "missing" }
+        return needsRefresh ? "stale" : "fresh"
     }
 
     /// Whether the cached context is gone or past its expiry.
     var needsRefresh: Bool {
         guard let context else { return true }
-        return context.isExpired(nowMs: nowMs())
+        return context.userHash != userHash || context.isExpired(nowMs: nowMs())
     }
 
     /// `restoredUserId` is whoever the SDK already knows about from a previous
@@ -141,8 +141,6 @@ final class UserContextManager {
         userHash = restoredUserId == nil ? nil : restoredUserHash
         let reply = savedReply
         context = UserContext(json: reply)
-        // Fetched with another hash: usable until the refresh, which may now return imported attributes.
-        if (reply?["userHash"] as? String) != userHash { context?.expiresAtMs = 0 }
         liveEligibility.restore(reply?["campaignEligibility"])
     }
 
@@ -216,6 +214,10 @@ final class UserContextManager {
             missingHashReported = false
         }
         let changed = userChanged || userHash != self.userHash
+        if changed {
+            appliedRequest = requestCount
+            appliedContextRequest = requestCount
+        }
         self.userId = userId
         self.userHash = userId == nil ? nil : userHash
         if userId == nil || userChanged { onContextSettled?() }

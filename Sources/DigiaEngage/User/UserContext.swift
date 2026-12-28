@@ -46,7 +46,8 @@ func attributeText(_ value: Any) -> String {
 struct UserContext {
     var campaigns: [String]
     var attributes: [String: Any]
-    var expiresAtMs: Int64
+    let userHash: String?
+    let expiresAtMs: Int64
     var hasCompleteAttributes: Bool
 
     func isExpired(nowMs: Int64) -> Bool { nowMs > expiresAtMs }
@@ -56,6 +57,7 @@ struct UserContext {
         guard let map = json as? [String: Any] else { return nil }
         campaigns = (map["campaigns"] as? [Any] ?? []).compactMap { $0 as? String }
         attributes = typedAttributes(map["attributes"])
+        userHash = map["userHash"] as? String
         expiresAtMs = (map["expiresAtMs"] as? NSNumber)?.int64Value ?? 0
         hasCompleteAttributes = map["attributeInfo"] is [String: Any]
     }
