@@ -137,11 +137,19 @@ final class GameWebCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WK
 
     var view: WKWebView { webView }
 
+    /// Test seam: when set, the skin load (web view, entry file, bundle root) goes here instead of `loadFileURL` (the
+    /// YAML driver holds or fails it). Nil in production.
+    nonisolated(unsafe) static var skinLoadForTesting: ((WKWebView, URL, URL) -> Void)?
+
     /// Starts the load from the cached file and the 15 s load timer; the 5 s
     /// ready timer starts at the page commit. Timers run only while the app is
     /// active: a load started out of the foreground arms on didBecomeActive.
     func start() {
-        webView.loadFileURL(entryFile, allowingReadAccessTo: bundleRoot)
+        if let load = Self.skinLoadForTesting {
+            load(webView, entryFile, bundleRoot)
+        } else {
+            webView.loadFileURL(entryFile, allowingReadAccessTo: bundleRoot)
+        }
         Task { @MainActor [weak game] in game?.armLoadTimer() }
     }
 

@@ -73,6 +73,24 @@ let yamlGamificationHandlers: [String: YamlHandler] = [
     private var rewardsInitAt: TimeInterval?
     private var rewardsReadied = false
 
+    /// `mockSkin load`: auto, hold or fail.
+    var skinLoadMode = "auto"
+
+    /// The game's skin load (seam `GameWebCoordinator.skinLoadForTesting`): auto loads the file as the SDK would;
+    /// hold reports nothing until a `skinPage` step; fail reports a main-frame load error, as `skinPage: error` does.
+    private func loadSkin(_ view: WKWebView, _ file: URL, _ root: URL) {
+        switch skinLoadMode {
+        case "hold": return
+        case "fail":
+            DispatchQueue.main.async {
+                (view.navigationDelegate as? GameWebCoordinator)?.webView(
+                    view, didFailProvisionalNavigation: nil,
+                    withError: NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotConnectToHost))
+            }
+        default: view.loadFileURL(file, allowingReadAccessTo: root)
+        }
+    }
+
     /// Serves the stub page at the page URL (seam `RewardsPageViewController.pageLoadForTesting`).
     private func loadRewardsPage(_ view: WKWebView, _ url: URL) {
         rewardsLoads += 1
@@ -153,6 +171,9 @@ let yamlGamificationHandlers: [String: YamlHandler] = [
         GameMotionSource.hardwareForTesting = { [weak self] source, running in self?.motionChanged(source, running) }
         GameHaptics.fireOverrideForTesting = { [weak self] style in self?.hapticsPlayed.append(style.rawValue) }
         RewardsPageViewController.pageLoadForTesting = { [weak self] view, url in self?.loadRewardsPage(view, url) }
+        GameWebCoordinator.skinLoadForTesting = { [weak self] view, file, root in
+            MainActor.assumeIsolated { self?.loadSkin(view, file, root) }
+        }
         poller = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 await self?.poll()
@@ -173,6 +194,7 @@ let yamlGamificationHandlers: [String: YamlHandler] = [
         GameDeviceInfo.fakePhoneForTesting = nil
         SDKInstance.shared.gamificationSurface.isOsSupported = GamificationSurface(SDKInstance.shared).isOsSupported
         RewardsPageViewController.pageLoadForTesting = nil
+        GameWebCoordinator.skinLoadForTesting = nil
         RewardsPageViewController.currentForTesting?.dismiss(animated: false)
         GamePresenter.dismiss(reason: "user")
         // `SDKInstance.resetForTesting` leaves the presenter's statics: the next test must not find this game busy.
@@ -212,7 +234,8 @@ let yamlGamificationHandlers: [String: YamlHandler] = [
                     && $0.presentation.outcome.settledValue == nil
             }) { return true }
         }
-        if let loading = GamePresenter.loading, !loading.didFinish {
+        // A held skin load (`mockSkin load: hold`) has nothing to wait for until a `skinPage` step.
+        if let loading = GamePresenter.loading, !loading.didFinish, skinLoadMode != "hold" {
             // The page still loading, or (auto ready) the skin's `ready` round trip still to come.
             if loading.webCoordinator?.view.isLoading == true || readyDelayMs == nil { return true }
         }
@@ -288,10 +311,11 @@ let yamlGamificationHandlers: [String: YamlHandler] = [
 
 @MainActor private func mockSkin(_ world: YamlWorld, _ args: [String: Any]) async throws {
     let game = yamlGame(world)
-    if let load = args["load"] as? String, load != "auto" {
-        // The SDK loads the cached file with `loadFileURL`, which no `WKURLSchemeHandler` can hold or fail
-        // (design §7.2's iOS column); a held or failing load needs an SDK load seam no test uses yet.
-        throw YamlTestFailure("unsupported on ios: mockSkin load \(load) needs an SDK load seam", line: world.step.line)
+    if let load = args["load"] as? String {
+        guard ["auto", "hold", "fail"].contains(load) else {
+            throw YamlTestFailure("mockSkin: bad load \"\(load)\"", expected: "auto, hold or fail", line: world.step.line)
+        }
+        game.skinLoadMode = load
     }
     if args["httpStatus"] != nil {
         throw YamlTestFailure("unsupported on ios: mockSkin httpStatus (the skin loads from a file, with no HTTP status)",
