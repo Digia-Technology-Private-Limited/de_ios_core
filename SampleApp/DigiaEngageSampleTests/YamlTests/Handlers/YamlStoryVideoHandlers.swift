@@ -657,6 +657,14 @@ private func pointOnScreen(_ point: String, in window: UIWindow) throws -> CGPoi
                 expected: "a visible digia/videoPlayer with showControls: true",
                 line: world.step.line)
         }
+        // As on the other stacks, the control offers only the state the video is not in.
+        let offers = slotPlayer.isMuted ? "Unmute" : "Mute"
+        let wanted = action == "mute" ? "Mute" : "Unmute"
+        if offers != wanted {
+            throw YamlTestFailure(
+                "the mute control in slot \"\(slot)\" offers \"\(offers)\"",
+                expected: "a control that offers \"\(wanted)\"", actual: offers, line: world.step.line)
+        }
         slotPlayer.isMuted = action == "mute"
         await world.settle()
     case "pause":
