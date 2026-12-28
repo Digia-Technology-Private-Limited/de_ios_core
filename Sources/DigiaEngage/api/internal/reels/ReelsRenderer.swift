@@ -83,6 +83,10 @@ private struct ReelsPlayerLayerContent: View {
     let environment: StoryLayerEnvironment
 
     var body: some View {
+        content.shieldRenderPoint(.reels, showing.payload)
+    }
+
+    private var content: some View {
         environment.apply(
             to: ReelsPlayer(
                 reels: showing.config.reels, startIndex: showing.startIndex, config: showing.config.player,

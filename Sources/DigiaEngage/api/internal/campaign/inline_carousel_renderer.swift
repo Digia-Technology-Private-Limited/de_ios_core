@@ -194,6 +194,7 @@ private struct InlineCarouselView: View {
 
     /// An item was tapped: record the click (1-based index) and open its deep link.
     private func handleTap(_ realIndex: Int) {
+        guard ShieldPoint.pass(.carousel, .callback, payload) else { return }
         let item = items[realIndex]
         let actions = item.actions
         let reportedAction = actions.first?.resolved(with: variables)
@@ -221,6 +222,7 @@ private struct InlineCarouselView: View {
         let transitionDuration = TimeInterval(config.animationDuration) / 1000
         autoPlayTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { _ in
             MainActor.assumeIsolated {
+                guard ShieldPoint.pass(.carousel, .timer, payload) else { return }
                 autoAdvanced = true
                 let next = (scrollPosition ?? 0) + 1
                 withAnimation(.easeInOut(duration: transitionDuration)) {

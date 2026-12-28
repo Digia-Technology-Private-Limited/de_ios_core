@@ -34,6 +34,7 @@ struct FloaterOverlayView: View {
     var body: some View {
         if let state = orchestrator.state, !orchestrator.awaitingMedia {
             FloaterSessionView(state: state, orchestrator: orchestrator)
+                .shieldRenderPoint(.floater, state.payload)
                 // The media's health reports carry this key; the expanded content sets it again
                 // for itself below.
                 .environment(\.digiaCampaignKey, state.payload.campaignKey)

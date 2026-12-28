@@ -190,6 +190,7 @@ struct TimelineWireStringsTests {
         #expect(
             HealthReasons.detailKeys["sdk_crash"] == [
                 "exception_type", "stack_summary", "entry_point", "is_third_party",
+                "surface_type", "attribution",
             ])
         // Every allowlisted reason has an explicit projection, even if empty —
         // an absent entry and an empty list must never be conflated.
@@ -220,7 +221,7 @@ struct TimelineWireStringsTests {
             "internal_error": ["exception_class"],
             "gated_trigger_expired": ["signal"],
             "user_hash_unverified": ["cause", "user_ref"],
-            "sdk_crash": ["exception_type", "stack_summary", "entry_point"],
+            "sdk_crash": ["record_id"],
         ])
         #expect(HealthReasons.liveTestBlockerKey == "blocking_live_test")
     }

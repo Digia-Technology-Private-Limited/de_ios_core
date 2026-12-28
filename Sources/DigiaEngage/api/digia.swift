@@ -148,13 +148,7 @@ public enum Digia {
             log.w("initialize() ignored — Digia Engage requires iOS 17 or later")
             return
         }
-        // The one public entry whose signature admits `throws` (the fetch
-        // itself never throws — failures settle the `failed` state instead).
-        // The shield reports a future throw here and returns normally, so the
-        // signature stays byte-identical while the hook sees every failure.
-        await EngageShield.runAsync(.publicAPI, fallback: {}) {
-            try await SDKInstance.shared.initialize(config)
-        }
+        try await SDKInstance.shared.initialize(config)
     }
 
     /// Draws Digia Engage campaigns over a UIKit app. Call it once, with your window, after setting its
@@ -329,7 +323,10 @@ public enum Digia {
     ///
     /// Safe to call from any thread: it hops to the main actor itself.
     nonisolated public static func setUserId(_ userId: String) {
-        onMain { SDKInstance.shared.setUserId(userId) }
+        onMain {
+            guard ShieldPoint.pass("api.setUserId", source: .publicAPI) else { return }
+            SDKInstance.shared.setUserId(userId)
+        }
     }
 
     /// Sets the authenticated user ID together with a proof of it.
@@ -341,7 +338,10 @@ public enum Digia {
     ///
     /// Safe to call from any thread: it hops to the main actor itself.
     nonisolated public static func setUserId(_ userId: String, userHash: String?) {
-        onMain { SDKInstance.shared.setUserId(userId, userHash: userHash) }
+        onMain {
+            guard ShieldPoint.pass("api.setUserId", source: .publicAPI) else { return }
+            SDKInstance.shared.setUserId(userId, userHash: userHash)
+        }
     }
 
     /// Supplies attributes about the current user, for campaigns to interpolate
@@ -489,7 +489,10 @@ public enum Digia {
     ///
     /// Safe to call from any thread: it hops to the main actor itself.
     nonisolated public static func setCurrentScreen(name: String) {
-        onMain { SDKInstance.shared.setCurrentScreen(name) }
+        onMain {
+            guard ShieldPoint.pass("api.setCurrentScreen", source: .publicAPI) else { return }
+            SDKInstance.shared.setCurrentScreen(name)
+        }
     }
 
     /// Runs `work` on the main actor: at once when already on the main thread,

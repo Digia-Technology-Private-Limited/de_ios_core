@@ -137,7 +137,9 @@ final class DigiaOverlayController: ObservableObject {
                     try await Task.sleep(nanoseconds: nanoseconds)
                 }
             } catch { return }
-            guard !Task.isCancelled, self?.activeNudge?.id == nudge.id else { return }
+            guard !Task.isCancelled, self?.activeNudge?.id == nudge.id,
+                ShieldPoint.pass(.nudge, .timer, nudge.payload)
+            else { return }
             SDKInstance.shared.nudgeOrchestrator.markNudgeDismissed(reason: .autoTimeout)
         }
     }

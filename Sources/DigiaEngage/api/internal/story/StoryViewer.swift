@@ -511,6 +511,7 @@ struct StoryViewer<Chrome: View>: View {
                 Color.black.ignoresSafeArea()
                 if let item = session.currentItem {
                     page(item: item, index: session.currentIndex)
+                        .shieldRenderPoint(.story, shieldPayload)
                         .id("\(session.currentIndex)-\(session.replayTick)")
                         .frame(width: proxy.size.width, height: proxy.size.height)
                         .clipped()
@@ -686,7 +687,14 @@ struct StoryViewer<Chrome: View>: View {
 
     // MARK: Timing
 
+    /// The campaign whose story is open: an inline one's, else the story floater's.
+    private var shieldPayload: CEPTriggerPayload? {
+        SDKInstance.shared.controller.activeStoryOverlay?.payload
+            ?? SDKInstance.shared.floaterStoryOrchestrator.state?.payload
+    }
+
     private func tick() {
+        guard ShieldPoint.pass(.story, .timer, shieldPayload) else { return }
         // The network got slower or faster (or a warm measured it): re-plan the window.
         if slowSource().isSlow != plannedSlow { drivePlan() }
         guard session.currentItem != nil else { return }

@@ -22,22 +22,19 @@ nonisolated(unsafe) private var crashPhase4Forwarded = false
 @Suite("Crash record & upload", .serialized)
 @MainActor
 struct CrashRecordTests {
+    /// Also starts a fresh rate-limit session: every test that writes calls this first.
     private func tempDir() -> URL {
-        FileManager.default.temporaryDirectory
+        CrashRecordStore.resetForTesting()
+        return FileManager.default.temporaryDirectory
             .appendingPathComponent("crash-\(UUID().uuidString)", isDirectory: true)
     }
 
     private func failure(
         errorName: String = "TestCrashError",
         frames: [String] = ["NudgeOrchestrator.show"],
-        source: ShieldSource = .surface,
-        campaignKey: String? = "summer_sale",
-        attribution: String? = nil
+        campaignKey: String? = "summer_sale"
     ) -> ShieldFailure {
-        ShieldFailure(
-            source: source, errorName: errorName, sdkFrames: frames,
-            isThirdParty: false, campaignIds: ["cep-1"],
-            campaignKey: campaignKey, attribution: attribution)
+        ShieldFailure(source: .render, errorName: errorName, sdkFrames: frames, campaignKey: campaignKey)
     }
 
     private func record() -> TimelineRecord {
@@ -104,7 +101,7 @@ struct CrashRecordTests {
         #expect(decoded.v == 1)
         #expect(decoded.exceptionType == "TestCrashError")
         #expect(decoded.sdkFrames == ["NudgeOrchestrator.show"])
-        #expect(decoded.entryPoint == "surface")
+        #expect(decoded.entryPoint == "render")
         #expect(decoded.isThirdParty == false)
         #expect(decoded.campaignKey == "summer_sale")
         #expect(decoded.attribution == nil)
@@ -176,7 +173,7 @@ struct CrashRecordTests {
         #expect(emitted.stage == .session)
         #expect(emitted.campaignKey == "summer_sale")
         #expect(emitted.extras["stack_summary"] == "NudgeOrchestrator.show")
-        #expect(emitted.extras["entry_point"] == "surface")
+        #expect(emitted.extras["entry_point"] == "render")
         #expect(emitted.extras["is_third_party"] == "false")
     }
 
@@ -228,7 +225,7 @@ struct CrashRecordTests {
         let fileData = try #require(try? Data(contentsOf: files[0]))
         let decoded = try #require(try? JSONDecoder().decode(CrashRecord.self, from: fileData))
         #expect(decoded.exceptionType == "NSException.NSInvalidArgumentException")
-        #expect(decoded.entryPoint == ShieldSource.uncaughtException.rawValue)
+        #expect(decoded.entryPoint == ShieldSource.uncaught.rawValue)
         // The host line never reaches the record.
         #expect(decoded.sdkFrames.count == 1)
 
@@ -274,99 +271,89 @@ struct CrashRecordTests {
         #expect(CrashRecordStore.pendingRecords(in: dir).count == 1)
     }
 
-    // Production lines: the three `HealthReasons` `sdk_crash` entries — the
-    // allowlist gate, the four-key `detailKeys` projection, and the
-    // campaignless `(reason, exception_type, stack_summary, entry_point)`
-    // dedup. Break-once: removing any one entry fails its leg (gate,
-    // detail count, or per-crash/per-repeat dedup below).
-    @Test("sdk_crash rides the HealthSink brakes like Android")
-    func sdkCrashHealthWiring() {
+    // Production lines: the `sdk_crash` entries in `HealthReasons`: the four
+    // contract keys plus surface and attribution, deduplicated by record only.
+    @Test("sdk_crash carries its detail and each record is its own finding")
+    func sdkCrashHealthWiring() throws {
         let sink = HealthSink()
         let box = Payloads()
         sink.activate(box.append)
         defer { sink.resetForTest() }
 
-        #expect(sink.accepts(record()))
-        sink.emit(record())
-        // The same crash twice in one session is one finding.
-        #expect(!sink.accepts(record()))
-        // A different crash is a new finding, even for the same campaign.
-        let other = TimelineRecord(
-            timestamp: Date(timeIntervalSince1970: 0), severity: .error, tag: "DIGIA",
-            message: "message", stage: .session, reason: TimelineReason.sdkCrash,
-            campaignKey: "summer_sale",
-            extras: [
-                "exception_type": "OtherError",
-                "stack_summary": "GuideOrchestrator.start",
-                "entry_point": "route",
-                "is_third_party": "true",
-            ])
-        #expect(sink.accepts(other))
-        sink.emit(other)
-        // Campaignless: the same crash under another campaign is still a dup.
-        let renamed = TimelineRecord(
-            timestamp: Date(timeIntervalSince1970: 0), severity: .error, tag: "DIGIA",
-            message: "message", stage: .session, reason: TimelineReason.sdkCrash,
-            campaignKey: "another_campaign", extras: record().extras)
-        #expect(!sink.accepts(renamed))
-
-        let payloads = box.items
-        #expect(payloads.count == 2)
-        #expect(payloads.allSatisfy { $0.reason == "sdk_crash" })
-        #expect(payloads.allSatisfy {
-            ($0.detail?.keys.sorted() ?? []) == [
-                "entry_point", "exception_type", "is_third_party", "stack_summary",
-            ]
-        })
-        #expect(payloads.map(\.campaignKey) == ["summer_sale", "summer_sale"])
+        func crash(_ id: String) -> TimelineRecord {
+            var extras = record().extras
+            extras["record_id"] = id
+            extras["surface_type"] = "nudge"
+            extras["attribution"] = "hint"
+            return TimelineRecord(
+                timestamp: Date(timeIntervalSince1970: 0), severity: .error, tag: "DIGIA",
+                message: "message", stage: .session, reason: TimelineReason.sdkCrash,
+                campaignKey: "summer_sale", extras: extras)
+        }
+        #expect(sink.accepts(crash("1.json")))
+        sink.emit(crash("1.json"))
+        #expect(!sink.accepts(crash("1.json")))
+        #expect(sink.accepts(crash("2.json")))
+        let detail = try #require(box.items.first?.detail)
+        #expect(detail.keys.sorted() == [
+            "attribution", "entry_point", "exception_type", "is_third_party", "stack_summary", "surface_type",
+        ])
     }
 
-    // Production lines: `handleFailure`'s dashboard-key derivation
-    // (`implicated.first?.campaignKey`, with the hint's `cepCampaignId` kept
-    // out of the wire — see `HealthEventPayload.campaignKey`, "Never an id")
-    // and the `"hint"` attribution arm.
-    // Break-once: deriving from `campaignIds.first` sends "cep-n" instead of
-    // "n1" (and drops the attribution), failing both assertions.
-    @Test("a failure carries the dashboard key, never the delivery id")
-    func failureCarriesDashboardKey() async throws {
-        let suite = { UserDefaults(suiteName: "digia.test.\(UUID().uuidString)")! }
-        let sdk = {
-            let instance = SDKInstance(
-                defaults: suite(), legacyDefaults: suite(), makeNetworkClient: { _ in MockNetworkClient() }
-            )
-            instance.onHostMounted(SDKInstance.testHostId)
-            return instance
-        }()
-        try await sdk.initialize(DigiaConfig(apiKey: "test_key"))
-        try sdk.setCampaignsForTesting([try #require(try CampaignModel.fromJson(nudgeJson("n1")))])
-        CrashShield.sdkOverride = sdk
-        defer { CrashShield.resetForTesting() }
-        _ = PresentationRecorder(sdk.deliver(
-            CEPTriggerPayload(cepCampaignId: "cep-n", campaignKey: "n1", cepMetadata: [:])))
+    // Production line: `persist`'s `healthSink?.isSending` upload.
+    @Test("a record uploads at once when the pipeline is up and waits when it is not")
+    func persistUploadsImmediately() {
+        let dir = tempDir()
+        CrashRecordStore.persist(failure(errorName: "Waits"), in: dir)
+        #expect(CrashRecordStore.pendingRecords(in: dir).count == 1)
 
-        var seen: [ShieldFailure] = []
-        CrashShield.recordSink = { seen.append($0) }
-        CrashShield.handleFailure(source: .surface, error: ShieldTestError(), campaignHint: "cep-n")
-
-        let failure = try #require(seen.first)
-        #expect(failure.campaignKey == "n1")
-        #expect(failure.attribution == "hint")
-        #expect(failure.campaignIds == ["cep-n"])
+        let live = tempDir()
+        let sink = HealthSink()
+        let box = Payloads()
+        sink.activate(box.append)
+        defer {
+            sink.resetForTest()
+            CrashRecordStore.resetForTesting()
+        }
+        CrashRecordStore.healthSink = sink
+        CrashRecordStore.persist(failure(errorName: "GoesNow"), in: live)
+        #expect(CrashRecordStore.pendingRecords(in: live).isEmpty)
+        #expect(box.items.map { $0.detail?["exception_type"] as? String } == ["GoesNow"])
     }
 
-    private struct ShieldTestError: Error {}
+    // Production line: `ShieldRateLimiter.admit`.
+    @Test("one identical report a minute, five a session")
+    func rateLimits() {
+        nonisolated(unsafe) var time: TimeInterval = 0
+        let limiter = ShieldRateLimiter(now: { time })
+        #expect(limiter.admit("a"))
+        time = 59
+        #expect(!limiter.admit("a"))
+        time = 60
+        #expect(limiter.admit("a"))
+        #expect(limiter.admit("b") && limiter.admit("c") && limiter.admit("d"))
+        #expect(!limiter.admit("e"))
+    }
 
-    // Production line: `CrashShield.install`'s `recordSink` assignment (and
-    // its clearing in `resetForTesting`). MainActor-serialized, so no other
-    // suite's hook reset can interleave the read.
-    // Break-once: deleting the assignment (or the clearing) fails the
-    // corresponding assertion.
-    @Test("install arms persistence and reset disarms it")
-    func installArmsPersistence() {
-        CrashShield.install()
-        defer { CrashShield.resetForTesting() }
-        #expect(CrashShield.recordSink != nil)
-        CrashShield.resetForTesting()
-        #expect(CrashShield.recordSink == nil)
+    // Production line: `uploadOneCrash`'s limiter check for files this process
+    // did not write: the previous launch counts against this session's five.
+    @Test("records left by an earlier launch count against the session")
+    func previousLaunchCounts() throws {
+        let dir = tempDir()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let marker = "Earlier-\(UUID().uuidString)"
+        for slot in ["a", "b", "c", "d"] { _ = CrashRecordStore.limiter.admit(slot) }
+        for index in 0..<3 {
+            let record = CrashRecord(
+                ts: 0, exceptionType: "\(marker)-\(index)", sdkFrames: [], entryPoint: "render",
+                isThirdParty: false, sdkVersion: "1", osVersion: "1", deviceModel: "x")
+            try JSONEncoder().encode(record).write(to: dir.appendingPathComponent("\(index).json"))
+        }
+        let sink = Recorder()
+        DigiaLogger.registerSink(sink)
+        defer { DigiaLogger.unregisterSink(sink) }
+        CrashRecordStore.uploadPendingCrashes(from: dir)
+        #expect(sink.records.filter { $0.extras["exception_type"]?.hasPrefix(marker) == true }.count == 1)
+        #expect(CrashRecordStore.pendingRecords(in: dir).isEmpty)
     }
 }

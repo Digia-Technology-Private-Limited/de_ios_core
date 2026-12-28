@@ -19,6 +19,7 @@ struct CrashRecord: Codable, Sendable {
     var entryPoint: String
     var isThirdParty: Bool
     var campaignKey: String?
+    var surfaceType: String?
     var attribution: String?
     var sdkVersion: String
     var osVersion: String
@@ -32,6 +33,7 @@ struct CrashRecord: Codable, Sendable {
         case entryPoint = "entry_point"
         case isThirdParty = "is_third_party"
         case campaignKey = "campaign_key"
+        case surfaceType = "surface_type"
         case attribution
         case sdkVersion = "sdk_version"
         case osVersion = "os_version"
@@ -41,8 +43,8 @@ struct CrashRecord: Codable, Sendable {
     init(
         v: Int = 1, ts: Int64, exceptionType: String, sdkFrames: [String],
         entryPoint: String, isThirdParty: Bool, campaignKey: String? = nil,
-        attribution: String? = nil, sdkVersion: String, osVersion: String,
-        deviceModel: String
+        surfaceType: String? = nil, attribution: String? = nil, sdkVersion: String,
+        osVersion: String, deviceModel: String
     ) {
         self.v = v
         self.ts = ts
@@ -51,6 +53,7 @@ struct CrashRecord: Codable, Sendable {
         self.entryPoint = entryPoint
         self.isThirdParty = isThirdParty
         self.campaignKey = campaignKey
+        self.surfaceType = surfaceType
         self.attribution = attribution
         self.sdkVersion = sdkVersion
         self.osVersion = osVersion
@@ -66,6 +69,7 @@ struct CrashRecord: Codable, Sendable {
         entryPoint = try container.decodeIfPresent(String.self, forKey: .entryPoint) ?? "unknown"
         isThirdParty = try container.decodeIfPresent(Bool.self, forKey: .isThirdParty) ?? false
         campaignKey = try container.decodeIfPresent(String.self, forKey: .campaignKey)
+        surfaceType = try container.decodeIfPresent(String.self, forKey: .surfaceType)
         attribution = try container.decodeIfPresent(String.self, forKey: .attribution)
         sdkVersion = try container.decodeIfPresent(String.self, forKey: .sdkVersion) ?? "unknown"
         osVersion = try container.decodeIfPresent(String.self, forKey: .osVersion) ?? "unknown"
@@ -83,6 +87,7 @@ struct CrashRecord: Codable, Sendable {
         // Absent, never null — mirrors Android (`null writes no field`), so a
         // record without a campaign stays byte-identical either way.
         try container.encodeIfPresent(campaignKey, forKey: .campaignKey)
+        try container.encodeIfPresent(surfaceType, forKey: .surfaceType)
         try container.encodeIfPresent(attribution, forKey: .attribution)
         try container.encode(sdkVersion, forKey: .sdkVersion)
         try container.encode(osVersion, forKey: .osVersion)
@@ -90,8 +95,34 @@ struct CrashRecord: Codable, Sendable {
     }
 }
 
-/// Crash-record persistence, the chained uncaught-exception handler, and
-/// next-launch upload — the record half of Phase 4.
+/// Contract §6: at most one identical report a minute and five a session.
+/// Over either limit a report is dropped: no file, no upload.
+final class ShieldRateLimiter: @unchecked Sendable {
+    static let maxPerSession = 5
+    static let identicalWindow: TimeInterval = 60
+
+    private let lock = NSLock()
+    private let now: @Sendable () -> TimeInterval
+    private var lastSeen: [String: TimeInterval] = [:]
+    private var admitted = 0
+
+    init(now: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+        self.now = now
+    }
+
+    func admit(_ identity: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        let time = now()
+        if admitted >= Self.maxPerSession { return false }
+        if let last = lastSeen[identity], time - last < Self.identicalWindow { return false }
+        lastSeen[identity] = time
+        admitted += 1
+        return true
+    }
+}
+
+/// Crash-record persistence, the chained uncaught-exception handler, and upload.
 ///
 /// Deliberately *not* `@MainActor`: the record sink runs off the main thread
 /// (disk I/O must never sit behind dismissal) and the uncaught-exception
@@ -131,6 +162,15 @@ enum CrashRecordStore {
     /// (a failure raised while handling a failure returns at once).
     nonisolated(unsafe) static var handlingUncaught = false
 
+    /// The sink uploads go through. Nil, or not sending yet, keeps the file for later.
+    nonisolated(unsafe) static var healthSink: HealthSink?
+
+    nonisolated(unsafe) static var limiter = ShieldRateLimiter()
+
+    /// Files this process wrote, which the limiter has already counted.
+    nonisolated(unsafe) private static var counted: Set<String> = []
+    private static let countedLock = NSLock()
+
     // MARK: - Directories
 
     /// Where records live: `<Application Support>/tech.digia.engage/crash_records/`.
@@ -144,6 +184,30 @@ enum CrashRecordStore {
     }
 
     // MARK: - Writing
+
+    /// Records one failure and, when the pipeline is up, uploads it at once.
+    /// Disk I/O: call it off the main thread.
+    static func persist(_ failure: ShieldFailure, in directory: URL? = nil) {
+        guard let url = write(failure, to: directory) else { return }
+        if healthSink?.isSending == true { uploadOneCrash(url) }
+    }
+
+    private static func identity(_ record: CrashRecord) -> String {
+        [record.exceptionType, stackSummary(record.sdkFrames.first), record.entryPoint,
+         record.campaignKey ?? ""].joined(separator: "|")
+    }
+
+    private static func markCounted(_ name: String) {
+        countedLock.lock()
+        defer { countedLock.unlock() }
+        counted.insert(name)
+    }
+
+    private static func wasCounted(_ name: String) -> Bool {
+        countedLock.lock()
+        defer { countedLock.unlock() }
+        return counted.contains(name)
+    }
 
     /// Persists `failure` as one JSON v1 record, trims to ``maxRecords``, and
     /// returns the file written — or nil when nothing was (no directory, the
@@ -159,10 +223,12 @@ enum CrashRecordStore {
                 String($0.prefix(maxFrameLength))
             },
             entryPoint: String(failure.source.rawValue.prefix(maxEntryPointLength)),
-            isThirdParty: failure.isThirdParty,
+            // Plugin code is never wrapped on iOS, so nothing here is third party.
+            isThirdParty: false,
             campaignKey: failure.campaignKey.flatMap {
                 $0.isEmpty ? nil : String($0.prefix(maxCampaignKeyLength))
             },
+            surfaceType: failure.surfaceType,
             attribution: failure.attribution.flatMap {
                 $0.isEmpty ? nil : String($0.prefix(maxAttributionLength))
             },
@@ -170,10 +236,13 @@ enum CrashRecordStore {
             osVersion: osVersion(),
             deviceModel: String(deviceModel().prefix(50))
         )
+        guard limiter.admit(identity(record)) else { return nil }
         guard let data = encodeFitting(&record) else { return nil }
         guard (try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)) != nil
         else { return nil }
         let url = dir.appendingPathComponent(fileName(), isDirectory: false)
+        // Before the file exists, so an upload running now never counts it twice.
+        markCounted(url.lastPathComponent)
         guard (try? data.write(to: url, options: .atomic)) != nil else { return nil }
         trim(in: dir)
         return url
@@ -245,21 +314,23 @@ enum CrashRecordStore {
         guard let record = try? JSONDecoder().decode(CrashRecord.self, from: data) else { return }
         let exceptionType = record.exceptionType.isEmpty ? "unknown" : record.exceptionType
         let entryPoint = record.entryPoint.isEmpty ? "unknown" : record.entryPoint
+        // A previous launch's record counts against this session's limits.
+        if !wasCounted(file.lastPathComponent), !limiter.admit(identity(record)) { return }
         var extras = [
+            // Each record is its own finding: the limiter already deduplicated.
+            "record_id": file.lastPathComponent,
             "exception_type": exceptionType,
             "stack_summary": stackSummary(record.sdkFrames.first),
             "entry_point": entryPoint,
             "is_third_party": record.isThirdParty ? "true" : "false",
         ]
+        if let surface = record.surfaceType { extras["surface_type"] = surface }
         if let attribution = record.attribution, !attribution.isEmpty {
-            // Timeline/debug only: `HealthReasons.detailKeys` does not project
-            // it, so it never reaches the wire — same as Android, where the
-            // extra is read but not in `HEALTH_DETAIL_KEYS`.
             extras["attribution"] = attribution
         }
         let campaignKey = (record.campaignKey ?? "").isEmpty ? nil : record.campaignKey
         crashLog.e(
-            "SDK crash recorded in a previous session was reported (entry_point=\(entryPoint))",
+            "SDK crash reported (entry_point=\(entryPoint))",
             campaign: campaignKey,
             stage: .session,
             reason: TimelineReason.sdkCrash,
@@ -321,7 +392,13 @@ enum CrashRecordStore {
     /// pointer (`NSSetUncaughtExceptionHandler` accepts only a literal), so a
     /// non-nil previous is restored through a forwarding literal, which is
     /// behaviourally identical (forwards everything, records nothing).
-    static func resetExceptionChainForTesting() {
+    static func resetForTesting() {
+        healthSink = nil
+        limiter = ShieldRateLimiter()
+        countedLock.lock()
+        counted.removeAll()
+        countedLock.unlock()
+        guard exceptionHandlerInstalled else { return }
         exceptionHandlerInstalled = false
         handlingUncaught = false
         let previous = previousHandler
@@ -354,23 +431,19 @@ enum CrashRecordStore {
         previousHandler?(exception)
     }
 
-    /// Writes the record for an uncaught exception — unless no line names the
-    /// SDK, in which case it is the host's crash and nothing is recorded.
+    /// Writes the record for an uncaught exception — unless the deciding
+    /// frame is not ours, in which case it is the host's crash and nothing is recorded.
     /// `frames` are raw `callStackSymbols` lines, reduced here (never the
     /// exception's reason or `userInfo`). Never throws.
     static func recordUncaughtException(name: String, frames lines: [String], directory: URL? = nil) {
-        let frames = ShieldFrames.sdkSymbols(from: lines)
-        guard !frames.isEmpty else { return }
-        let failure = ShieldFailure(
-            source: .uncaughtException,
-            errorName: "NSException.\(name)",
-            sdkFrames: Array(frames.prefix(ShieldFrames.maxFrames)),
-            isThirdParty: false,
-            campaignIds: [],
-            campaignKey: nil,
-            attribution: nil
-        )
-        _ = write(failure, to: directory)
+        // The throw site decides: a host exception thrown inside our views has
+        // our frames below it and is still the host's.
+        guard ShieldFrames.isOurs(lines) else { return }
+        _ = write(
+            ShieldFailure(
+                source: .uncaught, errorName: "NSException.\(name)",
+                sdkFrames: ShieldFrames.sdkSymbols(from: lines)),
+            to: directory)
     }
 
     // MARK: - Device facts

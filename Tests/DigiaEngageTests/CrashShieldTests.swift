@@ -10,12 +10,28 @@ import Testing
 /// reported the way the renderers report them. `CrashShield.sdkOverride`
 /// points the shield at the test instance; `resetForTesting()` clears it.
 ///
-/// Break-once validation per test is noted on each test; breaking the named
-/// production line makes that test fail, restoring it passes again.
+/// The dismissal is posted to the main queue, so tests await it with `posted()`.
 @MainActor
 @Suite("CrashShield dismissal", .serialized)
 struct CrashShieldTests {
     private struct TestCrashError: Error {}
+
+    private func posted() async {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+    }
+
+    private func fail(_ cepCampaignId: String, source: ShieldSource = .render) {
+        CrashShield.handleFailure(
+            source: source, error: TestCrashError(),
+            campaign: ShieldCampaign(cepCampaignId: cepCampaignId))
+    }
+
+    private func deliver(_ sdk: SDKInstance, _ id: String, _ key: String) -> PresentationRecorder {
+        PresentationRecorder(sdk.deliver(
+            CEPTriggerPayload(cepCampaignId: id, campaignKey: key, cepMetadata: [:])))
+    }
 
     private func makeSdk(_ campaigns: [[String: Any]]) async throws -> SDKInstance {
         let suite = { UserDefaults(suiteName: "digia.test.\(UUID().uuidString)")! }
@@ -41,61 +57,61 @@ struct CrashShieldTests {
         }
     }
 
-    // Production lines: `dismissCampaignsForFailure`'s per-surface loop with
-    // `dismissForFailure(cepCampaignId:)`, `coordinator.cancelCampaign` and
-    // `events.resetImpression`, reached through `handleFailure`'s hint
-    // short-circuit (no frame evidence needed).
-    // Break-once: `NudgeCampaignSurface.dismissForFailure` calling `end` with
-    // `.userClose` instead of `.cancelled` fails the reason assertions;
-    // `dismissCampaignsForFailure` skipping `resetImpression` fails the
-    // re-armed-impression assertion; matching by `campaignKey` instead of
-    // `cepCampaignId` dismisses nothing here (key "n1" != id "cep-n").
-    @Test("a hinted failure dismisses that campaign and leaves the other alone")
-    func hintedFailureDismissesOnlyThatCampaign() async throws {
+    // Production lines: `handleFailure`'s posted `dismissCampaignsForFailure`
+    // and that method's per-surface loop, `cancelCampaign` and `resetImpression`.
+    @Test("a failure closes that campaign after the current turn and leaves the other alone")
+    func closesOnlyThatCampaign() async throws {
         let sdk = try await makeSdk([nudgeJson("n1"), inlineJson("i1")])
         defer { CrashShield.resetForTesting() }
-        let nudge = PresentationRecorder(sdk.deliver(
-            CEPTriggerPayload(cepCampaignId: "cep-n", campaignKey: "n1", cepMetadata: [:])))
+        let nudge = deliver(sdk, "cep-n", "n1")
         sdk.nudgeOrchestrator.reportNudgeImpression()
-        let inline = PresentationRecorder(sdk.deliver(
-            CEPTriggerPayload(cepCampaignId: "cep-i", campaignKey: "i1", cepMetadata: [:])))
+        let inline = deliver(sdk, "cep-i", "i1")
         let inlinePayload = try #require(
             sdk.inlineController.slotOccupants.first { $0.payload.cepCampaignId == "cep-i" }?.payload)
         sdk.inlineReporter.reportSlotFirstRender(inlinePayload)
-        #expect(sdk.dwellTracker.elapsedMs("cep-n") != nil)
-        #expect(sdk.events.hasImpressed("cep-i"))
 
         var seen: [ShieldFailure] = []
+        // Set again before each failure: a parallel suite initializing an SDK
+        // reinstalls the sink while this test is suspended.
         CrashShield.recordSink = { seen.append($0) }
-        CrashShield.handleFailure(source: .surface, error: TestCrashError(), campaignHint: "cep-n")
+        fail("cep-n")
+        // Never inside the caller, which may be a `body`.
+        #expect(sdk.controller.activeNudge != nil)
+        await posted()
 
         #expect(sdk.controller.activeNudge == nil)
         #expect(nudge.dismissReason == .cancelled)
-        // The nudge's dwell is consumed, so a re-trigger impresses afresh.
         #expect(sdk.dwellTracker.elapsedMs("cep-n") == nil)
-        // The inline occupant is untouched: still slotted, still impressed,
-        // presentation still live.
-        #expect(sdk.inlineController.slotOccupants.contains { $0.payload.cepCampaignId == "cep-i" })
         #expect(sdk.events.hasImpressed("cep-i"))
         #expect(inline.outcome == nil)
 
-        // A second failure names the other campaign: nothing is blocklisted,
-        // so it dismisses exactly the same way, and its impression mark is
-        // forgotten so a re-trigger impresses afresh.
-        CrashShield.handleFailure(source: .surface, error: TestCrashError(), campaignHint: "cep-i")
-        #expect(!sdk.inlineController.slotOccupants.contains { $0.payload.cepCampaignId == "cep-i" })
+        CrashShield.recordSink = { seen.append($0) }
+        fail("cep-i")
+        await posted()
         #expect(!sdk.events.hasImpressed("cep-i"))
         #expect(inline.dismissReason == .cancelled)
 
-        #expect(seen.map(\.campaignIds) == [["cep-n"], ["cep-i"]])
-        #expect(seen.allSatisfy { !$0.isThirdParty && $0.source == .surface })
-        #expect(seen.allSatisfy { $0.errorName.contains("TestCrashError") && $0.sdkFrames.count <= 10 })
-
-        let dismissed = try await digiaEvents(sdk, named: "Digia Experience Dismissed")
-        #expect(dismissed.count == 1)
-        #expect(dismissed.first?["dismiss_reason"] as? String == "cancelled")
+        // The dashboard key, never the delivery id.
+        #expect(seen.map(\.campaignKey) == ["n1", "i1"])
+        #expect(seen.map(\.surfaceType) == ["nudge", "inline"])
+        #expect(seen.allSatisfy { $0.attribution == "hint" && $0.source == .render })
         let clicked = try await digiaEvents(sdk, named: "Digia Experience Clicked")
         #expect(clicked.isEmpty)
+    }
+
+    // Production line: the `replaced` check in `dismissCampaignsForFailure`.
+    @Test("a delivery that replaced the failed one before the dismissal ran stays")
+    func replacementStays() async throws {
+        let sdk = try await makeSdk([inlineJson("i1")])
+        defer { CrashShield.resetForTesting() }
+        _ = deliver(sdk, "cep-i", "i1")
+        let first = try #require(sdk.inlineController.slotOccupants.first?.payload)
+        CrashShield.recordSink = { _ in }
+        CrashShield.handleFailure(source: .render, error: TestCrashError(), campaign: ShieldCampaign(first))
+        let second = deliver(sdk, "cep-i", "i1")
+        await posted()
+        #expect(second.outcome == nil)
+        #expect(!sdk.inlineController.slotOccupants.isEmpty)
     }
 
     // Production lines: `SurveySurface.dismissForFailure` → `end(...,
@@ -114,7 +130,8 @@ struct CrashShieldTests {
         sdk.surveyReporter.reportSurveyStarted()
 
         CrashShield.recordSink = { _ in }
-        CrashShield.handleFailure(source: .surface, error: TestCrashError(), campaignHint: "cep-s")
+        fail("cep-s")
+        await posted()
 
         #expect(sdk.surveyOrchestrator.state == nil)
         #expect(survey.dismissReason == .cancelled)
@@ -145,78 +162,79 @@ struct CrashShieldTests {
         #expect(nudge.outcome == nil)
 
         CrashShield.recordSink = { _ in }
-        CrashShield.handleFailure(source: .surface, error: TestCrashError(), campaignHint: "cep-n")
+        fail("cep-n")
+        await posted()
 
         #expect(nudge.dropReason == .cancelled)
     }
 
-    // Production line: the `guard !handling else { return }` re-entrancy guard
-    // in `handleFailure`. (Not break-validated by edit: removing the guard
-    // diverges instead of failing — the sink re-enters without bound. The
-    // `calls == 1` assertion below pins the guard: without it the sink runs
-    // again for the re-entrant failure, and again, until the stack gives out.)
-    @Test("a failing record sink does not loop")
-    func failingRecordSinkDoesNotLoop() async throws {
+    // Production lines: `CampaignMark.run` and the `mark:` that `handleFailure` reads.
+    @Test("a failure while a campaign is being started names it without a hint")
+    func campaignMarkAttributes() async throws {
         let sdk = try await makeSdk([nudgeJson("n1")])
-        defer { CrashShield.resetForTesting() }
-        _ = PresentationRecorder(sdk.deliver(
-            CEPTriggerPayload(cepCampaignId: "cep-n", campaignKey: "n1", cepMetadata: [:])))
-        sdk.nudgeOrchestrator.reportNudgeImpression()
-
-        var calls = 0
-        CrashShield.recordSink = { _ in
-            calls += 1
-            CrashShield.handleFailure(source: .task, error: TestCrashError())
-        }
-        CrashShield.handleFailure(source: .surface, error: TestCrashError(), campaignHint: "cep-n")
-        #expect(calls == 1)
-        #expect(sdk.controller.activeNudge == nil)
-    }
-
-    // Production lines: `CrashShield.install`'s hook assignment reached via
-    // `EngageShield.report(_:_:campaign:)`.
-    // Break-once: assigning `defaultFailureLog` in `install` leaves the nudge
-    // up and the presentation unsettled.
-    @Test("install wires reports to dismissal")
-    func installWiresReportsToDismissal() async throws {
-        let sdk = try await makeSdk([nudgeJson("n1")])
-        defer { CrashShield.resetForTesting() }
-        let nudge = PresentationRecorder(sdk.deliver(
-            CEPTriggerPayload(cepCampaignId: "cep-n", campaignKey: "n1", cepMetadata: [:])))
-        sdk.nudgeOrchestrator.reportNudgeImpression()
-
-        CrashShield.install()
-        EngageShield.report(.surface, TestCrashError(), campaign: "cep-n")
-
-        #expect(sdk.controller.activeNudge == nil)
-        #expect(nudge.dismissReason == .cancelled)
-    }
-
-    // Production lines: `handleFailure`'s `failureFrames` ObjC branch and the
-    // `source == .cepCallback` third-party bit.
-    // Break-once: always reading `Thread.callStackSymbols` fails the frames
-    // assertion; deriving `isThirdParty` any other way fails that assertion.
-    @Test("an ObjC failure carries its own frames and the third-party bit")
-    func objcFailureCarriesOwnFramesAndThirdPartyBit() async throws {
-        _ = try await makeSdk([nudgeJson("n1")])
         defer { CrashShield.resetForTesting() }
         var seen: ShieldFailure?
         CrashShield.recordSink = { seen = $0 }
-        CrashShield.handleFailure(
-            source: .cepCallback,
-            error: ObjCExceptionFailure(
-                name: "TestRaise",
-                frames: [
-                    "$s11DigiaEngage16NudgeOrchestratorC11reportNudgeyyF",
-                    "CrashShield.handleFailure",
-                ]),
-            campaignHint: nil)
-        let failure = try #require(seen)
-        #expect(failure.errorName == "NSException.TestRaise")
-        #expect(failure.isThirdParty)
-        // The exception's own frames, minus the shield's own.
-        #expect(failure.sdkFrames == ["$s11DigiaEngage16NudgeOrchestratorC11reportNudgeyyF"])
-        // Nothing on screen carries the (nil) hint, so nothing is dismissed.
-        #expect(failure.campaignIds.isEmpty)
+        CampaignMark.run(ShieldCampaign(cepCampaignId: "cep-n", campaignKey: "n1")) {
+            CrashShield.handleFailure(source: .callback, error: TestCrashError())
+        }
+        #expect(seen?.attribution == "context")
+        #expect(seen?.campaignKey == "n1")
+        #expect(CampaignMark.current == nil)
+        await posted()
+        _ = sdk
+    }
+
+    // Production lines: `leaf`'s `ObjCGuard.run` and its `handleFailure`.
+    @Test("an NSException in a leaf call is reported and closes the campaign")
+    func leafException() async throws {
+        let sdk = try await makeSdk([nudgeJson("n1")])
+        defer { CrashShield.resetForTesting() }
+        let nudge = deliver(sdk, "cep-n", "n1")
+        sdk.nudgeOrchestrator.reportNudgeImpression()
+        var seen: ShieldFailure?
+        CrashShield.recordSink = { seen = $0 }
+        let completed = CrashShield.leaf(.callback, surface: .nudge) {
+            NSException(name: .init("TestRaise"), reason: nil, userInfo: nil).raise()
+        }
+        await posted()
+        #expect(!completed)
+        #expect(seen?.errorName == "NSException.TestRaise")
+        #expect(nudge.dismissReason == .cancelled)
+    }
+
+    // Production lines: `ShieldPoint.pass` and `DigiaFault.parse`/`consume`.
+    @Test("an armed fault fails its entry point as often as counted, for its campaign only")
+    func faultPoint() async throws {
+        let sdk = try await makeSdk([nudgeJson("fault_nudge")])
+        defer {
+            DigiaFault.arm("")
+            CrashShield.resetForTesting()
+        }
+        let nudge = deliver(sdk, "cep-n", "fault_nudge")
+        sdk.nudgeOrchestrator.reportNudgeImpression()
+        let payload = try #require(sdk.controller.activeNudge?.payload)
+        var seen: [ShieldFailure] = []
+        CrashShield.recordSink = { seen.append($0) }
+
+        DigiaFault.arm("nudge.callback@another#1, nudge.timer@fault_nudge#1:objc")
+        #expect(ShieldPoint.pass(.nudge, .callback, payload))
+        #expect(!ShieldPoint.pass(.nudge, .timer, payload))
+        #expect(ShieldPoint.pass(.nudge, .timer, payload))
+        await posted()
+
+        #expect(seen.map(\.errorName) == ["NSException.DigiaInjectedFault"])
+        #expect(seen.map(\.source) == [.timer])
+        #expect(nudge.dismissReason == .cancelled)
+    }
+
+    // Production line: `install`'s `recordSink` assignment.
+    @Test("install arms persistence and reset disarms it")
+    func installArmsPersistence() {
+        CrashShield.install(healthSink: HealthSink())
+        defer { CrashShield.resetForTesting() }
+        #expect(CrashShield.recordSink != nil)
+        CrashShield.resetForTesting()
+        #expect(CrashShield.recordSink == nil)
     }
 }

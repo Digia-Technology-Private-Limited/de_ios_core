@@ -194,7 +194,8 @@ final class FloaterStoryOrchestrator: ObservableObject {
     func openStory(initialIndex: Int = 0) {
         guard let active = state, !closing, !storyOpen, !isCoveredByBlockingCampaign(),
               // A story-less window (a gamification entry) has nothing to open.
-              active.config.story != nil
+              active.config.story != nil,
+              ShieldPoint.pass(.floaterStory, .callback, active.payload)
         else { return }
         if case .story(_, let pages, _, _, _, _, _, _, _) = active.config.story {
             storyInitialIndex = min(max(0, initialIndex), pages.count - 1)
@@ -457,7 +458,7 @@ final class FloaterStoryOrchestrator: ObservableObject {
                     try await Task.sleep(nanoseconds: DigiaSafe.nanoseconds(ms: afterMs))
                 }
             } catch { return }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, ShieldPoint.pass(.floaterStory, .timer, self?.state?.payload) else { return }
             self?.dismiss(.autoTimeout)
         }
     }

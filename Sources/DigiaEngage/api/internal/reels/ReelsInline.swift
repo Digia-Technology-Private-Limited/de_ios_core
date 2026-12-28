@@ -76,6 +76,8 @@ struct InlineReelsView: View {
             ReelsInSlotPlayer(showing: showing)
                 .environment(\.digiaCampaignKey, payload.campaignKey)
                 .environment(\.digiaVariables, showing.variables)
+        } else {
+            ShieldRenderFailureView(surface: .reels, payload: payload)
         }
     }
 }

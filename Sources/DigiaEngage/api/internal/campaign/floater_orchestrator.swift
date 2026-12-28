@@ -685,7 +685,7 @@ final class FloaterOrchestrator: ObservableObject {
                     try await Task.sleep(nanoseconds: DigiaSafe.nanoseconds(ms: afterMs))
                 }
             } catch { return }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, ShieldPoint.pass(.floater, .timer, self?.state?.payload) else { return }
             self?.dismiss(.autoTimeout)
         }
     }
@@ -700,7 +700,8 @@ final class FloaterOrchestrator: ObservableObject {
 
     func expand() {
         guard let active = state, !closing, surface != .expanded,
-              !isCoveredByBlockingCampaign()
+              !isCoveredByBlockingCampaign(),
+              ShieldPoint.pass(.floater, .callback, active.payload)
         else { return }
         showVideoAgainIfLost()
         surface = .expanded

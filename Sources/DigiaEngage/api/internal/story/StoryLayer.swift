@@ -95,7 +95,7 @@ final class StoryLayer {
             container.view.addSubview(host.view)
             host.didMove(toParent: container)
         } else {
-            presenter?.present(host, animated: false)
+            CrashShield.leaf(.callback) { presenter?.present(host, animated: false) }
             // UIKit refused it (the presenter already presents, or is on its way out): it only
             // logs, and the layer never shows, so it is not a story on screen.
             guard host.presentingViewController != nil else {

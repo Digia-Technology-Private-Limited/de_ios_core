@@ -48,8 +48,8 @@ struct CanvasSurveyPanel: View {
                         validationError = message
                     }
                 )
-            } else {
-                EmptyView()
+            } else if !vm.isComplete {
+                ShieldRenderFailureView(surface: .survey, payload: SDKInstance.shared.surveyOrchestrator.state?.payload)
             }
         }
         .onAppear {

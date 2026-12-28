@@ -230,6 +230,7 @@ final class GamificationSurface: CampaignSurface {
     /// the tap already sent its CEP click (an inline primary CTA's
     /// `cta_primary`), so one tap is one CEP Clicked.
     func openFromEntry(_ payload: CEPTriggerPayload, reportClick: Bool = true) {
+        guard ShieldPoint.pass(.gamification, .callback, payload) else { return }
         guard let campaign = entryCampaign(payload),
               let config = campaign.gamificationConfig
         else {

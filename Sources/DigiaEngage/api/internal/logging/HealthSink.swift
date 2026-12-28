@@ -119,6 +119,13 @@ final class HealthSink: DiagnosticSink, @unchecked Sendable {
         return registered
     }
 
+    /// Whether an event emitted now goes to the pipeline, rather than waiting in memory or nowhere.
+    var isSending: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return registered && report != nil && !killed
+    }
+
     /// How many events this app session has sent. Diagnostic; the cap is
     /// enforced in ``accepts(_:)``.
     var sentCount: Int {

@@ -124,6 +124,7 @@ public struct DigiaSlot<Placeholder: View>: View {
             } else if let payload = inlineController.getCampaign(placementKey) ?? ghost?.payload {
                 let deliveryID = payload.presentationId ?? payload.cepCampaignId
                 slotContent(for: payload, ghost: ghost)
+                    .shieldRenderPoint(.inline, payload)
                     .id(deliveryID)
                     .background(SlotVisibilityReader(visible: $visible))
                     .task(id: "\(deliveryID)-\(visible)") {
@@ -144,6 +145,7 @@ public struct DigiaSlot<Placeholder: View>: View {
         if let carouselConfig = inlineController.getCarouselConfig(placementKey) {
             CarouselStepScope(payload: payload) { gate in
                 InlineCarouselRenderer.makeView(carouselConfig, payload: payload, stepGate: gate)
+                    .shieldRenderPoint(.carousel, payload)
             }
         } else if let bannerConfig = inlineController.getBannerConfig(placementKey) {
             DigiaInlineBannerView(config: bannerConfig, payload: payload)
@@ -159,10 +161,9 @@ public struct DigiaSlot<Placeholder: View>: View {
                 }
             }
         } else {
-            // No renderable config resolved for this slot — clean up. CEP already
-            // saw Impressed + Dismissed at route time (syncTemplate semantics).
-            Color.clear.frame(height: 0)
-                .onAppear { inlineController.dismissCampaign(placementKey) }
+            // No renderable config resolved for this slot: the campaign is closed and
+            // the slot collapses.
+            ShieldRenderFailureView(surface: .inline, payload: payload)
         }
     }
 }

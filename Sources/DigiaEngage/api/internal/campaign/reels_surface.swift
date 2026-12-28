@@ -500,6 +500,7 @@ final class ReelsSurface: ObservableObject, CampaignSurface {
     /// click (O10). Any other is one `Step Clicked` with the first non-navigation step; the first one marked primary also
     /// marks the CEP clicked, once for the showing.
     func onPlayerAction(_ showing: ReelsPlayerShowing, page: Int, request: CampaignCanvasActionRequest) {
+        guard ShieldPoint.pass(.reels, .callback, showing.payload) else { return }
         reportClick(showing.stats, variables: showing.variables, payload: showing.payload, page: page, request: request)
     }
 

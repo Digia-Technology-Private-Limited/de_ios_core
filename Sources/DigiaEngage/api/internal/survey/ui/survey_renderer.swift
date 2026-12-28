@@ -80,6 +80,7 @@ struct SurveyRenderer: View {
         Group {
             if let state = orchestrator.state {
                 SurveySession(state: state, orchestrator: orchestrator)
+                    .shieldRenderPoint(.survey, state.payload)
                     .id(state.token)
                     .environment(\.digiaVariables, state.variableContext)
                     .environment(\.digiaCampaignKey, state.payload.campaignKey)
@@ -181,7 +182,7 @@ private struct SurveySession: View {
             }
             let delayNs = UInt64(max(0, survey.timeDelayMs + RENDER_DELAY_MS)) * 1_000_000
             try? await SurveyClock.sleep(nanoseconds: delayNs)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, ShieldPoint.pass(.survey, .timer, state.payload) else { return }
             visible = true
         }
         .onChange(of: vm.isComplete) { complete in
@@ -202,6 +203,7 @@ private struct SurveySession: View {
     }
 
     private func finish(completed: Bool) {
+        guard ShieldPoint.pass(.survey, .callback, state.payload) else { return }
         if completed {
             SDKInstance.shared.surveyReporter.markSurveyCompleted(response: vm.responsePayload(), answers: vm.answers)
         } else {
@@ -736,8 +738,8 @@ private struct SurveyBody: View {
                 welcomeScreen(welcome)
             } else if let node = vm.currentNode, let block = survey.blockFor(node) {
                 bodyContent(node: node, block: block)
-            } else {
-                EmptyView()
+            } else if !vm.isComplete {
+                ShieldRenderFailureView(surface: .survey, payload: SDKInstance.shared.surveyOrchestrator.state?.payload)
             }
         }
     }
