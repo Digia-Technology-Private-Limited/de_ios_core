@@ -143,7 +143,7 @@ final class YamlWorld {
     /// `seedStorage` values by logical key, written at the next launch.
     var seeds: [String: Any] = [:]
 
-    /// The test seeded `legacy_install`: from then on every launch is a new process for
+    /// The test seeded `legacy_install` or `analytics_database`: from then on every launch is a new process for
     /// storage too (the migrator runs and the analytics queues reopen their files), not only for the SDK's state.
     var restartsStorage = false
 
@@ -352,6 +352,8 @@ final class YamlWorld {
             }
             // What an older SDK left in the standard defaults (`seedStorage legacy_install`) goes with the install.
             Self.removeLegacyInstall()
+            // A database path an `analytics_database: unavailable` test left blocked by a directory.
+            Self.unblockAnalyticsDatabases()
             // Clear persisted SQLite analytics & app-event rows cleanly through
             // their open connections (never unlink the files while open).
             let analyticsQueue = SQLiteAnalyticsQueue(
@@ -389,9 +391,10 @@ final class YamlWorld {
         if clearState && seeds["legacy_install"] != nil {
             UserDefaults(suiteName: SdkHarness.storageSuite)?.removeObject(forKey: "storage.version")
         }
+        let databaseCondition = seeds["analytics_database"] as? String
         applySeeds()
         if restartsStorage {
-            await sdk.restartStorageForTesting()
+            await sdk.restartStorageForTesting { Self.applyAnalyticsDatabase(databaseCondition) }
         }
         ComponentTestHost.enableAccessibilityAutomation()
         GoldenFonts.install()
@@ -630,6 +633,42 @@ final class YamlWorld {
         if let name = (legacy["live_test"] as? [String: Any])?["device_name"] {
             standard.set("\(name)", forKey: "digia_live_testing_device_name")
         }
+    }
+
+    /// The analytics database files: the event queue and the host-app event queue.
+    private static func analyticsDatabasePaths() -> [String] {
+        [AnalyticsDatabaseOpener.fileName, AnalyticsDatabaseOpener.appEventsFileName].compactMap {
+            try? AnalyticsDatabaseOpener.defaultPath(fileName: $0)
+        }
+    }
+
+    private static func unblockAnalyticsDatabases() {
+        for path in analyticsDatabasePaths() {
+            var isDirectory: ObjCBool = false
+            if FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue {
+                try? FileManager.default.removeItem(atPath: path)
+            }
+        }
+    }
+
+    /// `seedStorage analytics_database`, run while the queues are closed: `corrupt` leaves bytes that are not a
+    /// database (no `-wal` or `-shm` beside them), `unavailable` a directory at the path. Nil (a later launch of the
+    /// test) puts back a path that can be opened; the files themselves stay.
+    private static func applyAnalyticsDatabase(_ condition: String?) {
+        let files = FileManager.default
+        for path in analyticsDatabasePaths() {
+            switch condition {
+            case "corrupt":
+                for suffix in ["", "-wal", "-shm", "-journal"] { try? files.removeItem(atPath: path + suffix) }
+                files.createFile(atPath: path, contents: Data(repeating: 0x5A, count: 4096))
+            case "unavailable":
+                for suffix in ["", "-wal", "-shm", "-journal"] { try? files.removeItem(atPath: path + suffix) }
+                try? files.createDirectory(atPath: path, withIntermediateDirectories: true)
+            default:
+                break
+            }
+        }
+        if condition == nil { unblockAnalyticsDatabases() }
     }
 
     /// `resizeHost`: the size of the window the app is drawn in, as a rotation or a split screen changes it, with the

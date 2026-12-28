@@ -180,10 +180,21 @@ let yamlCoreHandlers: [String: YamlHandler] = [
         world.restartsStorage = true
         return
     }
+    if key == "analytics_database" {
+        let value = args["value"] as? String ?? ""
+        guard value == "corrupt" || value == "unavailable" else {
+            throw YamlTestFailure(
+                "seedStorage analytics_database: unknown value \"\(value)\"", expected: "corrupt or unavailable",
+                line: world.step.line)
+        }
+        world.seeds[key] = value
+        world.restartsStorage = true
+        return
+    }
     guard key == "app_opens" || key == "device_id" else {
         throw YamlTestFailure(
             "seedStorage: unknown key \"\(key)\"",
-            expected: "app_opens, device_id, legacy_install, raw",
+            expected: "app_opens, device_id, legacy_install, analytics_database, raw",
             line: world.step.line)
     }
     world.seeds[key] = args["value"] ?? NSNull()
