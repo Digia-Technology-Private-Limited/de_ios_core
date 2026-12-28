@@ -197,6 +197,16 @@ final class YamlWorld {
     /// `assertHostHandled`. Filled only when `recordsHostHandlers`.
     var hostLinks: [String: [String]] = [:]
 
+    /// Every link handed to the OS opener or to a host deep-link / open-URL handler since the first launch, in order:
+    /// what `assertOpenedLinks` reads (`commands.yaml`: where the link went is not checked).
+    var openedLinks: [String] = []
+
+    /// A host deep-link or open-URL handler the driver installed received [link].
+    func recordHostLink(_ kind: String, _ link: String) {
+        hostLinks[kind, default: []].append(link)
+        openedLinks.append(link)
+    }
+
     // MARK: - Boot, relaunch, teardown
 
     /// Boots the real SDK serving [campaigns] through the fake network, with
@@ -395,7 +405,13 @@ final class YamlWorld {
             }
         }
         YamlImageStubLoader.resetRequestLog()
-        ActionPlatform.current = platform.actionPlatform
+        var actions = platform.actionPlatform
+        let osOpen = actions.open
+        actions.open = { [weak self] link in
+            osOpen(link)
+            self?.openedLinks.append(link)
+        }
+        ActionPlatform.current = actions
         guard let client = sdk.networkClient as? URLSessionNetworkClient else {
             throw YamlTestFailure("unexpected network client",
                                   expected: "URLSessionNetworkClient",
@@ -474,8 +490,8 @@ final class YamlWorld {
             customKVLaunchMark = customKVReceived.count
             if recordsHostHandlers {
                 hostLinks = ["deepLink": [], "openURL": []]
-                Digia.setDeepLinkHandler { [weak self] link in self?.hostLinks["deepLink", default: []].append(link) }
-                Digia.setOpenURLHandler { [weak self] link in self?.hostLinks["openURL", default: []].append(link) }
+                Digia.setDeepLinkHandler { [weak self] link in self?.recordHostLink("deepLink", link) }
+                Digia.setOpenURLHandler { [weak self] link in self?.recordHostLink("openURL", link) }
             }
         }
         if isSplashTest && splash.deferInitialize {

@@ -41,7 +41,7 @@ private struct YamlHostHandlerThrew: Error {}
         }
     case "deepLink", "openURL":
         let record: (@MainActor @Sendable (String) throws -> Void)? = switch handler {
-        case "record": { [weak world] link in world?.hostLinks[kind, default: []].append(link) }
+        case "record": { [weak world] link in world?.recordHostLink(kind, link) }
         case "throws": { _ in throw YamlHostHandlerThrew() }
         default: nil
         }

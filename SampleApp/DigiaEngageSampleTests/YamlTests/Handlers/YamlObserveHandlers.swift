@@ -23,14 +23,15 @@ let yamlObserveHandlers: [String: YamlHandler] = [
 
 /// The links the SDK opened since the first launchApp, in order: what went
 /// through the action platform the driver records (CTA links, survey
-/// redirects). Mirrors `assertOpenedLinks` in the Flutter driver.
+/// redirects) and what the host's recording deep-link and open-URL handlers
+/// took. Mirrors `assertOpenedLinks` in the Flutter driver.
 @MainActor private func assertOpenedLinks(_ world: YamlWorld, _ args: [String: Any]) async throws {
     if args.isEmpty {
         throw YamlTestFailure("assertOpenedLinks checks nothing",
                               expected: "contains, notContains or exactly", line: world.step.line)
     }
     await world.settle()
-    let opened = world.platform.opened
+    let opened = world.openedLinks
     var problems: [String] = []
     for want in args["contains"] as? [Any] ?? [] where !opened.contains("\(want)") {
         problems.append("contains: \(want) not opened")
