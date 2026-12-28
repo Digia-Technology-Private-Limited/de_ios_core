@@ -39,6 +39,12 @@ final class AppEventsService {
         await service.queue.peek(maxCount: Int.max).map(\.payload)
     }
 
+    /// Set by the caller of ``track(_:properties:)`` to learn what was queued.
+    var onQueued: ((_ entry: [String: Any], _ occurredAt: Date) -> Void)? {
+        get { service.onQueued }
+        set { service.onQueued = newValue }
+    }
+
     func track(_ eventName: String, properties: [String: Any] = [:]) {
         if let drop = limiter.consume(eventName) {
             reportDrop(drop)
