@@ -305,7 +305,7 @@ extension SDKInstance {
             log.e("setUserAttributes() ignored — called before initialize()")
             return
         }
-        if manager.mergeAttributes(attributes) { syncAttributes(manager) }
+        if manager.mergeAttributes(attributes) { manager.syncAttributes() }
     }
 
     func removeUserAttributes(_ names: [String]) {
@@ -313,18 +313,7 @@ extension SDKInstance {
             log.e("removeUserAttributes() ignored — called before initialize()")
             return
         }
-        guard !names.isEmpty else { return }
-        manager.attributes.remove(names)
-        syncAttributes(manager)
-    }
-
-    private func syncAttributes(_ manager: UserContextManager) {
-        // Open now, so an event sent in the same tick is held.
-        manager.holdForRefresh()
-        Task {
-            defer { manager.releaseUnusedHold() }
-            await manager.refresh()
-        }
+        if manager.removeAttributes(names) { manager.syncAttributes() }
     }
 
     /// Records an event the app performed, such as a purchase.

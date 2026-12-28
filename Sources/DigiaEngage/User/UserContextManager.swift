@@ -139,6 +139,21 @@ final class UserContextManager {
         attributes.set(new)
     }
 
+    /// Drops `names`, imported values included. False when there are none.
+    func removeAttributes(_ names: [String]) -> Bool {
+        attributes.remove(names)
+    }
+
+    /// Sends the changes without making the caller wait.
+    func syncAttributes() {
+        // Open now, so an event sent in the same tick is held.
+        holdForRefresh()
+        Task {
+            defer { releaseUnusedHold() }
+            await refresh()
+        }
+    }
+
     /// Drops the cached data of the previous user at once. Call it before the
     /// identity changes, so no rule reads that data for `userId`.
     func dropPreviousUser(_ userId: String?) {
