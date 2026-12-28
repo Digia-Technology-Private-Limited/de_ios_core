@@ -73,7 +73,9 @@ struct CanvasStoryPage: View {
                     muted: context.muted
                 )
             )
+            // trap-safe: run by a SwiftUI button on the main thread
             .environment(\.canvasStoryClose, CanvasStoryCallback(run: { MainActor.assumeIsolated { context.dismiss() } }))
+            // trap-safe: run by a SwiftUI button on the main thread
             .environment(\.canvasStoryToggleMute, CanvasStoryCallback(run: { MainActor.assumeIsolated { context.toggleMute() } }))
         }
         .opacity(showsOverlays ? 1 : 0)

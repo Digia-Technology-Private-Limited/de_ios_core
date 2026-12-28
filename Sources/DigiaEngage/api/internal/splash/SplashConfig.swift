@@ -36,7 +36,7 @@ struct SplashConfig: Equatable {
             canvas: canvas,
             designWidth: rawWidth.isFinite && rawWidth > 0 ? rawWidth : defaultCampaignCanvasDesignWidth,
             durationMs: SplashDuration.from(container?["durationMs"]),
-            priority: splashJSONInt(campaign["priority"]) ?? Int(defaultPriority),
+            priority: splashJSONInt(campaign["priority"]) ?? Int(defaultPriority),  // trap-safe: a constant
             safeAreaMode: (container?["safeAreaMode"] as? String).flatMap(BottomSafeAreaMode.init(rawValue:)) ?? .none
         )
     }
@@ -45,5 +45,5 @@ struct SplashConfig: Equatable {
 /// A JSON number as an `Int`, else nil. Clamped to ±1e9 first, so a huge value cannot trap.
 func splashJSONInt(_ raw: Any?) -> Int? {
     guard let number = ruleJSONNumber(raw), number.isFinite else { return nil }
-    return Int(max(min(number, 1e9), -1e9))
+    return Int(max(min(number, 1e9), -1e9))  // trap-safe: finite, clamped to +-1e9
 }

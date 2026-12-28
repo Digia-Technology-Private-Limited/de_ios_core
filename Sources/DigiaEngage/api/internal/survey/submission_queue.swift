@@ -44,6 +44,7 @@ final class SubmissionQueue {
         self.networkMonitor = networkMonitor
     }
 
+    // trap-safe: wall clock, far inside the integer range
     private static func nowMs() -> Int64 { Int64(SurveyClock.now().timeIntervalSince1970 * 1000) }
 
     /// Starts following the network and sends what a previous run left.
@@ -181,7 +182,7 @@ final class SubmissionQueue {
         retryTask = Task { @MainActor [weak self] in
             self?.timerStarting = false
             do {
-                try await SurveyClock.sleep(nanoseconds: UInt64(delay) * 1_000_000)
+                try await SurveyClock.sleep(nanoseconds: UInt64(delay) * 1_000_000)  // trap-safe: fixed backoff table
             } catch {
                 return
             }

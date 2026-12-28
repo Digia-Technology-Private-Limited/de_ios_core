@@ -38,7 +38,7 @@ enum DigiaFault {
         if objc { rest.removeLast(5) }
         var count: Int?
         if let hash = rest.lastIndex(of: "#") {
-            count = Int(rest[rest.index(after: hash)...])
+            count = Int(rest[rest.index(after: hash)...])  // trap-safe: failable parse of a string
             rest = String(rest[..<hash])
         }
         var key: String?

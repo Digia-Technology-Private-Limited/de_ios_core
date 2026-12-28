@@ -1414,7 +1414,7 @@ internal struct CanvasRichText: UIViewRepresentable {
             _ textView: UITextView, shouldInteractWith URL: URL, in characterRange: NSRange,
             interaction: UITextItemInteraction
         ) -> Bool {
-            guard URL.scheme == "digia-canvas", let index = Int(URL.lastPathComponent),
+            guard URL.scheme == "digia-canvas", let index = Int(URL.lastPathComponent),  // trap-safe: failable parse of a string
                 spans.indices.contains(index)
             else { return false }
             onSpan?(spans[index])

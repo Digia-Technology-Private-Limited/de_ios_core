@@ -12,7 +12,7 @@ private let log = DigiaLogger()
 /// What the ``DecisionEngine`` reads from the SDK when it decides.
 @MainActor
 private final class EngineFacts: DecisionFacts {
-    private unowned let sdk: SDKInstance
+    private unowned let sdk: SDKInstance  // trap-safe: the only SDKInstance is `static let shared`; it is never released in an app
 
     init(_ sdk: SDKInstance) { self.sdk = sdk }
 
@@ -229,7 +229,7 @@ extension SDKInstance {
     func sessionDidRotate() {
         // Rotation can fire from any thread; the engine lives on the main actor.
         if Thread.isMainThread {
-            MainActor.assumeIsolated { endSession() }
+            MainActor.assumeIsolated { endSession() }  // trap-safe: checked main thread just above
         } else {
             Task { @MainActor [weak self] in self?.endSession() }
         }

@@ -24,7 +24,7 @@ func surfaceOwns(_ other: CEPTriggerPayload?, payload: CEPTriggerPayload) -> Boo
 final class NudgeCampaignSurface: CampaignSurface {
     init(_ sdk: SDKInstance) { self.sdk = sdk }
 
-    private unowned let sdk: SDKInstance
+    private unowned let sdk: SDKInstance  // trap-safe: the only SDKInstance is `static let shared`; it is never released in an app
 
     func start(_ request: CampaignRequest, _ nudgeConfig: NudgeConfig) -> RoutingVerdict {
         // Resolve variable context: dashboard schemas define type + fallback;
@@ -93,7 +93,7 @@ final class NudgeCampaignSurface: CampaignSurface {
 final class SurveySurface: CampaignSurface {
     init(_ sdk: SDKInstance) { self.sdk = sdk }
 
-    private unowned let sdk: SDKInstance
+    private unowned let sdk: SDKInstance  // trap-safe: the only SDKInstance is `static let shared`; it is never released in an app
 
     func start(_ request: CampaignRequest, _ config: SurveyConfigModel) -> RoutingVerdict {
         guard sdk.surveyOrchestrator.start(
@@ -155,7 +155,7 @@ final class SurveySurface: CampaignSurface {
 final class GuideSurface: CampaignSurface {
     init(_ sdk: SDKInstance) { self.sdk = sdk }
 
-    private unowned let sdk: SDKInstance
+    private unowned let sdk: SDKInstance  // trap-safe: the only SDKInstance is `static let shared`; it is never released in an app
 
     func start(_ request: CampaignRequest, _ guideConfig: GuideConfigModel) -> RoutingVerdict {
         let campaign = request.campaign
@@ -265,7 +265,7 @@ final class GuideSurface: CampaignSurface {
 final class PipSurface: CampaignSurface {
     init(_ sdk: SDKInstance) { self.sdk = sdk }
 
-    private unowned let sdk: SDKInstance
+    private unowned let sdk: SDKInstance  // trap-safe: the only SDKInstance is `static let shared`; it is never released in an app
 
     func start(_ request: CampaignRequest) -> RoutingVerdict {
         let campaign = request.campaign
@@ -351,7 +351,7 @@ final class PipSurface: CampaignSurface {
 final class FloaterStorySurface: CampaignSurface {
     init(_ sdk: SDKInstance) { self.sdk = sdk }
 
-    private unowned let sdk: SDKInstance
+    private unowned let sdk: SDKInstance  // trap-safe: the only SDKInstance is `static let shared`; it is never released in an app
 
     func start(_ request: CampaignRequest) -> RoutingVerdict {
         let campaign = request.campaign
@@ -418,7 +418,7 @@ final class FloaterStorySurface: CampaignSurface {
 final class InlineSurface: CampaignSurface {
     init(_ sdk: SDKInstance) { self.sdk = sdk }
 
-    private unowned let sdk: SDKInstance
+    private unowned let sdk: SDKInstance  // trap-safe: the only SDKInstance is `static let shared`; it is never released in an app
 
     func startCarousel(_ request: CampaignRequest, _ config: InlineCarouselConfig) -> RoutingVerdict {
         sdk.inlineController.setCarouselConfig(config.slotKey, config: config)

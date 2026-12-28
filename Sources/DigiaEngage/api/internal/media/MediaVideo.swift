@@ -616,8 +616,8 @@ final class MediaVisibilityProbeView: UIView {
         while let view = ancestor {
             if let scrollView = view as? UIScrollView {
                 scrollObservations.append(scrollView.observe(\.contentOffset, options: [.new]) { [weak self] _, _ in
-                    // UIKit scrolls on the main thread.
-                    MainActor.assumeIsolated { self?.update() }
+                    // The host may move its own scroll view off the main thread; this must not trap.
+                    Digia.onMain { self?.update() }
                 })
             }
             ancestor = view.superview

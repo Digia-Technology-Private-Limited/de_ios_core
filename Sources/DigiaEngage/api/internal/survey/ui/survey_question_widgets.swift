@@ -196,7 +196,7 @@ private struct StarRatingQuestion: View {
     let onAnswer: (SurveyAnswer) -> Void
 
     var body: some View {
-        let selected = Int(answer?.values.first ?? "") ?? 0
+        let selected = Int(answer?.values.first ?? "") ?? 0  // trap-safe: failable parse of a string
         flowLayout(spacing: 10) {
             ForEach(1...range, id: \.self) { i in
                 let isOn = i <= selected
@@ -245,7 +245,7 @@ private struct NpsQuestion: View {
 
     var body: some View {
         let style = self.style ?? .default
-        let selected = Int(answer?.values.first ?? "")
+        let selected = Int(answer?.values.first ?? "")  // trap-safe: failable parse of a string
         let sel = style.selectedTile
         let baseRadius: CGFloat = style.isCircle ? 999 : CGFloat(style.borderRadius)
         let selRadius: CGFloat = sel.isCircle ? 999 : CGFloat(sel.borderRadius)
@@ -333,7 +333,7 @@ private struct NpsFaceQuestion: View {
         let labelColor = Color(hex: style.textStyle.colorHex) ?? SurveyTokens.textPrimary
         let labelSize = style.textStyle.resolveFontSize(default: 13)
         let labelWeight = style.textStyle.resolveWeight()
-        let selected = Int(answer?.values.first ?? "")
+        let selected = Int(answer?.values.first ?? "")  // trap-safe: failable parse of a string
         HStack(alignment: .top, spacing: 10) {
             ForEach(Array(faces.enumerated()), id: \.offset) { index, face in
                 let value = index + 1
@@ -944,9 +944,9 @@ private func validateDate(_ input: String) -> InputValidation {
         let yr = Range(match.range(at: 1), in: input),
         let mr = Range(match.range(at: 2), in: input),
         let dr = Range(match.range(at: 3), in: input),
-        let year = Int(input[yr]),
-        let month = Int(input[mr]),
-        let day = Int(input[dr])
+        let year = Int(input[yr]),  // trap-safe: failable parse of a string
+        let month = Int(input[mr]),  // trap-safe: failable parse of a string
+        let day = Int(input[dr])  // trap-safe: failable parse of a string
     else {
         return InputValidation(error: "Use format YYYY-MM-DD")
     }

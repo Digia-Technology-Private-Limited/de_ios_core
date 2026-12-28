@@ -52,6 +52,7 @@ enum CrashShield {
             surface: surface, isRender: source == .render)
         if !attribution.targets.isEmpty {
             DispatchQueue.main.async {
+                // trap-safe: on DispatchQueue.main
                 MainActor.assumeIsolated { sdk.dismissCampaignsForFailure(attribution.targets) }
             }
         }

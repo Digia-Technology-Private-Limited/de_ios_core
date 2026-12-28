@@ -594,7 +594,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
                     timer.invalidate()
                     return
                 }
-                MainActor.assumeIsolated { self.syncFloatersObscured() }
+                MainActor.assumeIsolated { self.syncFloatersObscured() }  // trap-safe: a timer scheduled from the main actor
             }
         } else if !pipShowing, let poll = hostCoverPoll {
             poll.invalidate()
@@ -883,6 +883,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         services?.appEventsService?.applyPolicy(config.appEvents)
         // Server-driven media caps. The image cache mutates in place; the Lottie session is
         // rebuilt only when its cap changed (a no-op on the defaults path).
+        // trap-safe: parsed with min 1, max Int32.max
         DigiaImagePipeline.imageCache.config.maxDiskSize = UInt(config.imageDiskCacheBytes)
         setLottieDiskCacheBytes(config.lottieDiskCacheBytes)
         GameDeviceTier.applyConfig(config.deviceTier)
@@ -1581,8 +1582,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
                 devicePlatform: .ios,
                 source: source,
                 screenshotSizePx: CaptureSize(
-                    width: Int((window.bounds.width * window.screen.scale).rounded()),
-                    height: Int((window.bounds.height * window.screen.scale).rounded())
+                    width: DigiaSafe.int((window.bounds.width * window.screen.scale).rounded()) ?? 0,
+                    height: DigiaSafe.int((window.bounds.height * window.screen.scale).rounded()) ?? 0
                 ),
                 appVersion: appInfo["CFBundleShortVersionString"] as? String ?? "",
                 appBuildNumber: appInfo["CFBundleVersion"] as? String ?? "",
@@ -1655,8 +1656,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             devicePlatform: .ios,
             source: source,
             screenshotSizePx: CaptureSize(
-                width: Int((window.bounds.width * window.screen.scale).rounded()),
-                height: Int((window.bounds.height * window.screen.scale).rounded())
+                width: DigiaSafe.int((window.bounds.width * window.screen.scale).rounded()) ?? 0,
+                height: DigiaSafe.int((window.bounds.height * window.screen.scale).rounded()) ?? 0
             ),
             appVersion: appInfo["CFBundleShortVersionString"] as? String ?? "",
             appBuildNumber: appInfo["CFBundleVersion"] as? String ?? "",
@@ -2014,21 +2015,31 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         // `Digia.attach(to:)`: the app may have replaced its root since; put the host back before drawing.
         DigiaHostAttachment.ensure()
         let router = CampaignRouter(
+            // trap-safe: the only SDKInstance is `static let shared`; it is never released in an app
             occupants: { [unowned self] in surfaceOccupants() },
+            // trap-safe: the only SDKInstance is `static let shared`; it is never released in an app
             supersede: { [unowned self] occupant, incoming, request in
                 settleSuperseded(
                     occupant, by: incoming, campaignKey: request.campaign.campaignKey,
                     isLiveTest: request.driver.kind == .liveTest)
             },
+            // trap-safe: the only SDKInstance is `static let shared`; it is never released in an app
             start: { [unowned self] in startCampaign($0) },
+            // trap-safe: the only SDKInstance is `static let shared`; it is never released in an app
             currentScreen: { [unowned self] in _currentScreen },
+            // trap-safe: the only SDKInstance is `static let shared`; it is never released in an app
             capReason: { [unowned self] in
                 services?.frequencyManager.blockReason(campaignKey: $0.campaignKey, policy: $0.frequency)
             },
+            // trap-safe: the only SDKInstance is `static let shared`; it is never released in an app
             campaignsSuppressed: { [unowned self] in campaignsSuppressed },
+            // trap-safe: the only SDKInstance is `static let shared`; it is never released in an app
             campaignId: { [unowned self] in campaignStore.find($0)?.id },
+            // trap-safe: the only SDKInstance is `static let shared`; it is never released in an app
             reportMissing: { [unowned self] in reportMissingCampaignVariables($0.campaign, payload: $0.payload) },
+            // trap-safe: the only SDKInstance is `static let shared`; it is never released in an app
             configCheck: { [unowned self] in checkGuideCanvasContent($0) },
+            // trap-safe: the only SDKInstance is `static let shared`; it is never released in an app
             hostUnavailable: { [unowned self] in hostUnavailable($0) }
         )
         logVerbose("routeByCampaignKey key='\(campaign.campaignKey)' type='\(campaign.campaignType)'")

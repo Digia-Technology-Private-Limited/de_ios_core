@@ -842,8 +842,8 @@ enum FloaterIconGlyph {
         FloaterIconGlyph.parsedPathCache[self] ?? Path()
     }
 
-    // trap-safe: one entry per enum case — unique keys by construction.
     private static let parsedPathCache: [FloaterIconGlyph: Path] = Dictionary(
+        // trap-safe: one entry per enum case, unique keys by construction.
         uniqueKeysWithValues: [
             FloaterIconGlyph.close, .fullscreen, .fullscreenExit, .volumeUp, .volumeOff, .play,
             .pause,

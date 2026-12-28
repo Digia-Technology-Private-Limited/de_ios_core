@@ -195,8 +195,9 @@ final class StoryViewerSession: ObservableObject {
             isCompleted = true
             settleForeground(now: now)
             reporter.onCompleted(
+                // trap-safe: time since a date this process made
                 total: stories.count, timeToCompleteMs: Int64((now - openedAt) * 1_000),
-                engagedMs: Int64(engagedSeconds * 1_000))
+                engagedMs: Int64(engagedSeconds * 1_000))  // trap-safe: time since a date this process made
         }
         if restartOnCompleted { loopToFirstPage() } else { dismiss() }
     }
@@ -230,6 +231,7 @@ final class StoryViewerSession: ObservableObject {
         guard !isCompleted, !dismissalReported else { return }
         dismissalReported = true
         settleForeground(now: now)
+        // trap-safe: time since a date this process made
         reporter.onDismissed(index: currentIndex, watchMs: Int64(pageSeconds * 1_000))
     }
 

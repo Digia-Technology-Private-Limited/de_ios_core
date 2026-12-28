@@ -358,7 +358,7 @@ private struct GuideStepOverlay: View {
         .task(id: imageURL) {
             guard imageURL != nil else { return }
             prefetchAnchorlessImage(nextImageURL)
-            try? await Task.sleep(nanoseconds: UInt64(anchorlessImageLoadTimeout * 1_000_000_000))
+            try? await Task.sleep(nanoseconds: UInt64(anchorlessImageLoadTimeout * 1_000_000_000))  // trap-safe: a constant
             guard !Task.isCancelled, !imageLoaded else { return }
             reportImageFailure()
         }

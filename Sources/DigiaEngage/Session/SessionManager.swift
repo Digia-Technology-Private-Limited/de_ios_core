@@ -11,6 +11,7 @@ final class SessionManager: @unchecked Sendable {
     /// reads the in-memory time, so only a cross-launch resume sees the lag.
     private static let persistIntervalMs: Int64 = 10_000
     /// The wall clock, in milliseconds since the epoch.
+    // trap-safe: wall clock, far inside the integer range
     static let systemClock: @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
 
     private let storage: LocalStorage
@@ -42,7 +43,7 @@ final class SessionManager: @unchecked Sendable {
         let now = clock()
         let savedSessionId = storage.string(forKey: Self.keySessionId)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let savedLastActivityStr = storage.string(forKey: Self.keyLastActivityMs)
-        let savedLastActivity = savedLastActivityStr.flatMap { Int64($0) }
+        let savedLastActivity = savedLastActivityStr.flatMap { Int64($0) }  // trap-safe: failable parse of a string
 
         if let savedSessionId, !savedSessionId.isEmpty,
            let savedLastActivity, savedLastActivity >= 0,

@@ -513,7 +513,7 @@ final class AnalyticsService {
         retryIsForTransport = forTransport
         retryAttempt = attempt
         let delayMs = retryDelayMs(attempt)
-        let delayNs = UInt64(delayMs) * 1_000_000
+        let delayNs = UInt64(delayMs) * 1_000_000  // trap-safe: fixed backoff constants, capped
         retryTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: delayNs)
             guard !Task.isCancelled, let self, !self.isCleared else { return }
@@ -543,7 +543,7 @@ final class AnalyticsService {
     private func applyJitter(_ delayMs: Int) -> Int {
         let range = Double(delayMs) * Self.jitterFraction
         let jitter = Double.random(in: -range...range)
-        return max(0, Int(Double(delayMs) + jitter))
+        return max(0, Int(Double(delayMs) + jitter))  // trap-safe: backoff constant plus bounded jitter
     }
 
     private func isoString(_ date: Date) -> String {

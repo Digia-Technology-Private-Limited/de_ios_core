@@ -50,6 +50,7 @@ struct CanvasCarouselRailRenderer: View {
                 initialStop = 0
                 return
             }
+            // trap-safe: a looping strip has a finite viewportFraction in 0.1...1
             let trailing = Int(min(max((1 / viewportFraction).rounded(.up), 1), 11)) + 1
             drawn = CarouselRailStops(
                 width: rail.width,
@@ -374,6 +375,7 @@ struct CanvasCarouselRailRenderer: View {
         }
         if let sleep = InlineCarouselRenderer.autoPlaySleepForTesting {
             guard autoPlayTask == nil else { return }
+            // trap-safe: test seam only; an app never sets it
             let intervalNs = UInt64(max(0.001, autoPlayInterval) * 1_000_000_000)
             autoPlayTask = Task { @MainActor in
                 while !Task.isCancelled {

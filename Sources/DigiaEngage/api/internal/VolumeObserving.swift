@@ -52,7 +52,7 @@ final class AmbientSessionActivation {
         self.activate = activate
         attempt()
         token = center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.attempt() }
+            MainActor.assumeIsolated { self?.attempt() }  // trap-safe: observer on queue .main
         }
     }
 

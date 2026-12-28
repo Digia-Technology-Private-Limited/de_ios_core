@@ -535,4 +535,4 @@ struct ReelsPlayerHost {
 }
 
 /// Milliseconds on the monotonic clock the visit's watch time and `time_to_complete_ms` are measured with.
-func reelsUptimeMs() -> Int64 { Int64(MonotonicClock.nowMs()) }
+func reelsUptimeMs() -> Int64 { Int64(MonotonicClock.nowMs()) }  // trap-safe: monotonic clock

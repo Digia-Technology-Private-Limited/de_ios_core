@@ -518,8 +518,9 @@ public enum Digia {
     /// otherwise queued behind earlier calls, in call order.
     nonisolated static func onMain(_ work: @escaping @MainActor @Sendable () -> Void) {
         if Thread.isMainThread {
-            MainActor.assumeIsolated { work() }
+            MainActor.assumeIsolated { work() }  // trap-safe: checked main thread, or on DispatchQueue.main
         } else {
+            // trap-safe: checked main thread, or on DispatchQueue.main
             DispatchQueue.main.async { MainActor.assumeIsolated { work() } }
         }
     }

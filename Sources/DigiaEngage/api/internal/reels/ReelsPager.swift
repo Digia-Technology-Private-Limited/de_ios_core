@@ -348,6 +348,7 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
     private var pinnedHeight: CGFloat { max(pinnedSize.height, 1) }
 
     private func page(atOffset offset: CGFloat) -> Int {
+        // trap-safe: scroll offset over a height of at least 1: UIKit geometry
         min(max(Int((offset / pinnedHeight).rounded()), 0), max(model.reels.count - 1, 0))
     }
 
@@ -362,6 +363,7 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
         guard height > 0, count > 0 else { return current }
         let position = offset / height
         if abs(position - CGFloat(current)) < 0.5 + anchorBand { return current }
+        // trap-safe: scroll offset over a height of at least 1: UIKit geometry
         return min(max(Int(position.rounded()), 0), count - 1)
     }
 

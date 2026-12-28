@@ -234,6 +234,7 @@ private func parseWait(_ json: Any?) throws -> RuleWait {
     }
     // A delay past any real session keeps its meaning (the wait never ends) and
     // cannot trap `Int(_:)` or overflow the end-time sum in `Waits`.
+    // trap-safe: guarded finite and >= 1, capped at 1e15
     return RuleWait(ms: Int(min(ms, maxDelayMs)), cancels: try any.map(parseCancel))
 }
 

@@ -577,9 +577,9 @@ private struct CanvasSurveyDateDialogPresenter: UIViewControllerRepresentable {
 private func parseIsoDate(_ input: String) -> Date? {
     let parts = input.split(separator: "-")
     guard parts.count == 3,
-          let year = Int(parts[0]),
-          let month = Int(parts[1]),
-          let day = Int(parts[2])
+          let year = Int(parts[0]),  // trap-safe: failable parse of a string
+          let month = Int(parts[1]),  // trap-safe: failable parse of a string
+          let day = Int(parts[2])  // trap-safe: failable parse of a string
     else { return nil }
     var components = DateComponents()
     components.calendar = Calendar(identifier: .gregorian)

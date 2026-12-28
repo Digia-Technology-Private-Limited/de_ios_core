@@ -22,7 +22,7 @@ enum GameSettle {
 final class GameSurface {
     init(_ sdk: SDKInstance) { self.sdk = sdk }
 
-    private unowned let sdk: SDKInstance
+    private unowned let sdk: SDKInstance  // trap-safe: the only SDKInstance is `static let shared`; it is never released in an app
 
     /// Opens the game for `campaign` with the chance `chanceId`, settling by
     /// `settle`. Every former open path (direct, entry tap, rewards chance)
@@ -727,6 +727,7 @@ final class GameSurface {
                         op: "state",
                         code: error.rewardsCode,
                         status: error.rewardsStatus,
+                        // trap-safe: time since a date this process made
                         durationMs: Int(Date().timeIntervalSince(start) * 1000)),
                     payload: payload)
             }

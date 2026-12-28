@@ -70,7 +70,7 @@ final class SplashWindow {
     func fadeOut(completion: @escaping () -> Void) {
         guard let window else { completion(); return }
         UIView.animate(withDuration: 0.2, animations: { window.alpha = 0 }) { [weak self] _ in
-            MainActor.assumeIsolated {
+            MainActor.assumeIsolated {  // trap-safe: UIView completion runs on the main thread
                 self?.detach()
                 completion()
             }

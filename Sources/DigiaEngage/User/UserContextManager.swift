@@ -440,9 +440,9 @@ final class UserContextManager {
     static func expirySeconds(_ raw: Any?) -> Int64 {
         let limit = 3_153_600_000.0  // 100 years
         guard let seconds = ruleJSONNumber(raw), seconds.isFinite, abs(seconds) <= limit else {
-            return Int64(defaultExpirySeconds)
+            return Int64(defaultExpirySeconds)  // trap-safe: a constant
         }
-        return Int64(seconds)
+        return Int64(seconds)  // trap-safe: guarded finite and within 100 years above
     }
 
     /// True when `body` is non-empty and not JSON. A scalar or an array is valid JSON.

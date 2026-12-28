@@ -82,6 +82,7 @@ func canvasStoryItem(_ page: CampaignCanvasStoryPage) -> StoryItemConfig {
         // Audit P0-07: total — parse clamps to ClientLimits, and the sink
         // clamps again so a hand-built page can never trap Int()/Int64().
         duration: DigiaSafe.clampedInt(
+            // trap-safe: bounds are constants; the value goes through DigiaSafe
             max(page.duration, 0) * 1000, 0, Int(ClientLimits.storyDurationMs), fallback: 5000),
         thumbnailPlayback: StoryThumbnailPlaybackConfig(
             startTimeMs: DigiaSafe.int64(
@@ -229,7 +230,7 @@ struct CanvasCarouselRenderer: View {
         guard case .carousel(_, _, let viewportFraction, _, _, _, _, _, _, _, _, _, _, _, _, _, _) = widget,
               viewportFraction > 0, viewportFraction.isFinite else { return 1 }
         let peeking = ((1 - viewportFraction) / (2 * viewportFraction)).rounded(.up)
-        return Int(min(max(peeking, 0), 8)) + 1
+        return Int(min(max(peeking, 0), 8)) + 1  // trap-safe: fraction is finite and above 0; result clamped to 0...8
     }
 
     private func realIndex(_ displayIndex: Int, slideCount: Int, loopEnabled: Bool) -> Int {
@@ -550,7 +551,7 @@ struct CanvasCarouselRenderer: View {
         let interval = max(autoPlayInterval, Double(ClientLimits.carouselTimerFloorMs) / 1000)
         if let sleep = InlineCarouselRenderer.autoPlaySleepForTesting {
             guard autoPlayTask == nil else { return }
-            let intervalNs = UInt64(interval * 1_000_000_000)
+            let intervalNs = UInt64(interval * 1_000_000_000)  // trap-safe: test seam only; an app never sets it
             autoPlayTask = Task { @MainActor in
                 while !Task.isCancelled {
                     do { try await sleep(intervalNs) } catch { return }
@@ -628,7 +629,7 @@ internal func carouselRestingPage(
     // would trap a bare `Int()` past 2^63.
     let rawPage = (offset / stride).rounded()
     let clampedPage = rawPage.isFinite ? min(max(rawPage, 0), CGFloat(pageCount - 1)) : 0
-    let page = Int(clampedPage)
+    let page = Int(clampedPage)  // trap-safe: clamped to 0...pageCount-1, NaN filtered
     return (min(max(page, 0), pageCount - 1), abs(offset - CGFloat(page) * stride) < 1)
 }
 
@@ -790,6 +791,7 @@ struct CanvasStoryRailRenderer: View {
                         cardSpacing: cardSpacing * scale,
                         overlayOpen: openIndex != nil,
                         // A canvas story has no story default: a card waits its page's own time.
+                        // trap-safe: duration is clamped to storyDurationSeconds by the parser
                         fallbackDurationMs: { [pages] index in Int(max(pages[index].duration, 0) * 1000) },
                         playVideos: pages.first?.playVideoCards ?? true
                     ) { index, handover in
@@ -938,11 +940,12 @@ struct CanvasStoryReporter: StoryViewerReporter {
     func onCompleted(total: Int, timeToCompleteMs: Int64, engagedMs: Int64) {
         report(.storyCompleted(
             total: total,
+            // trap-safe: Int64 to 64-bit Int
             timing: StoryCompletionTiming(timeToCompleteMs: Int(timeToCompleteMs), engagedMs: Int(engagedMs))))
     }
 
     func onDismissed(index: Int, watchMs: Int64) {
-        report(.storyPageDismissed(index: index, total: total, watchMs: Int(watchMs)))
+        report(.storyPageDismissed(index: index, total: total, watchMs: Int(watchMs)))  // trap-safe: Int64 to 64-bit Int
     }
 }
 

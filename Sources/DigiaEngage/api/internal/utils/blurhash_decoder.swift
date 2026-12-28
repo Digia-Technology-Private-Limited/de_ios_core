@@ -106,9 +106,9 @@ enum BlurHashDecoder {
                     }
                 }
                 let offset = y * bytesPerRow + x * 3
-                pixels[offset] = UInt8(linearToSrgb(r))
-                pixels[offset + 1] = UInt8(linearToSrgb(g))
-                pixels[offset + 2] = UInt8(linearToSrgb(b))
+                pixels[offset] = UInt8(linearToSrgb(r))  // trap-safe: linearToSrgb returns 0...255
+                pixels[offset + 1] = UInt8(linearToSrgb(g))  // trap-safe: linearToSrgb returns 0...255
+                pixels[offset + 2] = UInt8(linearToSrgb(b))  // trap-safe: linearToSrgb returns 0...255
             }
         }
 
@@ -142,6 +142,6 @@ enum BlurHashDecoder {
     private static func linearToSrgb(_ value: Float) -> Int {
         let v = min(max(value, 0), 1)
         let s = v <= 0.0031308 ? v * 12.92 : 1.055 * pow(v, 1 / 2.4) - 0.055
-        return Int(s * 255 + 0.5)
+        return Int(s * 255 + 0.5)  // trap-safe: input clamped to 0...1, and the hash gives finite values
     }
 }

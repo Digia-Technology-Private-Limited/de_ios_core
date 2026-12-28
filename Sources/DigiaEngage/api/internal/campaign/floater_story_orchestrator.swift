@@ -85,7 +85,7 @@ final class FloaterStoryOrchestrator: ObservableObject {
     /// `true` when the last start failed only because a floater already shows.
     private(set) var lastStartFailedBusy = false
 
-    var now: () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
+    var now: () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }  // trap-safe: wall clock, far inside the integer range
 
     private let onDismissed: (ActiveFloaterStoryState, FloaterDismissReason, FloaterMetrics, Bool) -> Void
     private let onCompleted: (ActiveFloaterStoryState) -> Void
@@ -378,7 +378,7 @@ final class FloaterStoryOrchestrator: ObservableObject {
             self?.artReady(token: token)
         }
         artTimeoutTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(Self.artWait * 1_000_000_000))
+            try? await Task.sleep(nanoseconds: UInt64(Self.artWait * 1_000_000_000))  // trap-safe: a constant
             guard !Task.isCancelled else { return }
             self?.artReady(token: token)
         }

@@ -32,7 +32,7 @@ final class AppOpensCounter {
         // A stored value of another type is left alone: restarting from 0
         // would show a first-open campaign again. `integer(forKey:)` reads
         // text that is not a number as 0, so the text form is checked first.
-        if let text = storage.string(forKey: Self.storageKey), Int(text) == nil {
+        if let text = storage.string(forKey: Self.storageKey), Int(text) == nil {  // trap-safe: failable parse of a string
             log.e("App opens count unreadable — app_opens conditions will fail")
             return
         }

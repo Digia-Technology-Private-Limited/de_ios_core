@@ -217,7 +217,7 @@ enum CrashRecordStore {
     static func write(_ failure: ShieldFailure, to directory: URL? = nil) -> URL? {
         guard let dir = directory ?? recordsDirectory() else { return nil }
         var record = CrashRecord(
-            ts: Int64(Date().timeIntervalSince1970 * 1000),
+            ts: Int64(Date().timeIntervalSince1970 * 1000),  // trap-safe: wall clock, far inside the integer range
             exceptionType: String(failure.errorName.prefix(maxErrorNameLength)),
             sdkFrames: failure.sdkFrames.prefix(ShieldFrames.maxFrames).map {
                 String($0.prefix(maxFrameLength))
@@ -266,7 +266,7 @@ enum CrashRecordStore {
     }
 
     private static func fileName() -> String {
-        let ms = Int64(Date().timeIntervalSince1970 * 1000)
+        let ms = Int64(Date().timeIntervalSince1970 * 1000)  // trap-safe: wall clock, far inside the integer range
         return "\(ms)-\(UUID().uuidString.prefix(8)).json"
     }
 

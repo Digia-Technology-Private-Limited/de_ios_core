@@ -61,7 +61,7 @@ struct GameSkinLimits: Equatable, Sendable {
         guard value.isFinite, value == floor(value),
               value >= Double(min), value <= Double(max)
         else { return nil }
-        return Int(value)
+        return Int(value)  // trap-safe: range-checked against small constants above
     }
 }
 
@@ -252,7 +252,7 @@ struct GameMeasurementThresholds: Equatable, Sendable {
         guard value.isFinite, value == floor(value),
             value >= Double(minLowRamDeviceMb), value <= Double(maxLowRamDeviceMb)
         else { return nil }
-        return .some(Int(value))
+        return .some(Int(value))  // trap-safe: range-checked against small constants above
     }
 }
 

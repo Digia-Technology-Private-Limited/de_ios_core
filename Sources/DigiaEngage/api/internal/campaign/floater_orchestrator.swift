@@ -523,7 +523,7 @@ final class FloaterOrchestrator: ObservableObject {
         endTimeObserverToken = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated {
+            MainActor.assumeIsolated {  // trap-safe: observer on queue .main
                 self?.onVideoEnded(token: token)
             }
         }

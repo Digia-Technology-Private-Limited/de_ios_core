@@ -615,7 +615,7 @@ enum CanvasSurveyConfigParser {
     }
 
     private static func backdropHex(opacity: Double) -> String {
-        let alpha = Int(round(max(0, min(1, opacity)) * 255))
+        let alpha = Int(round(max(0, min(1, opacity)) * 255))  // trap-safe: clamped to 0...1; min(1, NaN) is 1
         return String(format: "#%02X000000", alpha)
     }
 

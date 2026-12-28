@@ -156,7 +156,7 @@ private final class SplashFetch: NSObject, URLSessionDataDelegate, @unchecked Se
             return
         }
         // -1 when the length is unknown: then the stream is cut at the cap instead.
-        if http.expectedContentLength > Int64(cap) {
+        if http.expectedContentLength > Int64(cap) {  // trap-safe: integer widening, cannot overflow
             failure = .tooBig
             completionHandler(.cancel)
             return

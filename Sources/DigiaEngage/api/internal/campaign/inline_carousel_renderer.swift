@@ -49,7 +49,7 @@ private struct InlineCarouselView: View {
         let fraction = config.viewportFraction
         guard fraction.isFinite, fraction > 0 else { return 1 }
         let peeking = ((1 - fraction) / (2 * fraction)).rounded(.up)
-        return Int(min(max(peeking, 0), 8)) + 1
+        return Int(min(max(peeking, 0), 8)) + 1  // trap-safe: fraction is finite and above 0; result clamped to 0...8
     }
     private var pageCount: Int { loopEnabled ? items.count + 2 * loopClones : items.count }
     /// Maps a display index (over `pageCount`) to a real index into `items`. The
@@ -221,7 +221,7 @@ private struct InlineCarouselView: View {
         let interval = max(TimeInterval(config.autoPlayInterval) / 1000, floor)
         let transitionDuration = TimeInterval(config.animationDuration) / 1000
         autoPlayTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { _ in
-            MainActor.assumeIsolated {
+            MainActor.assumeIsolated {  // trap-safe: a timer scheduled from the view's main actor
                 guard ShieldPoint.pass(.carousel, .timer, payload) else { return }
                 autoAdvanced = true
                 let next = (scrollPosition ?? 0) + 1

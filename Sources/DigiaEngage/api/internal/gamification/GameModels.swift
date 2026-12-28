@@ -241,6 +241,6 @@ final class GameOpenTiming {
     var msElapsed: Int64 { GameOpenTiming.ms(since: intentAt) }
 
     static func ms(since intentAt: TimeInterval) -> Int64 {
-        Int64(max(0, (MonotonicClock.nowSeconds() - intentAt) * 1000))
+        Int64(max(0, (MonotonicClock.nowSeconds() - intentAt) * 1000))  // trap-safe: monotonic clock difference
     }
 }

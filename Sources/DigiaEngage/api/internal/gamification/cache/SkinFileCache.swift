@@ -295,6 +295,7 @@ struct SkinFileCache: Sendable {
                   let values = try? url.resourceValues(forKeys: keys),
                   values.isRegularFile == true
             else { continue }
+            // trap-safe: integer widening, cannot overflow
             files.append((url, Int64(values.fileSize ?? 0), values.contentModificationDate ?? .distantPast))
         }
         var total = files.reduce(Int64(0)) { $0 + $1.size }

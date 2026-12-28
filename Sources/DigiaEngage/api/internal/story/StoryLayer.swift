@@ -238,7 +238,7 @@ private final class StoryLayerHostingController<Content: View>: UIHostingControl
                 timer.invalidate()
                 return
             }
-            MainActor.assumeIsolated { self.pollHostCover() }
+            MainActor.assumeIsolated { self.pollHostCover() }  // trap-safe: a timer scheduled from the main actor
         }
     }
 

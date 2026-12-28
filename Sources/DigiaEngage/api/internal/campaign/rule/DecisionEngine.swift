@@ -505,6 +505,7 @@ final class DecisionEngine {
     private func formatPriority(_ value: Double?) -> String {
         guard let value else { return "?" }
         // `Int(_:)` traps outside the Int range, and priority is any finite server number.
+        // trap-safe: guarded whole and below 1e15
         return value == value.rounded() && abs(value) < 1e15 ? String(Int(value)) : String(value)
     }
 }

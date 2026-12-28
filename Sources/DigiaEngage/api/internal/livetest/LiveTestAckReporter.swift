@@ -101,7 +101,7 @@ final class LiveTestAckReporter {
             for attempt in 0...pauses.count {
                 if attempt > 0 {
                     try? await Task.sleep(
-                        nanoseconds: UInt64(max(pauses[attempt - 1], 0) * 1_000_000_000))
+                        nanoseconds: UInt64(max(pauses[attempt - 1], 0) * 1_000_000_000))  // trap-safe: fixed retry pauses
                 }
                 let isLastAttempt = attempt == pauses.count
                 do {

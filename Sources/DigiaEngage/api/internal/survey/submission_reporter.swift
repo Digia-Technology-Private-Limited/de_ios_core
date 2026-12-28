@@ -97,7 +97,7 @@ final class SubmissionReporter: @unchecked Sendable {
         }
 
         var computed: [String: Any] = [
-            "durationMs": Int(now.timeIntervalSince(startedAt) * 1000),
+            "durationMs": Int(now.timeIntervalSince(startedAt) * 1000),  // trap-safe: time since a date this process made
         ]
         if let bucket = npsBucket(survey: survey, answers: answers) {
             computed["npsBucket"] = bucket
@@ -114,6 +114,7 @@ final class SubmissionReporter: @unchecked Sendable {
 
         var body: [String: Any] = [
             "campaignId": campaignId,
+            // trap-safe: wall clock, far inside the integer range
             "submissionKey": "attempt-\(Int(now.timeIntervalSince1970 * 1000))",
             "submissionType": "survey",
             "payload": payload,

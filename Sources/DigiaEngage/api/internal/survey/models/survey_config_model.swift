@@ -547,7 +547,7 @@ struct BottomSheetProps: Equatable {
 }
 
 private func surveyBackdropHex(opacity: Double) -> String {
-    let alpha = Int(round(max(0, min(1, opacity)) * 255))
+    let alpha = Int(round(max(0, min(1, opacity)) * 255))  // trap-safe: clamped to 0...1; min(1, NaN) is 1
     return String(format: "#%02X000000", alpha)
 }
 
@@ -842,7 +842,7 @@ enum SurveyParse {
         // Audit P0-03: Int() traps on finite-but-huge doubles (1e30, 20-digit
         // integers arrive as .double); Int(exactly:) returns nil instead.
         case .double(let d): return DigiaSafe.int(d)
-        case .string(let s): return Int(s)
+        case .string(let s): return Int(s)  // trap-safe: failable parse of a string
         default: return nil
         }
     }

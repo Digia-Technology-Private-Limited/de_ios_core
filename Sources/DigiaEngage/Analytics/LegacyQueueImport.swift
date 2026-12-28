@@ -132,7 +132,7 @@ struct LegacyQueueImport {
                 eventId: eventId,
                 payloadJSON: payloadJSON,
                 createdAtMs: createdAtMs,
-                attempts: Int64((item["attempts"] as? NSNumber)?.intValue ?? 0)
+                attempts: Int64((item["attempts"] as? NSNumber)?.intValue ?? 0)  // trap-safe: NSNumber.intValue widened
             ))
         }
         return rows.isEmpty ? .unreadable("has no valid entries") : .rows(rows)

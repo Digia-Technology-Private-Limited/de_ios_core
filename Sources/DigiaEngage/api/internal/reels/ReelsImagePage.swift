@@ -43,7 +43,7 @@ struct ReelsImagePage: View {
 
     var body: some View {
         let reel = input.reel
-        let duration = Int64(reel.imageDurationMs)
+        let duration = Int64(reel.imageDurationMs)  // trap-safe: integer widening, cannot overflow
         let failed = load.failedKind != nil
         let playingNow = gate.playing(allowed: input.playing)
         // The picture counts as shown once it has drawn (an idle slot has no frame: nothing counts behind it).
@@ -116,7 +116,7 @@ struct ReelsImagePage: View {
             // The delay is keyed on the load, not on the attempt: a retry does not hide the spinner again.
             spinnerDue = false
             guard load.loading else { return }
-            try? await Task.sleep(nanoseconds: UInt64(MediaVideo.defaultSpinnerDelay * 1_000_000_000))
+            try? await Task.sleep(nanoseconds: UInt64(MediaVideo.defaultSpinnerDelay * 1_000_000_000))  // trap-safe: a constant
             if !Task.isCancelled { spinnerDue = true }
         }
         .task(id: TimerKey(settled: input.isSettled, playing: playingNow, drawn: load.drawn, failed: failed, duration: duration)) {
@@ -152,7 +152,7 @@ struct ReelsImagePage: View {
     /// A slot's settled reel that comes back from idle starts where it was (the saved playhead is tied to its reel).
     private func resume() {
         guard input.isSettled, let at = input.resumeAtMs, at > clock.elapsedMs else { return }
-        clock.elapsedMs = min(at, Int64(input.reel.imageDurationMs))
+        clock.elapsedMs = min(at, Int64(input.reel.imageDurationMs))  // trap-safe: image duration is clamped to 1...60 s
     }
 
     private struct TimerKey: Equatable {
@@ -172,10 +172,12 @@ struct ReelsImagePage: View {
         guard playing, clock.elapsedMs < duration else { return }
         var last = tuning.uptimeNs()
         while clock.elapsedMs < duration {
+            // trap-safe: positive by the loop condition, at most the clamped duration
             let step = min(reelsProgressPollMs, UInt64(duration - clock.elapsedMs))
             do { try await Task.sleep(nanoseconds: step * 1_000_000) } catch { return }
             // The time that passed, not the step asked for: a busy main thread must not make the picture stay longer.
             let now = tuning.uptimeNs()
+            // trap-safe: difference of a monotonic clock
             clock.elapsedMs = min(clock.elapsedMs + Int64((now - last) / 1_000_000), duration)
             last = now
             callbacks.onProgress(clock.elapsedMs, duration)

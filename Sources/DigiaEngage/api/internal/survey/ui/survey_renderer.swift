@@ -180,6 +180,7 @@ private struct SurveySession: View {
                 guard let model else { return (0, 0) }
                 return (model.currentItemIndex, model.answers.values.filter { $0.isAnswered }.count)
             }
+            // trap-safe: parsers clamp timeDelayMs to 0...10 s
             let delayNs = UInt64(max(0, survey.timeDelayMs + RENDER_DELAY_MS)) * 1_000_000
             try? await SurveyClock.sleep(nanoseconds: delayNs)
             guard !Task.isCancelled, ShieldPoint.pass(.survey, .timer, state.payload) else { return }

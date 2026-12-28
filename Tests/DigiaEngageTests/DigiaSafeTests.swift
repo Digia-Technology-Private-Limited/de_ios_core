@@ -78,4 +78,11 @@ struct DigiaSafeTests {
         #expect(JSONSafe.data(["x": Double.infinity]) == nil)
         #expect(JSONSafe.data(["a": 1, "b": "x"]) != nil)
     }
+
+    // Production line: the `DigiaSafe.int64` in `seekTargetMs`.
+    @Test("a seek in a reel of absurd length lands at its end")
+    func seekInAbsurdDuration() {
+        #expect(seekTargetMs(fraction: 1, durationMs: .max) == .max)
+        #expect(seekTargetMs(fraction: 0.5, durationMs: 10_000) == 5_000)
+    }
 }

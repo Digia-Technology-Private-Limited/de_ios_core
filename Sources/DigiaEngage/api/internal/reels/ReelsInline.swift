@@ -228,7 +228,7 @@ final class ReelsSlotState: ObservableObject {
     deinit {
         let turn = turn, id = ObjectIdentifier(self), teardown = teardown
         if Thread.isMainThread {
-            MainActor.assumeIsolated { turn.release(id); teardown.run() }
+            MainActor.assumeIsolated { turn.release(id); teardown.run() }  // trap-safe: checked main thread just above
         } else {
             Task { @MainActor in turn.release(id); teardown.run() }
         }
@@ -435,7 +435,7 @@ func reelRailItem(_ reel: Reel) -> StoryItemConfig {
         url: reelsMediaLink(reel.videoUrl),
         duration: nil,
         thumbnailPlayback: StoryThumbnailPlaybackConfig(
-            startTimeMs: 0, durationMode: .fixed, durationMs: Int64(reelsRailTileMs)),
+            startTimeMs: 0, durationMode: .fixed, durationMs: Int64(reelsRailTileMs)),  // trap-safe: a constant
         thumbnail: poster.url.map {
             .image(
                 source: $0, fit: .cover,

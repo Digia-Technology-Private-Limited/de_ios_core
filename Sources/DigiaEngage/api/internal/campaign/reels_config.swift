@@ -246,6 +246,7 @@ struct ReelsConfig: Equatable {
     /// `durationSec` of an image reel in ms: missing, not a number or not positive is 5 s; outside 1 to 60 s is clamped (D17).
     static func imageDurationMs(_ raw: Any?) -> Int {
         let seconds = strictNumber(raw).flatMap { $0 > 0 ? $0 : nil } ?? reelImageDefaultSec
+        // trap-safe: clamped to 1...60 s; NaN is filtered above
         return Int((min(max(seconds, reelImageMinSec), reelImageMaxSec) * 1000).rounded())
     }
 

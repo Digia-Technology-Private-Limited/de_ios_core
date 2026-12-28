@@ -100,7 +100,7 @@ public final class PendingPayloadBuffer {
 
 /// Runs `work` on the main queue after `delay` seconds and returns its cancel.
 private func mainQueueTimer(_ delay: TimeInterval, _ work: @escaping @MainActor () -> Void) -> () -> Void {
-    let item = DispatchWorkItem { MainActor.assumeIsolated(work) }
+    let item = DispatchWorkItem { MainActor.assumeIsolated(work) }  // trap-safe: the work item only runs on DispatchQueue.main
     DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
     return { item.cancel() }
 }

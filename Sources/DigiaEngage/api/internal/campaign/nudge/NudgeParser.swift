@@ -204,6 +204,7 @@ struct NudgeParser {
             // tiny/zero interval becomes a ~10 kHz main-thread timer storm.
             autoPlayIntervalMs: DigiaSafe.clampedInt(
                 parseDouble(props["autoPlayInterval"]) ?? 3000,
+                // trap-safe: bounds are constants; the value goes through DigiaSafe
                 Int(ClientLimits.minAutoPlayIntervalMs), Int(ClientLimits.maxAutoPlayIntervalMs),
                 fallback: 3000),
             loop: (props["infiniteScroll"] as? Bool) ?? true,

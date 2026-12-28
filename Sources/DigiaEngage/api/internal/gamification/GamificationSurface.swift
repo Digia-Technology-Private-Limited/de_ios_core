@@ -26,7 +26,7 @@ final class GamificationSurface: CampaignSurface {
 
     init(_ sdk: SDKInstance) { self.sdk = sdk }
 
-    private unowned let sdk: SDKInstance
+    private unowned let sdk: SDKInstance  // trap-safe: the only SDKInstance is `static let shared`; it is never released in an app
 
     /// Whether this OS can show a game. A `var` so tests can override it;
     /// production reads the real floor (`GamePresenter` keeps its own check).

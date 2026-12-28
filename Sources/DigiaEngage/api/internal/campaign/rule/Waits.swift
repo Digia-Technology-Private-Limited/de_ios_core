@@ -6,7 +6,7 @@ import Foundation
 /// `CLOCK_UPTIME_RAW` does not), and neither follows wall-clock changes.
 enum MonotonicClock {
     static func nowMs() -> Int {
-        Int(clock_gettime_nsec_np(CLOCK_MONOTONIC) / 1_000_000)
+        Int(clock_gettime_nsec_np(CLOCK_MONOTONIC) / 1_000_000)  // trap-safe: monotonic clock
     }
 
     static func nowSeconds() -> TimeInterval {
