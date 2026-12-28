@@ -141,6 +141,8 @@ final class UserContextManager {
         userHash = restoredUserId == nil ? nil : restoredUserHash
         let reply = savedReply
         context = UserContext(json: reply)
+        // Fetched with another hash: usable until the refresh, which may now return imported attributes.
+        if (reply?["userHash"] as? String) != userHash { context?.expiresAtMs = 0 }
         liveEligibility.restore(reply?["campaignEligibility"])
     }
 
@@ -160,6 +162,21 @@ final class UserContextManager {
     /// attributes as soon as this returns. False when nothing was storable.
     func mergeAttributes(_ new: [String: Any]) -> Bool {
         attributes.set(new)
+    }
+
+    /// Drops `names`, imported values included. False when there are none.
+    func removeAttributes(_ names: [String]) -> Bool {
+        attributes.remove(names)
+    }
+
+    /// Sends the changes without making the caller wait.
+    func syncAttributes() {
+        // Open now, so an event sent in the same tick is held.
+        holdForRefresh()
+        Task {
+            defer { releaseUnusedHold() }
+            await refresh()
+        }
     }
 
     /// Drops the cached data of the previous user at once. Call it before the
@@ -237,9 +254,13 @@ final class UserContextManager {
 
     func refreshNow(force: Bool, holdsCampaigns: Bool, marksRecent: Bool = true) async {
         guard configured, let userId, let url = URL(string: DigiaEndpoints.userContext) else { return }
+        var waited = 0
         while writes[userId] != nil {
             await withCheckedContinuation { writes[userId]?.append($0) }
-            guard self.userId == userId else { return }
+            waited += 1
+            // The second write waited for was prepared after this call, so it carried its changes.
+            // Offline, a burst must not time out once per call.
+            guard self.userId == userId, waited < 2 else { return }
         }
         guard let batch = attributes.prepare(force: force, isDue: needsRefresh) else { return }
         if batch.hasChanges { writes[userId] = [] }
@@ -302,6 +323,7 @@ final class UserContextManager {
                 )
             }
             payload["expiresAtMs"] = nowMs() + Self.expirySeconds(payload["expiresInSeconds"]) * 1000
+            payload["userHash"] = body["userHash"]
             context = UserContext(json: payload)
             appliedContextRequest = ticket
             if ticket > appliedRequest {

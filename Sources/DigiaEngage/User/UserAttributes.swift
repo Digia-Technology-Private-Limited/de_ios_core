@@ -91,9 +91,12 @@ final class UserAttributes {
         return true
     }
 
-    func remove(_ names: [String]) {
+    /// False when `names` is empty.
+    func remove(_ names: [String]) -> Bool {
+        guard !names.isEmpty else { return false }
         for name in names { record(name, nil) }
         save()
+        return true
     }
 
     private func record(_ name: String, _ value: Any?) {
