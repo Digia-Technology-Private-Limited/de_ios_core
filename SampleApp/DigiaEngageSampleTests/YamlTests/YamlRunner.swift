@@ -46,6 +46,7 @@ private func runSteps(
     let world = YamlWorld(yamlDir: yamlDir)
     world.contract = contract
     world.handlers = handlers
+    world.recordsHostHandlers = test.steps.contains { $0.name == "setActionHandler" || $0.name == "assertHostHandled" }
     let stem = test.path.split(separator: "/").last.map(String.init) ?? test.path
     world.testStem = stem.hasSuffix(".yaml") ? String(stem.dropLast(5)) : stem
     YamlReelsDriver.shared.begin(yamlDir: yamlDir)

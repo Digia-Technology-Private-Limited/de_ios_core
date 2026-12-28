@@ -18,9 +18,8 @@ let yamlActionHandlers: [String: YamlHandler] = [
 private struct YamlHostHandlerThrew: Error {}
 
 /// Swaps a host action handler while the SDK runs: `record` (what launch gives the host), `throws` or `clear` (no
-/// handler: the SDK's own fallback runs). On iOS launch installs a recording customKV handler only; deep links and
-/// URLs go to the SDK's own opener, which the driver's `ActionPlatform` records. So `record` for those two installs a
-/// recording handler, and from that swap on `assertHostHandled` reads what it received after what the opener had.
+/// handler: the SDK's own fallback runs). Launch installs the recording deep-link and open-URL handlers because the
+/// file uses this command (`YamlWorld.recordsHostHandlers`); the next launch installs them again.
 @MainActor private func setActionHandler(_ world: YamlWorld, _ args: [String: Any]) async throws {
     _ = try world.sdk
     let kind = args["kind"] as? String ?? ""
@@ -41,7 +40,6 @@ private struct YamlHostHandlerThrew: Error {}
         default: Digia.setCustomKVHandler(nil)
         }
     case "deepLink", "openURL":
-        if world.hostLinks[kind] == nil { world.hostLinks[kind] = world.platform.opened }
         let record: (@MainActor @Sendable (String) throws -> Void)? = switch handler {
         case "record": { [weak world] link in world?.hostLinks[kind, default: []].append(link) }
         case "throws": { _ in throw YamlHostHandlerThrew() }
@@ -55,8 +53,9 @@ private struct YamlHostHandlerThrew: Error {}
     }
 }
 
-/// What the host handler of `kind` received since launchApp, in order: link strings for deepLink and openURL,
-/// the payload maps for customKV. Before any swap, deep links and URLs read the SDK's own opener (see above).
+/// What the host handler of `kind` received since the latest launchApp, in order: link strings for deepLink and
+/// openURL, `{ key, value }` maps for customKV. A Swift payload is a dictionary with no order, so each payload's pairs
+/// come in key order; payloads keep the order they arrived in.
 @MainActor private func assertHostHandled(_ world: YamlWorld, _ args: [String: Any]) async throws {
     let kind = args["kind"] as? String ?? ""
     guard args["contains"] != nil || args["exactly"] != nil else {
@@ -66,9 +65,11 @@ private struct YamlHostHandlerThrew: Error {}
     let got: [Any]
     switch kind {
     case "customKV":
-        got = world.customKVReceived  // each payload as the handler received it, as assertCustomKV reads them
+        got = world.customKVReceived.dropFirst(world.customKVLaunchMark).flatMap { payload in
+            payload.keys.sorted().map { ["key": $0, "value": payload[$0] as Any] as [String: Any] }
+        }
     case "deepLink", "openURL":
-        got = world.hostLinks[kind] ?? world.platform.opened
+        got = world.hostLinks[kind] ?? []
     default:
         throw YamlTestFailure(
             "assertHostHandled: unknown kind \"\(kind)\"", expected: "deepLink, openURL or customKV",

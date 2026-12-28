@@ -182,8 +182,16 @@ final class YamlWorld {
     /// Fake CEP plugins `registerCep` registered since the last launchApp, by id (`assertCep plugin`).
     var extraCeps: [String: YamlRecordingCep] = [:]
 
-    /// What the host's deep-link and open-URL handlers received since launchApp, once `setActionHandler` swapped
-    /// that kind (seeded with the links the SDK's own opener had received until then); see `assertHostHandled`.
+    /// How many of `customKVReceived` came before the latest launch (`assertHostHandled` reads from here).
+    var customKVLaunchMark = 0
+
+    /// The test uses `setActionHandler` or `assertHostHandled` (set by the runner from the file's steps). Only then
+    /// does launch install recording deep-link and open-URL handlers; every other test keeps today's none, so the
+    /// SDK opens those links itself and the opener assertions see them. Mirrors Android's `recordsHostHandlers`.
+    var recordsHostHandlers = false
+
+    /// What the host's deep-link and open-URL handlers received since the latest launch, by kind; see
+    /// `assertHostHandled`. Filled only when `recordsHostHandlers`.
     var hostLinks: [String: [String]] = [:]
 
     // MARK: - Boot, relaunch, teardown
@@ -453,6 +461,12 @@ final class YamlWorld {
             Digia.setCustomKVHandler { [weak self] payload in
                 self?.customKVReceived.append(payload.mapValues { $0 as Any })
             }
+            customKVLaunchMark = customKVReceived.count
+            if recordsHostHandlers {
+                hostLinks = ["deepLink": [], "openURL": []]
+                Digia.setDeepLinkHandler { [weak self] link in self?.hostLinks["deepLink", default: []].append(link) }
+                Digia.setOpenURLHandler { [weak self] link in self?.hostLinks["openURL", default: []].append(link) }
+            }
         }
         if isSplashTest && splash.deferInitialize {
             // The splash decides from the cache alone, draws and may leave before `initialize` runs.
@@ -717,6 +731,10 @@ final class YamlWorld {
         StoryRailState.thumbnailPlaybackDisabledForTesting = false
         YamlImageStubLoader.failMissing = false
         Digia.setCustomKVHandler(nil)
+        if recordsHostHandlers {
+            Digia.setDeepLinkHandler(nil)
+            Digia.setOpenURLHandler(nil)
+        }
         if inBackground {
             // The next test starts in the foreground.
             inBackground = false
