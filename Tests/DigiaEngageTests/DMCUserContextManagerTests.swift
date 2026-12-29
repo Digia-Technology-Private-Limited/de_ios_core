@@ -145,6 +145,26 @@ struct DMCUserContextManagerTests {
     }
 
     // dmc-case: dmc.user_context.attributes_merge_fast
+    @Test("a malformed saved change does not discard the other unsent changes")
+    func malformedSavedChangeKeepsTheRest() async {
+        storage.set("asha", forKey: "context_owner")
+        storage.set(json: [
+            "asha": [
+                "plan": ["value": "gold", "id": "1", "at": 1],
+                "city": ["id": "2", "at": 1],
+                "text": "not a change",
+                "nested": ["value": ["a": 1], "id": "3", "at": 1],
+                "empty": [String: Any](),
+            ] as [String: Any],
+            "ravi": "not a user's changes",
+        ] as [String: Any], forKey: "attribute_changes")
+
+        await manager(restoredUserId: "asha").refresh()
+
+        let sent = server.sent.last?["attributeChanges"] as? [[String: Any]] ?? []
+        #expect(sent.map { "\($0["op"] ?? "") \($0["name"] ?? "")" } == ["remove city", "set plan"])
+    }
+
     @Test("sends the whole map, not a delta, so a failed send self-heals")
     func sendsWholeMap() async {
         let manager = manager()
