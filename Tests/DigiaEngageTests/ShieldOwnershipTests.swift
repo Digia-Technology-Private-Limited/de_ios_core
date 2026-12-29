@@ -21,6 +21,11 @@ struct ShieldOwnershipTests {
         #expect(!ShieldFrames.isOurs([line("DigiaEngage", "DigiaTry"), line("HostApp"), line("DigiaEngage")]))
     }
 
+    @Test("the app's own code in its debug dylib is the host's")
+    func debugDylib() {
+        #expect(!ShieldFrames.isOurs([line("CoreFoundation"), line("HostApp.debug.dylib"), line("DigiaEngage")]))
+    }
+
     /// The shape of `MXCallStackTree.jsonRepresentation()`: one chain per thread.
     private func tree(_ threads: [(attributed: Bool, images: [String])]) -> Data {
         let stacks: [[String: Any]] = threads.map { thread in

@@ -24,7 +24,10 @@ enum ShieldFrames {
     ]
 
     static func isPlatform(_ image: String) -> Bool {
-        platformImages.contains(image) || image.hasSuffix(".dylib")
+        // System dylibs are `lib….dylib`. A debug build keeps the app's own code
+        // in `<App>.debug.dylib`, which is the host's.
+        platformImages.contains(image)
+            || (image.hasPrefix("lib") && image.hasSuffix(".dylib") && !image.hasSuffix(".debug.dylib"))
     }
 
     /// The deciding frame rule: walking out from the throw site, the first frame
