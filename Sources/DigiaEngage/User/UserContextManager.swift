@@ -254,6 +254,13 @@ final class UserContextManager {
     // request for one account must not delay another account's context.
     private var writes: [String: [CheckedContinuation<Void, Never>]] = [:]
 
+    /// Returns once no attribute write is out, so `/eval` never reads the user before their attributes are saved.
+    func awaitProfile() async {
+        while let userId, writes[userId] != nil {
+            await withCheckedContinuation { writes[userId]?.append($0) }
+        }
+    }
+
     func refreshNow(force: Bool, holdsCampaigns: Bool, marksRecent: Bool = true) async {
         guard configured, let userId, let url = URL(string: DigiaEndpoints.userContext) else { return }
         var waited = 0

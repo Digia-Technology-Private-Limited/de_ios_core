@@ -84,6 +84,8 @@ final class DecisionEngine {
     /// One that waited too long is dropped by the next ``eligibilitySettled(pending:)``.
     private typealias HeldTrigger = (signal: RuleSignal, atMs: Int, campaignKeys: Set<String>)
     private var evaluationHeld: [HeldTrigger] = []
+    /// Ended waits whose campaigns' eligibility is checked again, under the same limit.
+    private var elapsedHeld: [(due: [PendingWait], atMs: Int)] = []
 
     /// Reports each unusable rule once per session, not on every signal.
     private var reportedRuleFailures: Set<String> = []
@@ -140,6 +142,7 @@ final class DecisionEngine {
     func close() {
         gate.close()
         evaluationHeld = []
+        elapsedHeld = []
         contextGate.dropHeld()
         contextGate.open()
     }
@@ -202,7 +205,9 @@ final class DecisionEngine {
     /// A second event during the request may require a follow-up before a campaign can decide.
     func eligibilitySettled(pending: Set<String>) {
         let triggers = evaluationHeld
+        let elapsed = elapsedHeld
         evaluationHeld.removeAll()
+        elapsedHeld.removeAll()
         guard facts.ready, gate.isOpen else { return }
         for held in triggers where nowMs() - held.atMs < Self.maxEvaluationWaitMs {
             let remaining = held.campaignKeys.intersection(pending)
@@ -217,6 +222,11 @@ final class DecisionEngine {
             } catch {
                 log.e("Signal dropped — rule handling threw", error: error)
             }
+        }
+        for held in elapsed where nowMs() - held.atMs < Self.maxEvaluationWaitMs {
+            let unsure = held.due.filter { pending.contains($0.campaignKey) }
+            if !unsure.isEmpty { elapsedHeld.append((unsure, held.atMs)) }
+            showFirst(held.due.filter { !pending.contains($0.campaignKey) })
         }
     }
 
@@ -388,16 +398,24 @@ final class DecisionEngine {
         gate.dropHeldExcept { if case .appOpened = $0 { true } else { false } }
         contextGate.dropHeld()
         evaluationHeld = []
+        elapsedHeld = []
         for pending in waits.cancelAll() {
             logWaitCancelled(pending, cause: .sessionEnded)
         }
+    }
+
+    /// An answer can expire during a rule's wait, so a campaign whose eligibility is in doubt is checked again first.
+    private func onWaitsElapsed(_ due: [PendingWait]) {
+        let unsure = Set(due.map(\.campaignKey).filter { facts.find($0).map(facts.awaitsEligibility) == true })
+        if !unsure.isEmpty { elapsedHeld.append((due.filter { unsure.contains($0.campaignKey) }, nowMs())) }
+        showFirst(due.filter { !unsure.contains($0.campaignKey) })
     }
 
     /// Waits that ended at the same moment, highest priority first (D4): each
     /// that is no longer eligible, or that the router drops, logs its own reason
     /// and the next one gets its turn. The first the router takes is the only
     /// one that shows; the rest lost on priority.
-    private func onWaitsElapsed(_ due: [PendingWait]) {
+    private func showFirst(_ due: [PendingWait]) {
         var lead: PendingWait?
         for pending in due {
             guard let lead else {

@@ -137,8 +137,21 @@ let yamlSdkHandlers: [String: YamlHandler] = [
         // The wall clock moves first, whole: what the survey stamps while the
         // waits below fire (a question viewed) reads the end of the step, as
         // a frame drawn after the jump would.
+        let start = world.time.monotonicMs
         world.time.advance(byMs: by)
-        let (nanoseconds, overflow) = UInt64(by).multipliedReportingOverflow(by: 1_000_000)
+        var (nanoseconds, overflow) = UInt64(by).multipliedReportingOverflow(by: 1_000_000)
+        // Waits that end on the way fire then, so what they start has the rest of the step to finish.
+        if world.launched, !overflow {
+            let waits = SDKInstance.shared.engine.waits
+            let ends = waits.pending.values.map(\.endsAtMs).filter { $0 > start && $0 <= world.time.monotonicMs }
+            if let last = ends.max() {
+                let untilWait = UInt64(last - start) * 1_000_000
+                await world.clock.advance(byNanoseconds: untilWait)
+                waits.schedule()
+                await world.settle()
+                nanoseconds -= untilWait
+            }
+        }
         await world.clock.advance(byNanoseconds: overflow ? UInt64.max / 2 : nanoseconds)
         // Fires every wait that came due on the moved clock (in the
         // foreground; a backgrounded app fires them on `foreground`).

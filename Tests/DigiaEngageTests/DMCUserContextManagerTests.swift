@@ -145,6 +145,31 @@ struct DMCUserContextManagerTests {
     }
 
     // dmc-case: dmc.user_context.attributes_merge_fast
+    @Test("events sent for a check carry server time when the device clock is an hour slow")
+    func eventsCarryServerTime() async throws {
+        let manager = manager(reply: [
+            "expiresInSeconds": 900,
+            "campaignEligibility": [
+                "version": 1, "targetingVersion": "t1",
+                "campaigns": ["cart": [
+                    "status": "notEligible", "reevaluateOn": [["source": "app", "name": "order_placed"]],
+                ] as [String: Any]],
+            ] as [String: Any],
+        ])
+        let offsetMs: Int64 = 65 * 60_000
+        manager.liveEligibility.serverNowMs = { Int64(Date().timeIntervalSince1970 * 1000) + offsetMs }
+        await manager.onUserIdChanged("asha")
+        let occurredAt = Date()
+        manager.liveEligibility.record(
+            ["user_id": "asha", "event_id": "1", "event_name": "order_placed"], occurredAt: occurredAt, isAppEvent: true)
+        for _ in 0..<300 where server.sent.last?["recentEvents"] == nil { try await Task.sleep(nanoseconds: 10_000_000) }
+
+        let events = try #require(server.sent.last?["recentEvents"] as? [[String: Any]])
+        let sent = try #require(events.first?["occurredAt"] as? Int64)
+        let expected = Int64(occurredAt.timeIntervalSince1970 * 1000) + offsetMs
+        #expect(abs(sent - expected) < 1_000)
+    }
+
     @Test("a malformed saved change does not discard the other unsent changes")
     func malformedSavedChangeKeepsTheRest() async {
         storage.set("asha", forKey: "context_owner")

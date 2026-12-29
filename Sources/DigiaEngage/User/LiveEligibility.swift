@@ -116,7 +116,13 @@ final class LiveEligibility {
         if marked.contains(key) || !["eligible", "notEligible"].contains(entry["status"] as? String) { return true }
         guard let until = entry["validUntil"], !(until is NSNull) else { return false }
         guard let expiry = ruleJSONNumber(until) else { return true }
-        return expiry <= Double(evaluationTime?.nowMs() ?? serverNowMs?() ?? nowMs())
+        return expiry <= Double(toServerTime(nowMs()))
+    }
+
+    /// Device time corrected by the server's, so a phone with a wrong clock behaves like any other.
+    private func toServerTime(_ deviceMs: Int64) -> Int64 {
+        let now = nowMs()
+        return deviceMs - now + (evaluationTime?.nowMs() ?? serverNowMs?() ?? now)
     }
 
     func isEligible(_ key: String) -> Bool {
@@ -181,6 +187,8 @@ final class LiveEligibility {
     /// Evaluates until nothing was marked during the last call.
     private func evaluateMarked() async {
         while !Task.isCancelled {
+            await manager?.awaitProfile()
+            guard !Task.isCancelled else { return }
             markedDuringCall = []
             calling = true
             await evaluate()
@@ -210,7 +218,11 @@ final class LiveEligibility {
             return
         }
         var body: [String: Any] = [
-            "userId": userId, "targetingVersion": held.targetingVersion, "recentEvents": events,
+            "userId": userId, "targetingVersion": held.targetingVersion,
+            // The server refuses events its own clock finds too old or in the future.
+            "recentEvents": events.map { event in
+                event.merging(["occurredAt": toServerTime(event["occurredAt"] as? Int64 ?? now)]) { $1 }
+            },
         ]
         body["userHash"] = manager.userHash
         let ticket = manager.takeTicket()

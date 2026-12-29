@@ -62,7 +62,7 @@ final class Waits {
     /// The waits that ended at the same moment, highest priority first.
     var onElapsed: ([PendingWait]) -> Void
     private let nowMs: () -> Int
-    private var pending: [String: PendingWait] = [:]
+    private(set) var pending: [String: PendingWait] = [:]
     private var timer: Timer?
     private var foreground = true
     /// True while the launch splash is up: waits keep their end times but nothing fires. Clearing it
