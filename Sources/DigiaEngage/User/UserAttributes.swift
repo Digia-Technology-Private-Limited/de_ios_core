@@ -48,7 +48,15 @@ final class UserAttributes {
         owner = userId
         saved = typedAttributes(storage.json(forKey: attributesKey))
         if let stored = storage.json(forKey: changesKey) {
-            changes = stored as? [String: [String: [String: Any]]] ?? [:]
+            // A malformed entry costs only itself, not every user's unsent changes.
+            changes = (stored as? [String: Any] ?? [:]).mapValues { entries in
+                (entries as? [String: Any] ?? [:]).compactMapValues { entry in
+                    guard let change = entry as? [String: Any] else { return nil }
+                    let isValid = change["value"] == nil
+                        ? change["id"] is String : attributeValue(change["value"]) != nil
+                    return isValid ? change : nil
+                }
+            }
             return
         }
         // The first run after an update: a map the older version never sent holds unsent changes.
@@ -127,7 +135,7 @@ final class UserAttributes {
     /// Takes the `reply` to `batch`. `isCurrent` is false when its user has left or a newer reply is in use:
     /// then it only confirms changes.
     func settle(_ batch: AttributeBatch, reply: [String: Any], isCurrent: Bool) {
-        let dropped = Set(reply["droppedAttributes"] as? [String] ?? [])
+        let dropped = Set((reply["droppedAttributes"] as? [Any] ?? []).compactMap { $0 as? String })
         let confirmed = reply["attributeChangesId"] as? String == batch.fields["attributeChangesId"] as? String
         // A server that does not know the changes stored the map. (A null id: it could not store the changes.)
         let storedMap = reply["attributeChangesId"] == nil ? batch.fields["attributes"] as? [String: Any] : nil
@@ -143,7 +151,7 @@ final class UserAttributes {
             if !dropped.isEmpty {
                 log.w("User attributes rejected by the server: \(dropped.sorted().joined(separator: ", "))")
             }
-            let removed = reply["removedAttributes"] as? [String] ?? []
+            let removed = (reply["removedAttributes"] as? [Any] ?? []).compactMap { $0 as? String }
             for name in dropped.union(removed) where pending[name] == nil { saved[name] = nil }
         }
         save()
