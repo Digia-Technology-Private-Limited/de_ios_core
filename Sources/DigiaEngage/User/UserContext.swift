@@ -28,9 +28,11 @@ func attributeValue(_ value: Any?) -> Any? {
 }
 
 func typedAttributes(_ raw: Any?) -> [String: Any] {
-    guard let map = raw as? [String: Any] else { return [:] }
-    return map.compactMapValues(attributeValue)
+    (raw as? [String: Any] ?? [:]).compactMapValues(attributeValue)
 }
+
+/// Only the string entries.
+func stringList(_ raw: Any?) -> [String] { (raw as? [Any] ?? []).compactMap { $0 as? String } }
 
 /// `value` as text, for a campaign to interpolate.
 func attributeText(_ value: Any) -> String {
@@ -48,18 +50,27 @@ struct UserContext {
     var attributes: [String: Any]
     let userHash: String?
     let expiresAtMs: Int64
+    /// Whether `attributes` is all the server holds for the user.
     var hasCompleteAttributes: Bool
 
     func isExpired(nowMs: Int64) -> Bool { nowMs > expiresAtMs }
 
+    var json: [String: Any] {
+        var json: [String: Any] = [
+            "campaigns": campaigns, "attributes": attributes, "expiresAtMs": expiresAtMs, "verified": hasCompleteAttributes,
+        ]
+        json["userHash"] = userHash
+        return json
+    }
+
     /// `json` is a `/userContext` reply with `expiresAtMs`, as it is saved.
     init?(json: Any?) {
         guard let map = json as? [String: Any] else { return nil }
-        campaigns = (map["campaigns"] as? [Any] ?? []).compactMap { $0 as? String }
+        campaigns = stringList(map["campaigns"])
         attributes = typedAttributes(map["attributes"])
         userHash = map["userHash"] as? String
         expiresAtMs = (map["expiresAtMs"] as? NSNumber)?.int64Value ?? 0
-        hasCompleteAttributes = map["attributeInfo"] is [String: Any]
+        hasCompleteAttributes = map["verified"] as? Bool == true
     }
 }
 

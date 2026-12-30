@@ -48,7 +48,9 @@ struct PendingWait {
     /// When the wait began on `nowMs`: earlier than the start call for a
     /// signal that was held while the SDK loaded.
     let startedAtMs: Int
-    let endsAtMs: Int
+    var endsAtMs: Int
+    /// The delay is over and the campaign's eligibility is checked again; see ``Waits/keepForCheck(_:maxMs:)``.
+    var isChecking = false
 }
 
 /// The running `delay` waits, at most one per campaign; waits of different
@@ -131,6 +133,22 @@ final class Waits {
         }
         schedule()
         return cancelled
+    }
+
+    /// Keeps waits that ended while their eligibility is checked again, so a signal can still cancel them.
+    /// They fire once more at ``checkEnded(_:)``, or after `maxMs` without it.
+    func keepForCheck(_ ended: [PendingWait], maxMs: Int) {
+        for var wait in ended {
+            wait.isChecking = true
+            wait.endsAtMs = nowMs() + maxMs
+            pending[wait.campaignKey] = wait
+        }
+        schedule()
+    }
+
+    func checkEnded(_ campaignKeys: Set<String>) {
+        for key in campaignKeys where pending[key]?.isChecking == true { pending[key]?.endsAtMs = nowMs() }
+        schedule()
     }
 
     /// Ends every wait, as on a session end.

@@ -20,12 +20,15 @@ protocol DecisionFacts: AnyObject {
     func slotCampaignKey(_ slot: String) -> String?
     /// The audience state, for the `not_in_audience` log.
     var audienceContext: String { get }
-    /// Whether the campaign's eligibility is being evaluated again.
+    /// Whether a check that can change ``inAudience(_:)`` for `campaign` is under way.
     func awaitsEligibility(_ campaign: CampaignModel) -> Bool
+    /// Releases each group of campaigns as its check ends.
+    func eligibilitySettled(_ keys: Set<String>, then: @escaping (Set<String>) -> Void)
 }
 
 extension DecisionFacts {
     func awaitsEligibility(_ campaign: CampaignModel) -> Bool { false }
+    func eligibilitySettled(_ keys: Set<String>, then: @escaping (Set<String>) -> Void) {}
 }
 
 /// Shows a campaign the SDK fired itself; `firedBy` names the cause in logs.
@@ -77,15 +80,11 @@ final class DecisionEngine {
         return gate
     }()
 
-    /// The longest a trigger waits for an eligibility evaluation, from the trigger.
-    static let maxEvaluationWaitMs = 5_000
+    /// How long a trigger waits for a campaign's eligibility, counted from the trigger.
+    private static let maxEligibilityWaitMs = 5_000
 
-    /// Triggers that wait for one, and the campaigns that wait. The rest were decided at once.
-    /// One that waited too long is dropped by the next ``eligibilitySettled(pending:)``.
-    private typealias HeldTrigger = (signal: RuleSignal, atMs: Int, campaignKeys: Set<String>)
-    private var evaluationHeld: [HeldTrigger] = []
-    /// Ended waits whose campaigns' eligibility is checked again, under the same limit.
-    private var elapsedHeld: [(due: [PendingWait], atMs: Int)] = []
+    /// Counts ``close()`` and ``reset()``: a signal that waited across one is dropped.
+    private var session = 0
 
     /// Reports each unusable rule once per session, not on every signal.
     private var reportedRuleFailures: Set<String> = []
@@ -141,8 +140,7 @@ final class DecisionEngine {
     /// Loading failed or the SDK was reset: drops what was held and holds again.
     func close() {
         gate.close()
-        evaluationHeld = []
-        elapsedHeld = []
+        session += 1
         contextGate.dropHeld()
         contextGate.open()
     }
@@ -182,55 +180,45 @@ final class DecisionEngine {
             if candidates.contains(where: \.audienceGated) { contextGate.send(signal) }
             candidates = candidates.filter { !$0.audienceGated }
         }
-        try decideOrWait(signal, ageMs: ageMs, candidates: candidates)
+        try decide(signal, ageMs: ageMs, candidates: candidates)
     }
 
     /// A signal held for the user context, now that it is here: decides the
     /// gated campaigns only. The others were decided when it arrived.
     private func evaluateGated(_ signal: RuleSignal, ageMs: Int) throws {
         guard facts.ready, gate.isOpen else { return }
-        try decideOrWait(signal, ageMs: ageMs, candidates: facts.listeningTo(signal).filter(\.audienceGated))
+        try decide(signal, ageMs: ageMs, candidates: facts.listeningTo(signal).filter(\.audienceGated))
     }
 
-    /// Decides `candidates` now, except those whose eligibility is being evaluated again.
-    private func decideOrWait(_ signal: RuleSignal, ageMs: Int, candidates: [CampaignModel]) throws {
-        let waiting = Set(candidates.filter { facts.awaitsEligibility($0) }.map(\.campaignKey))
-        if !waiting.isEmpty, ageMs < Self.maxEvaluationWaitMs {
-            if evaluationHeld.count == SignalGate.maxHeld { evaluationHeld.removeFirst() }
-            evaluationHeld.append((signal, nowMs() - ageMs, waiting))
+    /// Decides now, except for the campaigns that wait for their eligibility: those at most
+    /// ``maxEligibilityWaitMs`` later.
+    private func decide(_ signal: RuleSignal, ageMs: Int, candidates: [CampaignModel]) throws {
+        let waiting = Set(candidates.filter { !waits.isWaiting($0.campaignKey) && facts.awaitsEligibility($0) }.map(\.campaignKey))
+        // Before the others are routed: that can throw, and must not lose these.
+        whenEligibilitySettled(waiting, maxWaitMs: Self.maxEligibilityWaitMs - ageMs) { [weak self] ready in
+            // A rule's own delay begins only once eligibility is known.
+            try self?.decideNow(signal, ageMs: 0, candidates: candidates.filter { ready.contains($0.campaignKey) })
         }
-        try decide(signal, ageMs: ageMs, candidates: candidates.filter { !waiting.contains($0.campaignKey) })
+        try decideNow(signal, ageMs: ageMs, candidates: candidates.filter { !waiting.contains($0.campaignKey) })
     }
 
-    /// A second event during the request may require a follow-up before a campaign can decide.
-    func eligibilitySettled(pending: Set<String>) {
-        let triggers = evaluationHeld
-        let elapsed = elapsedHeld
-        evaluationHeld.removeAll()
-        elapsedHeld.removeAll()
-        guard facts.ready, gate.isOpen else { return }
-        for held in triggers where nowMs() - held.atMs < Self.maxEvaluationWaitMs {
-            let remaining = held.campaignKeys.intersection(pending)
-            if !remaining.isEmpty { evaluationHeld.append((held.signal, held.atMs, remaining)) }
-            let resolved = held.campaignKeys.subtracting(pending)
-            guard !resolved.isEmpty else { continue }
+    private func whenEligibilitySettled(
+        _ keys: Set<String>, maxWaitMs: Int, then: @escaping (Set<String>) throws -> Void
+    ) {
+        guard !keys.isEmpty, maxWaitMs > 0 else { return }
+        let current = session
+        let deadline = nowMs() + maxWaitMs
+        facts.eligibilitySettled(keys) { [weak self] ready in
+            guard let self, self.session == current, self.nowMs() <= deadline else { return }
             do {
-                // The campaign delay starts only after the eligibility decision.
-                try decide(held.signal, ageMs: 0, candidates: facts.listeningTo(held.signal).filter {
-                    resolved.contains($0.campaignKey)
-                })
+                try then(ready)
             } catch {
                 log.e("Signal dropped — rule handling threw", error: error)
             }
         }
-        for held in elapsed where nowMs() - held.atMs < Self.maxEvaluationWaitMs {
-            let unsure = held.due.filter { pending.contains($0.campaignKey) }
-            if !unsure.isEmpty { elapsedHeld.append((unsure, held.atMs)) }
-            showFirst(held.due.filter { !pending.contains($0.campaignKey) })
-        }
     }
 
-    private func decide(_ signal: RuleSignal, ageMs: Int, candidates: [CampaignModel]) throws {
+    private func decideNow(_ signal: RuleSignal, ageMs: Int, candidates: [CampaignModel]) throws {
         let decision = pickCampaign(
             candidates,
             signal: signal,
@@ -397,18 +385,19 @@ final class DecisionEngine {
         reportedDefaultPriority.removeAll()
         gate.dropHeldExcept { if case .appOpened = $0 { true } else { false } }
         contextGate.dropHeld()
-        evaluationHeld = []
-        elapsedHeld = []
+        session += 1
         for pending in waits.cancelAll() {
             logWaitCancelled(pending, cause: .sessionEnded)
         }
     }
 
-    /// An answer can expire during a rule's wait, so a campaign whose eligibility is in doubt is checked again first.
+    /// An answer can expire during a rule's wait, so a campaign whose eligibility is in doubt is checked again, once, first.
     private func onWaitsElapsed(_ due: [PendingWait]) {
-        let unsure = Set(due.map(\.campaignKey).filter { facts.find($0).map(facts.awaitsEligibility) == true })
-        if !unsure.isEmpty { elapsedHeld.append((due.filter { unsure.contains($0.campaignKey) }, nowMs())) }
-        showFirst(due.filter { !unsure.contains($0.campaignKey) })
+        let unsure = due.filter { !$0.isChecking && facts.find($0.campaignKey).map(facts.awaitsEligibility) == true }
+        let keys = Set(unsure.map(\.campaignKey))
+        if !unsure.isEmpty { waits.keepForCheck(unsure, maxMs: Self.maxEligibilityWaitMs) }
+        whenEligibilitySettled(keys, maxWaitMs: Self.maxEligibilityWaitMs) { [weak self] in self?.waits.checkEnded($0) }
+        showFirst(due.filter { !keys.contains($0.campaignKey) })
     }
 
     /// Waits that ended at the same moment, highest priority first (D4): each

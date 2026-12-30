@@ -512,20 +512,6 @@ final class YamlWorld {
                 // A previous install's device ID, seeding a returning device.
                 // Identity storage is scoped, so the key carries its domain.
                 defaults?.set("\(value)", forKey: "identity.device_id")
-            } else if key == "previous_user", let user = value as? [String: Any],
-                      let attributes = user["attributes"] as? [String: Any] {
-                // As 4.8.0 saved it: no change times, only a fingerprint of the map the server had.
-                func json(_ value: Any) -> Data? { try? JSONSerialization.data(withJSONObject: value, options: .fragmentsAllowed) }
-                defaults?.set(user["userId"], forKey: "identity.user_id")
-                defaults?.set(user["userId"], forKey: "user.context_owner")
-                defaults?.set(json(attributes), forKey: "user.attributes")
-                // 4.8.0 has no such key, but one left by the package tests shows through: make it unreadable.
-                defaults?.set(0, forKey: "user.attribute_changes")
-                if user["sent"] as? Bool == true {
-                    let hash = attributes.sorted { $0.key < $1.key }
-                        .map { "\($0)=\(String(decoding: json($1) ?? Data(), as: UTF8.self))" }
-                    defaults?.set(hash.joined(separator: "|"), forKey: "user.attributes_sent_hash")
-                }
             }
         }
     }
@@ -815,7 +801,8 @@ final class YamlWorld {
             if services.analyticsService?.isDispatching == true { return true }
             if services.appEventsService?.isDispatching == true { return true }
             if services.sessionReporter.isBusy && !network.isHolding("session") { return true }
-            if services.userContextManager.liveEligibility.calling && !network.isHolding("eval") { return true }
+            if services.userContextManager.hasPendingUserContextForTest && !network.isHolding("userContext") { return true }
+            if services.userContextManager.liveEligibility.isCallingForTest && !network.isHolding("eval") { return true }
         }
         if splashIsBusy { return true }
         return false

@@ -226,6 +226,10 @@ let yamlNetworkHandlers: [String: YamlHandler] = [
         line: world.step.line)
 }
 
+private func byName(_ changes: Any?) -> Any? {
+    (changes as? [[String: Any]])?.sorted { "\($0["name"] ?? "")" < "\($1["name"] ?? "")" } ?? changes
+}
+
 /// Every key of [want] is in [have] with a matching value, recursively. A
 /// key wanted as null must be absent (or null). Mirrors `_contains`.
 private func bodyContains(_ have: Any?, _ want: Any?) -> Bool {
@@ -239,6 +243,8 @@ private func bodyContains(_ have: Any?, _ want: Any?) -> Bool {
             if let matcher = YamlMatch.valueMatcher(value) {
                 return YamlMatch.matchValue(matcher, haveMap[key], present: haveMap.keys.contains(key))
             }
+            // `setUserAttributes` takes a Swift dictionary, which keeps no order.
+            if key == "attributeChanges" { return bodyContains(byName(haveMap[key]), byName(value)) }
             return haveMap.keys.contains(key) && bodyContains(haveMap[key], value)
         }
     }

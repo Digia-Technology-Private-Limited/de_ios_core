@@ -702,16 +702,13 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         )
         self.services = services
         services.userContextManager.onContextSettled = { SplashController.shared.requestSelection() }
-        let liveEligibility = services.userContextManager.liveEligibility
-        liveEligibility.onEligibilitySettled = { [weak self] pending in
-            self?.engine.eligibilitySettled(pending: pending)
+        let manager = services.userContextManager
+        manager.liveEligibility.serverNowMs = { [weak self] in self?.currentTimeAnchor?.nowMs() }
+        services.appEventsService?.onEvent = { [weak manager] in
+            manager?.recordEvent($0, occurredAt: $1, isAppEvent: true)
         }
-        liveEligibility.serverNowMs = { [weak self] in self?.currentTimeAnchor?.nowMs() }
-        services.appEventsService?.onEvent = { [weak liveEligibility] in
-            liveEligibility?.record($0, occurredAt: $1, isAppEvent: true)
-        }
-        services.analyticsService?.onEvent = { [weak liveEligibility] in
-            liveEligibility?.record($0, occurredAt: $1, isAppEvent: false)
+        services.analyticsService?.onEvent = { [weak manager] in
+            manager?.recordEvent($0, occurredAt: $1, isAppEvent: false)
         }
         let splash = SplashController.shared
         splash.selectionInputs = { [weak self] in self?.splashSelectionInputs() }
@@ -741,14 +738,12 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         appOpens.attach(storage)
         services.sessionManager.addRotationListener { [weak self] in self?.sessionDidRotate() }
 
-        // Apply the user change buffered before services existed. The user
-        // context is configured from the resulting identity once the bundle
-        // lands, so this change needs no refresh of its own.
+        // Apply the user change buffered before services existed.
         switch pendingUserChange {
         case let .set(userId, userHash):
-            applyUserId(services, userId, userHash: userHash, refreshContext: false)
+            applyUserId(services, userId, userHash: userHash)
         case .clear:
-            applyUserId(services, nil, refreshContext: false)
+            applyUserId(services, nil)
         case nil:
             break
         }
