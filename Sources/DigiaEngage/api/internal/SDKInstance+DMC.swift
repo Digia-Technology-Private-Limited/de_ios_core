@@ -159,10 +159,6 @@ extension SDKInstance {
     func openDecisionEngine(generation: Int) async {
         guard let services, initGeneration == generation else { return }
         let manager = services.userContextManager
-        manager.configure(
-            restoredUserId: services.identityManager.userId,
-            restoredUserHash: services.identityManager.userHash
-        )
         manager.onFetchStarted = { [weak self] in
             self?.holdGatedCampaigns(services, generation: generation) ?? {}
         }
@@ -243,12 +239,7 @@ extension SDKInstance {
 
     /// The one path a user change takes, buffered or not. `nil` clears.
     /// Identity owns the change and the hash.
-    func applyUserId(
-        _ services: SDKServices,
-        _ userId: String?,
-        userHash: String? = nil,
-        refreshContext: Bool = true
-    ) {
+    func applyUserId(_ services: SDKServices, _ userId: String?, userHash: String? = nil) {
         let identity = services.identityManager
         let trimmed = userId?.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed?.isEmpty == true { return }
@@ -259,7 +250,6 @@ extension SDKInstance {
         } else {
             identity.clearUserId()
         }
-        guard refreshContext else { return }
         let current = identity.userId
         // A set that identity refused leaves nothing to tell the context.
         if trimmed != nil, current == nil { return }
@@ -288,32 +278,37 @@ extension SDKInstance {
 
     // MARK: Host API
 
-    /// Supplies attributes about the current user, for campaigns to interpolate.
-    /// Calls merge. Requires `setUserId`; attributes describe an identified user.
-    func setUserAttributes(_ attributes: [String: Any]) async {
-        guard let services else {
-            log.e("setUserAttributes() ignored — called before initialize()")
-            return
+    /// Supplies attributes about the current user, for campaigns to interpolate. Calls merge.
+    /// The task returned ends with the sync.
+    @discardableResult
+    func setUserAttributes(_ attributes: [String: Any]) -> Task<Void, Never>? {
+        let typed = typedAttributes(attributes)
+        for (key, value) in attributes where typed[key] == nil && !(value is NSNull) {
+            log.w("User attribute \"\(key)\" dropped — unsupported type")
         }
-        await services.userContextManager.setUserAttributes(attributes)
-    }
-
-    /// ``setUserAttributes(_:)`` without waiting for the sync: the attributes
-    /// are merged before this returns, so an event sent right after sees them.
-    func setUserAttributesNow(_ attributes: [String: Any]) {
-        guard let manager = services?.userContextManager else {
-            log.e("setUserAttributes() ignored — called before initialize()")
-            return
-        }
-        if manager.mergeAttributes(attributes) { manager.syncAttributes() }
+        return syncAttributes(typed)
     }
 
     func removeUserAttributes(_ names: [String]) {
+        syncAttributes(Dictionary(names.map { ($0, nil) }, uniquingKeysWith: { $1 }))
+    }
+
+    /// A nil in `changes` removes.
+    @discardableResult
+    private func syncAttributes(_ changes: [String: Any?]) -> Task<Void, Never>? {
         guard let manager = services?.userContextManager else {
-            log.e("removeUserAttributes() ignored — called before initialize()")
-            return
+            log.e("User attributes ignored — called before initialize()")
+            return nil
         }
-        if manager.removeAttributes(names) { manager.syncAttributes() }
+        guard !changes.isEmpty else { return nil }
+        log.i("User attributes changed (\(changes.keys.sorted().joined(separator: ", ")))")
+        manager.changeAttributes(changes)
+        // The wait opens now, before this returns, so an event sent in the same tick is held.
+        manager.holdForRefresh()
+        return Task {
+            defer { manager.releaseUnusedHold() }
+            await manager.refresh()
+        }
     }
 
     /// Records an event the app performed, such as a purchase.

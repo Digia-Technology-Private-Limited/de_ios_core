@@ -346,7 +346,7 @@ public enum Digia {
     /// actor itself. Ignored before `initialize`.
     nonisolated public static func setUserAttributes(_ attributes: [String: Any]) {
         let box = UncheckedSendable(attributes)
-        onMain { SDKInstance.shared.setUserAttributesNow(box.value) }
+        onMain { SDKInstance.shared.setUserAttributes(box.value) }
     }
 
     /// Removes the named attributes of the current user. An empty list has no effect.
@@ -362,7 +362,7 @@ public enum Digia {
     /// attributes are applied.
     @MainActor
     public static func setUserAttributes(_ attributes: [String: Any]) async {
-        await SDKInstance.shared.setUserAttributes(attributes)
+        await SDKInstance.shared.setUserAttributes(attributes)?.value
     }
 
     /// Records an event the app performed, such as a purchase.

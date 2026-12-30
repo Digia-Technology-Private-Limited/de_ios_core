@@ -60,23 +60,22 @@ final class UserContextManager {
         end?()
     }
 
+    /// The user requests are sent for: nil while signed out, and until ``onUserIdChanged(_:userHash:)`` has run.
     private var userId: String?
+    /// The user the host app asked for last. What is held here is always theirs.
+    private var announcedUserId: String?
     /// Host-issued proof of `userId`.
     private var userHash: String?
-    private var configured = false
-    /// Whether this session already reported an unverified `userHash`.
-    private var unverifiedReported = false
-    /// Whether this session already reported `userId` as identified without a hash.
-    private var missingHashReported = false
+    /// What was reported about `userHash`, so that each cause is reported once per session and user.
+    private var reportedHashWarnings: Set<String> = []
 
-    let attributes: UserAttributes
+    private let attributes: UserAttributes
     private var context: UserContext?
 
-    /// Requests are numbered as they start.
-    private var requestCount = 0
-    /// The newest request whose reply is applied. A user change skips all before it: comparing user
-    /// ids is not enough, a user who left can be back.
-    private var appliedRequest = 0
+    /// The current user's request, which the next one waits for so that changes arrive in order.
+    private var inFlight: Task<Void, Never>?
+    /// Counts user changes: an answer to a request from before the last one is not for the current user.
+    private var userChanges = 0
 
     init(
         storage: LocalStorage,
@@ -86,13 +85,11 @@ final class UserContextManager {
         self.storage = storage
         self.networkClient = networkClient
         self.nowMs = nowMs
-        attributes = UserAttributes(storage: storage, nowMs: nowMs)
-        // Before the campaign download: an attribute set during it must not replace the saved ones.
-        attributes.load(storage.string(forKey: ownerKey))
+        attributes = UserAttributes(storage: storage)
     }
 
-    /// Whatever the backend merged, with any local change the backend has not
-    /// seen yet layered on top. Rules compare these typed values.
+    var attributesSnapshot: [String: Any] { attributes.saved }
+
     var resolvedValues: [String: Any] { attributes.values(over: context) }
 
     /// ``resolvedValues`` as text, for a campaign to interpolate.
@@ -102,105 +99,61 @@ final class UserContextManager {
 
     /// For the log: `missing`, `stale` or `fresh`.
     var contextState: String {
-        guard context != nil else { return "missing" }
-        return needsRefresh ? "stale" : "fresh"
+        guard let context else { return "missing" }
+        return context.userHash != userHash || context.isExpired(nowMs: nowMs()) ? "stale" : "fresh"
     }
 
-    /// Whether the cached context is gone or past its expiry.
-    var needsRefresh: Bool {
-        guard let context else { return true }
-        return context.userHash != userHash || context.isExpired(nowMs: nowMs())
-    }
-
-    /// `restoredUserId` is whoever the SDK already knows about from a previous
-    /// run: the host app does not call `setUserId` again on a relaunch.
+    /// The SDK loaded its identity: restores the last user, dropping the cache when it described
+    /// someone else.
     func configure(restoredUserId: String?, restoredUserHash: String? = nil) {
-        configured = true
-        if attributes.owner != restoredUserId { dropPreviousUser(restoredUserId) }
-        announced = false
+        announcedUserId = storage.string(forKey: ownerKey)
+        attributes.load()
+        context = UserContext(json: storage.json(forKey: contextKey))
+        if announcedUserId != restoredUserId { dropPreviousUser(restoredUserId) }
         userId = restoredUserId
         userHash = restoredUserId == nil ? nil : restoredUserHash
-        let reply = storage.json(forKey: contextKey) as? [String: Any]
-        context = UserContext(json: reply)
     }
 
-    /// Merges `new` into what we already hold and syncs if anything moved.
-    ///
-    /// Values are `String`, number, `Bool` or `[String]`. Others are dropped.
-    func setUserAttributes(_ new: [String: Any]) async {
-        guard mergeAttributes(new) else { return }
-        holdForRefresh()
-        defer { releaseUnusedHold() }
-        await refresh()
+    /// A nil in `typed` removes. Rules see the new values before the network request starts.
+    func changeAttributes(_ typed: [String: Any?]) {
+        attributes.change(typed, fresh: contextState == "fresh" ? context : nil)
     }
 
-    /// The synchronous half of ``setUserAttributes(_:)``: rules read the merged
-    /// attributes as soon as this returns. False when nothing was storable.
-    func mergeAttributes(_ new: [String: Any]) -> Bool {
-        attributes.set(new)
-    }
-
-    /// Drops `names`, imported values included. False when there are none.
-    func removeAttributes(_ names: [String]) -> Bool {
-        attributes.remove(names)
-    }
-
-    /// Sends the changes without making the caller wait.
-    func syncAttributes() {
-        // Open now, so an event sent in the same tick is held.
-        holdForRefresh()
-        Task {
-            defer { releaseUnusedHold() }
-            await refresh()
-        }
-    }
-
-    /// Drops the cached data of the previous user at once. Call it before the
-    /// identity changes, so no rule reads that data for `userId`.
-    func dropPreviousUser(_ userId: String?) {
-        announced = true
-        let previous = attributes.owner
-        attributes.switchUser(to: userId)
-        storage.set(userId, forKey: ownerKey)
-        if let userId, userId == previous || previous == nil { return }
-        // A nil user also discards a fetch still in flight for the previous one.
-        self.userId = nil
-        userHash = nil
+    /// Hands everything held here from the previous user to `nextUserId` at once. Call it before the
+    /// identity changes, so no rule reads the old data for the new user.
+    func dropPreviousUser(_ nextUserId: String?) {
+        if nextUserId != nil, nextUserId == announcedUserId { return }
+        // Values set while signed out become those of the next user.
+        if announcedUserId != nil || nextUserId == nil { attributes.clear() }
         context = nil
         storage.remove(forKey: contextKey)
-        appliedRequest = requestCount
+        storage.set(nextUserId, forKey: ownerKey)
+        announcedUserId = nextUserId
+        userId = nil
+        userHash = nil
+        userChanges += 1
+        inFlight = nil
+        reportedHashWarnings = []
     }
 
-    /// Whether ``dropPreviousUser(_:)`` named the user the host app asked for last. A user change
-    /// still on its way for anyone else is out of date, and applying it would hand that user the
-    /// attributes the host app has just set for the current one.
-    private var announced = false
-
-    /// Called when the host app identifies a user, or clears it.
-    func onUserIdChanged(_ userId: String?, userHash: String? = nil) async {
-        if announced && attributes.owner != userId { return }
-        if !announced {
-            dropPreviousUser(userId)
-            announced = false
+    /// Called when the host app identifies a user, after ``dropPreviousUser(_:)``; nil clears. A new
+    /// `userHash` for the same user is a change too: the server may now return the imported attributes.
+    func onUserIdChanged(_ nextUserId: String?, userHash: String? = nil) async {
+        guard nextUserId == announcedUserId else { return }  // Overtaken by a later call.
+        let changed = nextUserId != userId || userHash != self.userHash
+        if changed { userChanges += 1 }
+        userId = nextUserId
+        self.userHash = userHash
+        guard let nextUserId else {
+            onContextSettled?()
+            return
         }
-        let userChanged = userId != self.userId
-        if userChanged {
-            unverifiedReported = false
-            missingHashReported = false
-        }
-        let changed = userChanged || userHash != self.userHash
-        if changed { appliedRequest = requestCount }
-        self.userId = userId
-        self.userHash = userId == nil ? nil : userHash
-        if userId == nil || userChanged { onContextSettled?() }
-        guard let userId else { return }
-        if (userHash ?? "").isEmpty, !missingHashReported {
-            missingHashReported = true
+        if (userHash ?? "").isEmpty, reportedHashWarnings.insert("missing_hash").inserted {
             log.d(
                 "userId set without a userHash — imported attributes are withheld",
                 stage: .session,
                 reason: TimelineReason.userHashUnverified,
-                extras: ["cause": "missing_hash", "user_ref": userRef(userId)]
+                extras: ["cause": "missing_hash", "user_ref": userRef(nextUserId)]
             )
         }
         await refresh(force: changed)
@@ -213,56 +166,32 @@ final class UserContextManager {
     /// `holdsCampaigns` is false for a refresh that must not make an
     /// `audienceGated` campaign wait, such as the one on return to the app.
     func refresh(force: Bool = false, holdsCampaigns: Bool = true) async {
-        // A wait opened ahead of this call is ended by it, fetch or not.
-        // Only a refresh that has a user can end it: without one it fetches
-        // nothing, and the wait belongs to the refresh of the user about to be set.
-        let opened = userId == nil ? nil : pendingHold
-        if opened != nil { pendingHold = nil }
+        guard let account = userId else { return }
+        let opened = pendingHold
+        pendingHold = nil
         defer { opened?() }
-        await refreshNow(force: force, holdsCampaigns: holdsCampaigns && opened == nil)
+        while let active = inFlight {
+            await ended(active)
+            guard account == userId else { return }
+        }
+        let request = Task { await refreshNow(account, force: force, holdsCampaigns: holdsCampaigns && opened == nil) }
+        inFlight = request
+        await ended(request)
     }
 
-    // Prepare the next write only after the preceding acknowledgement. A slow
-    // request for one account must not delay another account's context.
-    private var writes: [String: [CheckedContinuation<Void, Never>]] = [:]
+    private func ended(_ request: Task<Void, Never>) async {
+        await request.value
+        if inFlight == request { inFlight = nil }
+    }
 
-    private func refreshNow(force: Bool, holdsCampaigns: Bool) async {
-        guard configured, let userId, let url = URL(string: DigiaEndpoints.userContext) else { return }
-        var waited = 0
-        while writes[userId] != nil {
-            await withCheckedContinuation { writes[userId]?.append($0) }
-            waited += 1
-            // The second write waited for was prepared after this call, so it carried its changes.
-            // Offline, a burst must not time out once per call.
-            guard self.userId == userId, waited < 2 else { return }
-        }
-        guard let batch = attributes.prepare(force: force, isDue: needsRefresh) else { return }
-        if batch.hasChanges { writes[userId] = [] }
-        defer {
-            if batch.hasChanges { writes.removeValue(forKey: userId)?.forEach { $0.resume() } }
-        }
-        var body = batch.fields
-        body["userId"] = userId
-        body["userHash"] = userHash
-
+    private func refreshNow(_ account: String, force: Bool, holdsCampaigns: Bool) async {
+        guard account == userId, let batch = attributes.prepare(isDue: force || contextState != "fresh") else { return }
         let fetchEnded = holdsCampaigns ? onFetchStarted?() : nil
         defer { fetchEnded?() }
-        requestCount += 1
-        let ticket = requestCount
+        let sentChanges = userChanges
         do {
-            let request = NetworkRequest(
-                url: url,
-                method: .post,
-                headers: ["Content-Type": "application/json"],
-                body: try JSONSerialization.data(withJSONObject: body),
-                connectTimeout: 10,
-                readTimeout: 10
-            )
-            let response = try await networkClient.execute(request: request)
-            let payload = response.statusCode == 200 ? Self.payload(of: response.body) : nil
-            let isCurrent = ticket > appliedRequest
-            if let payload { attributes.settle(batch, reply: payload, isCurrent: isCurrent) }
-            guard isCurrent else { return }
+            guard let response = try await post(DigiaEndpoints.userContext, batch.fields) else { return }
+            guard sentChanges == userChanges else { return }
 
             guard response.statusCode == 200 else {
                 log.w(
@@ -273,7 +202,7 @@ final class UserContextManager {
                 )
                 return
             }
-            guard var payload else {
+            guard var payload = Self.payload(of: response.body) else {
                 // Valid JSON that is not an object is ignored, as on Flutter; a body that does not
                 // parse at all is a failed fetch, and the cached copy stays.
                 if Self.isMalformedJSON(response.body) {
@@ -287,22 +216,26 @@ final class UserContextManager {
                 }
                 return
             }
-
-            if userHash != nil, ruleIsBool(payload["verified"]), payload["verified"] as? Bool == false, !unverifiedReported {
-                unverifiedReported = true
+            attributes.settle(batch, reply: payload)
+            let dropped = stringList(payload["droppedAttributes"])
+            if !dropped.isEmpty {
+                log.w("User attributes rejected by the server: \(dropped.joined(separator: ", "))")
+            }
+            if userHash != nil, payload["verified"] as? Bool == false,
+                reportedHashWarnings.insert("server_unverified").inserted
+            {
                 log.d(
                     "userHash not verified — imported attributes are withheld",
                     stage: .session,
                     reason: TimelineReason.userHashUnverified,
-                    extras: ["cause": "server_unverified", "user_ref": userRef(userId)]
+                    extras: ["cause": "server_unverified", "user_ref": userRef(account)]
                 )
             }
             payload["expiresAtMs"] = nowMs() + Self.expirySeconds(payload["expiresInSeconds"]) * 1000
-            payload["userHash"] = body["userHash"]
+            payload["userHash"] = userHash
             context = UserContext(json: payload)
-            appliedRequest = ticket
-            log.d("User context ready (campaigns=\(context?.campaigns.count ?? 0), attributes=\(context?.attributes.count ?? 0))")
             storage.set(json: payload, forKey: contextKey)
+            log.d("User context ready (campaigns=\(context?.campaigns.count ?? 0), attributes=\(context?.attributes.count ?? 0))")
             onContextSettled?()
         } catch {
             // The cached copy is kept: an expired context on a dead network is
@@ -315,6 +248,22 @@ final class UserContextManager {
                 extras: ["cause": String(describing: type(of: error))]
             )
         }
+    }
+
+    /// Posts `fields` with the current user. Nil when there is none.
+    private func post(_ endpoint: String, _ fields: [String: Any]) async throws -> NetworkResponse? {
+        guard let userId, let url = URL(string: endpoint) else { return nil }
+        var body = fields
+        body["userId"] = userId
+        body["userHash"] = userHash
+        return try await networkClient.execute(request: NetworkRequest(
+            url: url,
+            method: .post,
+            headers: ["Content-Type": "application/json"],
+            body: try JSONSerialization.data(withJSONObject: body),
+            connectTimeout: 10,
+            readTimeout: 10
+        ))
     }
 
     /// The context's lifetime. A JSON number only (a boolean is not one), whole

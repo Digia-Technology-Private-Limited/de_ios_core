@@ -11,6 +11,12 @@ private final class ContextServer: NetworkClient, @unchecked Sendable {
 
     var sent: [[String: Any]] { lock.withLock { bodies } }
 
+    /// The changes of the last request, by name; NSNull for a removal.
+    var sentChanges: [String: Any] {
+        let changes = sent.last?["attributeChanges"] as? [[String: Any]] ?? []
+        return Dictionary(uniqueKeysWithValues: changes.map { ($0["name"] as! String, $0["value"] ?? NSNull()) })
+    }
+
     func respond(with body: [String: Any]) {
         lock.withLock { reply = { body } }
     }
@@ -31,7 +37,8 @@ private final class ContextServer: NetworkClient, @unchecked Sendable {
         if let raw = lock.withLock({ raw }) {
             return NetworkResponse(statusCode: 200, headers: [:], body: raw, isSuccessful: true)
         }
-        let body = try lock.withLock { reply }()
+        var body = try lock.withLock { reply }()
+        body["attributeChangesId"] = sent.last?["attributeChangesId"]
         // The envelope the backend really replies with.
         let data = try JSONSerialization.data(withJSONObject: ["isSuccess": true, "data": ["response": body]])
         return NetworkResponse(statusCode: 200, headers: [:], body: data, isSuccessful: true)
@@ -70,6 +77,20 @@ private func same(_ a: Any?, _ b: [String: Any]) -> Bool {
     return NSDictionary(dictionary: a).isEqual(to: b)
 }
 
+extension UserContextManager {
+    /// As `SDKInstance.applyUserId` does it.
+    fileprivate func switchTo(_ userId: String?, userHash: String? = nil) async {
+        dropPreviousUser(userId)
+        await onUserIdChanged(userId, userHash: userHash)
+    }
+
+    /// As `SDKInstance.syncAttributes` does it.
+    fileprivate func setUserAttributes(_ values: [String: Any]) async {
+        changeAttributes(typedAttributes(values))
+        await refresh()
+    }
+}
+
 /// Flutter: `test/user_context_manager_test.dart`.
 @MainActor
 @Suite("UserContextManager", .serialized)
@@ -93,14 +114,14 @@ struct DMCUserContextManagerTests {
 
         manager.dropPreviousUser("u2") // setUserId("u2")
         manager.dropPreviousUser("u3") // setUserId("u3")
-        _ = manager.mergeAttributes(["plan": "gold"]) // setUserAttributes: u3's
+        manager.changeAttributes(["plan": "gold"]) // setUserAttributes: u3's
         await manager.onUserIdChanged("u2") // the older change lands late
         await manager.onUserIdChanged("u3")
 
         #expect(!server.sent.contains { $0["userId"] as? String == "u2" })
         #expect(server.sent.last?["userId"] as? String == "u3")
-        #expect(same(server.sent.last?["attributes"], ["plan": "gold"]))
-        #expect(manager.attributes.saved["plan"] as? String == "gold")
+        #expect(same(server.sentChanges, ["plan": "gold"]))
+        #expect(manager.attributesSnapshot["plan"] as? String == "gold")
     }
 
     @Test("a user change that lands after the one that overtook it is not applied")
@@ -119,7 +140,7 @@ struct DMCUserContextManagerTests {
     @Test("a logout of the same user overtaken by their login still clears the disk")
     func overtakenLogoutClearsDisk() async {
         let manager = manager(restoredUserId: "u1")
-        _ = manager.mergeAttributes(["a_attr": 1])
+        manager.changeAttributes(["a_attr": 1])
 
         manager.dropPreviousUser(nil) // clearUserId()
         manager.dropPreviousUser("u1") // setUserId("u1"), same tick
@@ -127,64 +148,43 @@ struct DMCUserContextManagerTests {
         await manager.onUserIdChanged("u1")
 
         manager.configure(restoredUserId: "u1") // relaunch
-        #expect(manager.attributes.saved["a_attr"] == nil)
+        #expect(manager.attributesSnapshot["a_attr"] == nil)
     }
 
     // dmc-case: dmc.user_context.attributes_merge_fast
     @Test("attributes merge across calls rather than replacing")
     func attributesMerge() async {
         let manager = manager()
-        await manager.onUserIdChanged("u1")
+        await manager.switchTo("u1")
 
         await manager.setUserAttributes(["plan": "pro"])
         await manager.setUserAttributes(["cart": "3"])
 
         // A screen sending 'cart' must not clear the 'plan' another screen set.
-        #expect(same(manager.attributes.saved, ["plan": "pro", "cart": "3"]))
-        #expect(same(server.sent.last?["attributes"], ["plan": "pro", "cart": "3"]))
+        #expect(same(manager.attributesSnapshot, ["plan": "pro", "cart": "3"]))
+        #expect(same(server.sentChanges, ["cart": "3"]))
     }
 
     // dmc-case: dmc.user_context.attributes_merge_fast
     @Test("a malformed saved change does not discard the other unsent changes")
     func malformedSavedChangeKeepsTheRest() async {
         storage.set("asha", forKey: "context_owner")
-        storage.set(json: [
-            "asha": [
-                "plan": ["value": "gold", "id": "1", "at": 1],
-                "city": ["id": "2", "at": 1],
-                "text": "not a change",
-                "nested": ["value": ["a": 1], "id": "3", "at": 1],
-                "empty": [String: Any](),
-            ] as [String: Any],
-            "ravi": "not a user's changes",
-        ] as [String: Any], forKey: "attribute_changes")
+        storage.set(json: ["plan": "gold", "city": NSNull(), "nested": ["a": 1]] as [String: Any], forKey: "attribute_changes")
 
         await manager(restoredUserId: "asha").refresh()
 
-        let sent = server.sent.last?["attributeChanges"] as? [[String: Any]] ?? []
-        #expect(sent.map { "\($0["op"] ?? "") \($0["name"] ?? "")" } == ["remove city", "set plan"])
+        #expect(same(server.sentChanges, ["plan": "gold", "city": NSNull()]))
     }
 
-    @Test("sends the whole map, not a delta, so a failed send self-heals")
-    func sendsWholeMap() async {
-        let manager = manager()
-        await manager.onUserIdChanged("u1")
+    @Test("a boolean is not the number the server has")
+    func booleanIsNotANumber() async {
+        let manager = manager(reply: ["attributes": ["vip": 1, "orders": 30], "verified": true])
+        await manager.switchTo("u1")
 
-        await manager.setUserAttributes(["a": "1"])
-        await manager.setUserAttributes(["b": "2"])
-
-        #expect(same(server.sent.last?["attributes"], ["a": "1", "b": "2"]))
-    }
-
-    @Test("repeating an explicit set writes again, but a refresh without changes skips")
-    func repeatedSet() async {
-        let manager = manager()
-        await manager.onUserIdChanged("u1")
-        await manager.setUserAttributes(["plan": "pro"])
-        let afterFirst = server.sent.count
-        await manager.setUserAttributes(["plan": "pro"])
+        manager.changeAttributes(["vip": true, "orders": 30.0])
         await manager.refresh()
-        #expect(server.sent.count == afterFirst + 1)
+
+        #expect(Array(server.sentChanges.keys) == ["vip"])
     }
 
     // dmc-case: dmc.user_context.attributes_merge_fast
@@ -195,7 +195,7 @@ struct DMCUserContextManagerTests {
             "attributes": ["city": "Gurugram", "country": "India"],
             "expiresInSeconds": 900,
         ])
-        await manager.onUserIdChanged("u1")
+        await manager.switchTo("u1")
         await manager.setUserAttributes(["city": "Delhi"])
 
         #expect(manager.resolvedAttributes["city"] == "Delhi")
@@ -208,15 +208,15 @@ struct DMCUserContextManagerTests {
         let manager = manager(reply: [
             "campaigns": ["c1"], "attributes": ["city": "Gurugram"], "expiresInSeconds": 900,
         ])
-        await manager.onUserIdChanged("u1")
+        await manager.switchTo("u1")
         await manager.setUserAttributes(["plan": "pro"])
         #expect(manager.eligibleCampaigns == ["c1"])
 
-        await manager.onUserIdChanged(nil)
+        await manager.switchTo(nil)
 
         // The anonymous id survives logout, so anything left here would be
         // inherited by whoever logs in next.
-        #expect(manager.attributes.saved.isEmpty)
+        #expect(manager.attributesSnapshot.isEmpty)
         #expect(manager.resolvedAttributes.isEmpty)
         #expect(manager.eligibleCampaigns.isEmpty)
     }
@@ -226,7 +226,7 @@ struct DMCUserContextManagerTests {
         let manager = manager(reply: [
             "campaigns": ["c1"], "attributes": ["city": "Gurugram"], "expiresInSeconds": 900,
         ])
-        await manager.onUserIdChanged("u1")
+        await manager.switchTo("u1")
 
         server.fail()
         await manager.refresh(force: true)
@@ -241,7 +241,7 @@ struct DMCUserContextManagerTests {
         DigiaLogger.registerSink(sink)
         defer { DigiaLogger.unregisterSink(sink) }
         let manager = manager(reply: ["campaigns": ["c1"], "attributes": [String: Any](), "expiresInSeconds": 900])
-        await manager.onUserIdChanged("u1")
+        await manager.switchTo("u1")
         var ended = 0
         manager.onFetchStarted = { { ended += 1 } }
 
@@ -270,7 +270,7 @@ struct DMCUserContextManagerTests {
         server.respond(with: ["campaigns": ["c1"], "attributes": [String: Any](), "expiresInSeconds": 900])
         let manager = UserContextManager(storage: storage, networkClient: server, nowMs: { now })
         manager.configure(restoredUserId: nil)
-        await manager.onUserIdChanged("u1")
+        await manager.switchTo("u1")
         #expect(manager.contextState == "fresh")
         let first = server.sent.count
 
@@ -279,7 +279,6 @@ struct DMCUserContextManagerTests {
 
         now += 901_000
         #expect(manager.contextState == "stale")
-        #expect(manager.needsRefresh)
         await manager.refresh()
         #expect(server.sent.count == first + 1)
     }
@@ -288,7 +287,7 @@ struct DMCUserContextManagerTests {
     @Test("a change of user is not answered with the previous user's context")
     func previousUserDroppedAtOnce() async {
         let manager = manager(reply: ["campaigns": ["c1"], "attributes": ["plan": "pro"], "expiresInSeconds": 900])
-        await manager.onUserIdChanged("u1")
+        await manager.switchTo("u1")
         #expect(manager.eligibleCampaigns == ["c1"])
 
         manager.dropPreviousUser("u2")
@@ -309,7 +308,7 @@ struct DMCUserContextManagerTests {
             server.respond(with: ["campaigns": [String](), "attributes": ["score": 7, "vip": true], "expiresInSeconds": 900])
             let manager = UserContextManager(storage: storage, networkClient: server)
             manager.configure(restoredUserId: nil)
-            await manager.onUserIdChanged("u1")
+            await manager.switchTo("u1")
 
             await manager.setUserAttributes([
                 "plan": "gold", "cart_total": 520.5, "orders": 3, "beta": false, "tags": ["a", "b"] as [Any],
@@ -318,37 +317,12 @@ struct DMCUserContextManagerTests {
             let typed: [String: Any] = [
                 "plan": "gold", "cart_total": 520.5, "orders": 3, "beta": false, "tags": ["a", "b"],
             ]
-            #expect(same(server.sent.last?["attributes"], typed))
+            #expect(same(server.sentChanges, typed))
             #expect(same(manager.resolvedValues, typed.merging(["score": 7, "vip": true]) { a, _ in a }))
             #expect(manager.resolvedAttributes["orders"] == "3")
 
             manager.configure(restoredUserId: "u1")
-            #expect(same(manager.attributes.saved, typed))
-        }
-
-        // dmc-case: dmc.user_context.typed_attributes_kept_for_rules
-        @Test("drop other values with a log line each")
-        func dropOthers() async {
-            server.respond(with: ["campaigns": [String](), "attributes": [String: Any](), "expiresInSeconds": 900])
-            let sink = RecordSink()
-            DigiaLogger.registerSink(sink)
-            defer { DigiaLogger.unregisterSink(sink) }
-            let manager = UserContextManager(storage: storage, networkClient: server)
-            manager.configure(restoredUserId: nil)
-            await manager.onUserIdChanged("u1")
-
-            await manager.setUserAttributes([
-                "ok": "yes",
-                "map": ["a": 1],
-                "mixed": ["a", 1] as [Any],
-                "nan": Double.nan,
-                "when": Date(timeIntervalSince1970: 0),
-            ])
-
-            #expect(same(manager.attributes.saved, ["ok": "yes"]))
-            #expect(same(server.sent.last?["attributes"], ["ok": "yes"]))
-            let dropped = sink.records.filter { $0.message.contains("dropped") }
-            #expect(dropped.count == 4)
+            #expect(same(manager.attributesSnapshot, typed))
         }
     }
 
@@ -370,7 +344,7 @@ struct DMCUserContextManagerTests {
         @Test("is sent with the user and restored by configure")
         func sentAndRestored() async {
             let manager = make()
-            await manager.onUserIdChanged("u1", userHash: "abc")
+            await manager.switchTo("u1", userHash: "abc")
             #expect(server.sent.last?["userHash"] as? String == "abc")
 
             manager.configure(restoredUserId: "u1", restoredUserHash: "abc")
@@ -381,8 +355,8 @@ struct DMCUserContextManagerTests {
         @Test("is not sent after a switch to a user without one")
         func notSentAfterSwitch() async {
             let manager = make()
-            await manager.onUserIdChanged("u1", userHash: "abc")
-            await manager.onUserIdChanged("u2")
+            await manager.switchTo("u1", userHash: "abc")
+            await manager.switchTo("u2")
 
             #expect(server.sent.last?["userId"] as? String == "u2")
             #expect(server.sent.last?["userHash"] == nil)
@@ -395,7 +369,7 @@ struct DMCUserContextManagerTests {
             defer { DigiaLogger.unregisterSink(sink) }
             let manager = make(verified: false)
 
-            await manager.onUserIdChanged("u1", userHash: "bad")
+            await manager.switchTo("u1", userHash: "bad")
             await manager.refresh(force: true)
 
             let unverified = sink.records.filter { $0.reason?.wire == "user_hash_unverified" }
@@ -412,18 +386,18 @@ struct DMCUserContextManagerTests {
             let manager = make()
             let unverified = { sink.records.filter { $0.reason?.wire == "user_hash_unverified" } }
 
-            await manager.onUserIdChanged("asha")
+            await manager.switchTo("asha")
             #expect(unverified().count == 1)
             #expect(unverified().first?.extras["cause"] == "missing_hash")
 
-            await manager.onUserIdChanged("asha")
+            await manager.switchTo("asha")
             await manager.refresh(force: true)
             #expect(unverified().count == 1)
 
-            await manager.onUserIdChanged("ravi")
+            await manager.switchTo("ravi")
             #expect(unverified().count == 2)
 
-            await manager.onUserIdChanged(nil)
+            await manager.switchTo(nil)
             #expect(unverified().count == 2)
         }
 
@@ -453,8 +427,8 @@ struct DMCUserContextManagerTests {
         func twoUsersWithoutHashEachReported() async {
             let manager = make()
             let causes = await healthCauses {
-                await manager.onUserIdChanged("asha")
-                await manager.onUserIdChanged("ravi")
+                await manager.switchTo("asha")
+                await manager.switchTo("ravi")
             }
             #expect(causes == ["missing_hash", "missing_hash"])
         }
@@ -463,8 +437,8 @@ struct DMCUserContextManagerTests {
         func serverUnverifiedAfterMissingHashReported() async {
             let manager = make(verified: false)
             let causes = await healthCauses {
-                await manager.onUserIdChanged("asha")
-                await manager.onUserIdChanged("asha", userHash: "bad")
+                await manager.switchTo("asha")
+                await manager.switchTo("asha", userHash: "bad")
                 await manager.refresh(force: true)
             }
             #expect(causes == ["missing_hash", "server_unverified"])
@@ -477,7 +451,7 @@ struct DMCUserContextManagerTests {
             defer { DigiaLogger.unregisterSink(sink) }
             let manager = make()
 
-            await manager.onUserIdChanged("asha", userHash: "h")
+            await manager.switchTo("asha", userHash: "h")
 
             let unverified = sink.records.filter { $0.reason?.wire == "user_hash_unverified" }
             #expect(unverified.isEmpty)

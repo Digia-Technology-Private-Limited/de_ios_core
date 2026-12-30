@@ -730,14 +730,12 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         appOpens.attach(storage)
         services.sessionManager.addRotationListener { [weak self] in self?.sessionDidRotate() }
 
-        // Apply the user change buffered before services existed. The user
-        // context is configured from the resulting identity once the bundle
-        // lands, so this change needs no refresh of its own.
+        // Apply the user change buffered before services existed.
         switch pendingUserChange {
         case let .set(userId, userHash):
-            applyUserId(services, userId, userHash: userHash, refreshContext: false)
+            applyUserId(services, userId, userHash: userHash)
         case .clear:
-            applyUserId(services, nil, refreshContext: false)
+            applyUserId(services, nil)
         case nil:
             break
         }

@@ -85,6 +85,8 @@ final class SDKServices {
         )
         self.userContextManager = UserContextManager(
             storage: storage.scoped("user"), networkClient: networkClient, nowMs: clock)
+        userContextManager.configure(
+            restoredUserId: identityManager.userId, restoredUserHash: identityManager.userHash)
         let ac = config.analyticsConfig
         if ac.enabled {
             let analyticsConfig = DigiaEndpoints.isTestMode
