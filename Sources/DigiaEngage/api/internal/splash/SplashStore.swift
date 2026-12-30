@@ -289,8 +289,17 @@ final class SplashStore: @unchecked Sendable {
     static func fileName(for url: String) -> String {
         let identity = mediaCacheIdentity(of: url.trimmingCharacters(in: .whitespacesAndNewlines))
         let digest = SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
+        if namesSvg(url) { return "\(digest).svg" }
         let ext = URL(string: url)?.pathExtension.lowercased() ?? ""
         let safe = ext.count > 0 && ext.count <= 8 && ext.allSatisfy { $0.isLetter || $0.isNumber }
         return safe ? "\(digest).\(ext)" : digest
+    }
+
+    /// The SVG rule of the Flutter core's `isSvgUrl`: a `.svg` path, or an explicit `format=svg` query parameter
+    /// (the last one wins). Such a file keeps `.svg` whatever its path ends in, so the image decoder reads it as SVG.
+    private static func namesSvg(_ url: String) -> Bool {
+        guard let parts = URLComponents(string: url.trimmingCharacters(in: .whitespacesAndNewlines)) else { return false }
+        if parts.path.lowercased().hasSuffix(".svg") { return true }
+        return parts.queryItems?.last { $0.name == "format" }?.value?.lowercased() == "svg"
     }
 }
