@@ -289,7 +289,9 @@ final class FloaterStoryOrchestrator: ObservableObject {
         onDismissed(active, reason, metricsSnapshot(), visible)
 
         let exit = active.config.window.exitAnimation
-        guard exit.type != .none, !obscured, !Self.disableExitAnimationForTesting else {
+        // A window that never drew has nothing to animate: its exit would be the first time it is
+        // seen, and that first frame would send a Viewed after the drop.
+        guard exit.type != .none, !obscured, visible, !Self.disableExitAnimationForTesting else {
             finishDismiss()
             return
         }
