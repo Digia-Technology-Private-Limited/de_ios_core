@@ -349,7 +349,12 @@ final class GamePresentation: Identifiable, ObservableObject {
             emitSkinLog(level: level, message: message)
         case .haptics(_, let style):
             // Unknown styles never reach here: the intake drops them, so the
-            // sink is never invoked for one.
+            // sink is never invoked for one. A skin plays haptics only when its
+            // manifest lists `haptics` (skins.md).
+            guard request.sensors.contains(.haptics) else {
+                log.d("Game haptic dropped — haptics not in the skin's sensors (style=\(style.rawValue))", campaign: self.request.campaignKey)
+                return
+            }
             if !haptics.play(style) {
                 log.d("Game haptic dropped (style=\(style.rawValue))", campaign: self.request.campaignKey)
             }
