@@ -491,6 +491,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         floaterStoryOrchestrator = FloaterStoryOrchestrator(
             onDismissed: { [weak self] state, reason, metrics, wasVisible in
                 self?.floaterStoryReporter.emitFloaterStoryDismissed(state, reason, metrics, wasVisible)
+                // A gamification floating entry's own X hides it for the rest of the session.
+                if reason == .userClose { self?.gamificationSurface.entryClosed(state.payload) }
                 // A reels floating entry's snapshot and open player end with its floater.
                 self?.reelsSurface.onFloaterEnded(state.payload)
             },

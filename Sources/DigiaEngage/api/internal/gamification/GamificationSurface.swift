@@ -35,6 +35,12 @@ final class GamificationSurface: CampaignSurface {
         return false
     }
 
+    /// Campaign keys whose floating entry the person closed with its own X
+    /// this app session. Memory only: the entry comes back on the next launch
+    /// or for a new user, and the play chance is not used up either way.
+    /// Floating only — an inline card is never hidden.
+    private(set) var hiddenEntries = Set<String>()
+
     /// The granted chance stored at the trigger, keyed by `entryKey`. A tap
     /// opens the game with this, never with a new grant.
     var chances = [String: GrantedChance]()
@@ -142,6 +148,14 @@ final class GamificationSurface: CampaignSurface {
                     cause: Self.causeMissingConfig)
             }
         case .floating:
+            // A live test never respects caps (SourcePolicy), so it is not
+            // hidden by the session.
+            if request.driver.policy.respectsFrequencyCaps, hiddenEntries.contains(key) {
+                let detail = "gamification entry hidden for this session"
+                gamificationSurfaceLog.d("Dropped — \(detail)", campaign: key)
+                request.driver.policy.onDropped(DropReason.frequencyCapped, detail)
+                return .dropped(reason: .frequencyCapped, detail: detail)
+            }
             guard campaign.floatingEntryCampaign != nil else {
                 return request.invalidConfig(
                     "gamification entry has no renderable canvas",
@@ -308,8 +322,19 @@ final class GamificationSurface: CampaignSurface {
         GamePrewarmer.discard(reason: "chance_gone", campaignKey: payload.campaignKey)
     }
 
+    /// The person closed a floating entry with its own X: it stays hidden for
+    /// the rest of the app session. Any other campaign's close is ignored, and
+    /// so is a live test's, which must not hide the published campaign that
+    /// shares its campaign key.
+    func entryClosed(_ payload: CEPTriggerPayload) {
+        guard !isLiveTestCepId(payload.cepCampaignId),
+              entryCampaigns[payload.campaignKey]?.gamificationConfig != nil
+        else { return }
+        hiddenEntries.insert(payload.campaignKey)
+    }
+
     /// Clears the session entry state for a user change: the next user must
-    /// not inherit stored chances. Called from the user
+    /// not inherit hidden entries or stored chances. Called from the user
     /// change listener in `SDKInstance.initialize`.
     func clearForUserChange() {
         // Before the entries are forgotten: the floater on screen is the leaving
@@ -321,6 +346,7 @@ final class GamificationSurface: CampaignSurface {
         {
             floater.dismiss(.invalidated)
         }
+        hiddenEntries.removeAll()
         chances.removeAll()
         entryCampaigns.removeAll()
         GameChanceStateCache.shared.clearAll()
