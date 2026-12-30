@@ -205,10 +205,11 @@ final class UserContextManager {
         let before = requestsStarted
         while let active = inFlight {
             await ended(active)
-            // A request that started after this call's change was stored carried it. Offline, a burst
-            // must not time out once per call.
-            guard account == userId, force || requestsStarted == before else { return }
+            guard account == userId else { return }
         }
+        // A request that started after this call's change was stored carried it. Offline, a burst
+        // must not time out once per call.
+        guard force || requestsStarted == before else { return }
         requestsStarted += 1
         let request = Task {
             await refreshNow(

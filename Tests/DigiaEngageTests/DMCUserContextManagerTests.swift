@@ -8,6 +8,15 @@ private final class ContextServer: NetworkClient, @unchecked Sendable {
     private var bodies: [[String: Any]] = []
     private var reply: () throws -> [String: Any] = { [:] }
     private var raw: Data?
+    private var isHolding = false
+    private var held: [CheckedContinuation<Void, Never>] = []
+
+    /// Requests from now on wait, each for one ``releaseNext()``.
+    func hold() { lock.withLock { isHolding = true } }
+
+    func releaseNext() { lock.withLock { held.removeFirst() }.resume() }
+
+    var heldCount: Int { lock.withLock { held.count } }
 
     var sent: [[String: Any]] { lock.withLock { bodies } }
 
@@ -33,6 +42,9 @@ private final class ContextServer: NetworkClient, @unchecked Sendable {
     func execute(request: NetworkRequest) async throws -> NetworkResponse {
         if let data = request.body, let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             lock.withLock { bodies.append(json) }
+        }
+        if lock.withLock({ isHolding }) {
+            await withCheckedContinuation { waiting in lock.withLock { held.append(waiting) } }
         }
         if let raw = lock.withLock({ raw }) {
             return NetworkResponse(statusCode: 200, headers: [:], body: raw, isSuccessful: true)
@@ -226,6 +238,47 @@ struct DMCUserContextManagerTests {
         server.respond(with: [:])
         await manager.refresh()
         #expect(same(server.sentChanges, ["a1": 1, "a2": 2, "a3": 3, "a4": 4, "a5": 5]))
+    }
+
+    @Test("the hold of a skipped call stays open until the request that carried its change ends")
+    func skippedCallKeepsItsHold() async throws {
+        let manager = manager()
+        await manager.switchTo("u1")
+        var opened = 0
+        var open: Set<Int> = []
+        manager.onFetchStarted = {
+            opened += 1
+            let id = opened
+            open.insert(id)
+            return { open.remove(id) }
+        }
+        func settle(_ isDone: () -> Bool) async throws {
+            for _ in 0..<300 where !isDone() { try await Task.sleep(nanoseconds: 10_000_000) }
+            try #require(isDone())
+            // Whatever that made ready runs too.
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        server.hold()
+        var calls: [Task<Void, Never>] = []
+        for number in 1...3 {
+            manager.holdForRefresh()
+            calls.append(Task {
+                await manager.setUserAttributes(["a\(number)": number])
+                manager.releaseUnusedHold()
+            })
+            try await settle { server.heldCount == 1 }
+        }
+        #expect(open == [1, 2, 3])
+
+        let before = server.sent.count
+        server.releaseNext()
+        try await settle { server.sent.count == before + 1 && server.heldCount == 1 }
+        #expect(open == [2, 3], "the second request carries both changes and is still out")
+
+        server.releaseNext()
+        for call in calls { await call.value }
+        #expect(open.isEmpty)
+        #expect(server.sent.count == before + 1)
     }
 
     @Test("a forced refresh is sent however many requests it waited for")
