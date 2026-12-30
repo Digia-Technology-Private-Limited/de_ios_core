@@ -15,10 +15,9 @@ extension HostedUITests {
 /// reports when it comes to rest on it.
 ///
 /// Port of `flutter/core/test/fixture_behaviour/surface_inline_test.dart` (its `inline carousel`
-/// group) and `ui_carousel_indicators_test.dart`. Not ported from the latter: the per-effect
-/// tests, `unknown_effect_falls_back` among them (iOS's `CanvasCarouselRenderer` reads `indicatorEffect` nowhere and draws every effect
-/// as the same row of capsules, so there is no effect to tell apart) and the overflow tests
-/// Flutter itself skips (iOS draws each dot at exactly `dotHeight`, inside the room it reserves).
+/// group) and `ui_carousel_indicators_test.dart`. Not ported from the latter: the per-effect tests,
+/// which are the package's `CarouselDotsTests`, and the overflow tests Flutter itself skips (iOS
+/// draws each dot at exactly `dotHeight`, inside the room it reserves).
 @Suite(
     "Inline carousel",
     .serialized,
@@ -41,8 +40,8 @@ struct InlineCarouselBehaviourTests {
     // MARK: - The indicator
 
 
-    /// Known gap: iOS's dots are drawn, not tappable (`CanvasCarouselRenderer` builds them as plain
-    /// `Capsule`s with no gesture), where Flutter takes the carousel to the dot that was tapped.
+    /// Known gap: iOS's dots are drawn, not tappable (`CanvasCarouselDotsView` has
+    /// no gesture), where Flutter takes the carousel to the dot that was tapped.
     @Test("tapping a dot takes the carousel to that slide")
     func tappingADotMovesToItsSlide() async throws {
         let campaign = try fixture("inline_carousel_indicators/inline_carousel_indicators_jumping")
