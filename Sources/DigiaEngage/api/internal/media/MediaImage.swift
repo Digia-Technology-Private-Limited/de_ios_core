@@ -43,11 +43,22 @@ struct MediaImage: View {
             headers: ["User-Agent": DIGIA_IMAGE_USER_AGENT])
     ]
 
-    /// `loadContext` for `target`. A local file (a cached splash) is read from where it is and
-    /// kept in memory only: a copy in the owned disk cache would count against its cap twice.
+    /// `loadContext` for `target`. A local file (a cached splash) or inline `data:` picture is read from
+    /// where it is and kept in memory only: a copy in the owned disk cache would count against its cap
+    /// twice. Both options are needed: the library stores the downloaded original under its own option
+    /// (`originalStoreCacheType`, disk by default), apart from the decoded picture's (`storeCacheType`).
     static func loadContext(for target: URL) -> [SDWebImageContextOption: Any] {
-        guard target.isFileURL else { return loadContext }
-        return loadContext.merging([.storeCacheType: SDImageCacheType.memory.rawValue]) { _, new in new }
+        guard readsInPlace(target) else { return loadContext }
+        return loadContext.merging([
+            .storeCacheType: SDImageCacheType.memory.rawValue,
+            .originalStoreCacheType: SDImageCacheType.memory.rawValue,
+        ]) { _, new in new }
+    }
+
+    /// Whether the picture's bytes are already on the device (a file, or inline in the URL), so there is
+    /// nothing to download and nothing to cache on disk.
+    nonisolated static func readsInPlace(_ target: URL) -> Bool {
+        target.isFileURL || target.scheme?.lowercased() == "data"
     }
 
     let url: String

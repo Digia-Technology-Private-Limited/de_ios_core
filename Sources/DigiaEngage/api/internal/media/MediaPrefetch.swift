@@ -21,8 +21,8 @@ enum MediaPrefetch {
         case .video:
             return await warmVideoBytes(url, bytes: bytes, store: services.videoStore)
         case .image:
-            // A local file is read from where it is: nothing to download, so nothing to warm.
-            guard !parsed.isFileURL else { return 0 }
+            // A local file or inline picture is read from where it is: nothing to download, so nothing to warm.
+            guard !MediaImage.readsInPlace(parsed) else { return 0 }
             DigiaImagePipeline.configureIfNeeded()
             // A picture already cached is left alone: loading it makes SDWebImage copy the picture it decodes from disk
             // back into the memory cache whatever the store option says, decoded with this warm's context. That is a
