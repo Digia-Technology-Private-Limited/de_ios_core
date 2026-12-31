@@ -12,13 +12,13 @@ struct YamlDuration {
 struct YamlContract {
     let commands: [String: YamlCommandSpec]
 
-    /// Loads `file` and, when it sits next to it, `commands-reels.yaml`: the reels commands stay in that fragment
-    /// (they are not folded into `commands.yaml`, and Flutter, which reads `commands.yaml` only, gets no stubs).
-    /// Mirrors the Android `Contract.load`.
+    /// Loads `file` and, when they sit next to it, `commands-reels.yaml` and `commands-gamification.yaml`: those
+    /// commands stay in their fragments (they are not folded into `commands.yaml`). Mirrors the Android `Contract.load`.
     static func load(from file: URL) throws -> YamlContract {
         let fragment = file.deletingLastPathComponent().appendingPathComponent("commands-reels.yaml")
+        let gamification = file.deletingLastPathComponent().appendingPathComponent("commands-gamification.yaml")
         var commands: [String: YamlCommandSpec] = [:]
-        for source in [file] + (FileManager.default.fileExists(atPath: fragment.path) ? [fragment] : []) {
+        for source in [file] + [fragment, gamification].filter({ FileManager.default.fileExists(atPath: $0.path) }) {
             try readEntries(from: source, into: &commands)
         }
         // D25: the reels drivers read the map form of `mountSlot` (`hostHeight`, points); `commands.yaml` is Flutter's contract
@@ -34,7 +34,10 @@ struct YamlContract {
 
     private static func readEntries(from file: URL, into commands: inout [String: YamlCommandSpec]) throws {
         let source = try String(contentsOf: file, encoding: .utf8)
-        guard let doc = try Yams.load(yaml: source) as? [String: Any],
+        // Read as the YAML 1.2 core schema, as the test steps are (`plainNode`): `Yams.load` reads an unquoted `on` as a
+        // boolean, which turns `setOwnAudioListedEarly`'s main key and its `on` argument into `true`.
+        guard let node = try Yams.compose(yaml: source),
+              let doc = plainNode(node) as? [String: Any],
               let list = doc["commands"] as? [[String: Any]]
         else {
             throw YamlTestFailure("\(file.lastPathComponent) has no commands list", line: 1)
@@ -66,7 +69,7 @@ struct YamlCommandSpec {
     let name: String
     let main: String?
 
-    /// Argument name to type: string|int|bool|map|list|json|duration.
+    /// Argument name to type: string|int|bool|number|map|list|json|duration.
     let args: [String: String]
     let required: [String]
 
@@ -110,6 +113,7 @@ struct YamlCommandSpec {
         case "string": value is String
         case "int": value is Int
         case "bool": value is Bool
+        case "number": value is Int || value is Double
         case "map": value is [String: Any]
         case "list": value is [Any]
         case "json": true
@@ -118,7 +122,7 @@ struct YamlCommandSpec {
                 (value as! String).startIndex..., in: value as! String)) != nil) || value is Int
         default: false
         }
-        if type != "string", type != "int", type != "bool", type != "map",
+        if type != "string", type != "int", type != "bool", type != "number", type != "map",
            type != "list", type != "json", type != "duration"
         {
             throw YamlTestFailure("commands.yaml: \(name).\(key) has unknown type \(type)")

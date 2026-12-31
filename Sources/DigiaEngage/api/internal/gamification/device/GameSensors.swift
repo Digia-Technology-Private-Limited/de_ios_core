@@ -117,6 +117,7 @@ final class GameMotionSource: NSObject {
     /// never available — the bridge intake already rejects them, so this
     /// only gates the hardware check.
     nonisolated static func hardwareAvailable(sensor: String) -> Bool {
+        if let phone = GameDeviceInfo.fakePhoneForTesting { return phone.sensors.contains(sensor) }
         switch sensor {
         case gyroscopeName: return probe.isGyroAvailable
         case accelerometerName: return probe.isAccelerometerAvailable
@@ -206,7 +207,22 @@ final class GameMotionSource: NSObject {
         restartHardware()
     }
 
+    /// Test seam: when set, the hardware is never touched; every start, restart and stop reports the streams that
+    /// are running now (sensor to hz; empty when stopped or suspended). Nil in production.
+    static var hardwareForTesting: ((GameMotionSource, [String: Double]) -> Void)?
+
+    /// Test seam: delivers one reading of an active sensor to the handler, as the hardware tick would.
+    func emitForTesting(sensor: String, x: Double, y: Double, z: Double) {
+        guard active[sensor] != nil, let handler else { return }
+        handler(GameMotionEvent(
+            sensor: sensor, x: x, y: y, z: z, t: (MonotonicClock.nowSeconds() - startUptime) * 1000))
+    }
+
     private func restartHardware() {
+        if let hook = Self.hardwareForTesting {
+            hook(self, active.mapValues(\.hz))
+            return
+        }
         stopHardware()
         if active[Self.accelerometerName] != nil {
             manager.accelerometerUpdateInterval = 1 / Self.maxHz
@@ -246,6 +262,10 @@ final class GameMotionSource: NSObject {
     }
 
     private func stopHardware() {
+        if let hook = Self.hardwareForTesting {
+            hook(self, [:])
+            return
+        }
         timer?.invalidate()
         timer = nil
         manager.stopAccelerometerUpdates()

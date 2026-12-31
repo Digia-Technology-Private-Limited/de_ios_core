@@ -35,4 +35,9 @@ final class DigiaDebugOverlayController: ObservableObject {
         isVisible = visible
         storage.set(visible, forKey: Self.keyVisible)
     }
+
+    /// Test-only: re-reads the flag from storage, as `init` does in a new process.
+    func reloadForTesting() {
+        isVisible = storage.bool(forKey: Self.keyVisible)
+    }
 }

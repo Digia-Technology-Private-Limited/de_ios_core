@@ -61,6 +61,8 @@ let yamlNetworkHandlers: [String: YamlHandler] = [
     let name = once ? "mockApiOnce" : "mockApi"
     var args = args
     let endpoint = try endpointName(world, args["endpoint"])
+    // A game endpoint makes this a gamification test: the fake skin answers its game web views.
+    if endpoint.hasPrefix("gamification") || endpoint == "skinBundle" { _ = yamlGame(world) }
     if let items = args["campaigns"] {
         if endpoint != "getCampaigns" || once || args["body"] != nil {
             throw YamlTestFailure(
@@ -69,6 +71,27 @@ let yamlNetworkHandlers: [String: YamlHandler] = [
                 line: world.step.line)
         }
         args["body"] = resolveSplashDir(world, try composeCampaigns(world, items as? [Any] ?? []))
+    }
+    // `envelope` (getCampaigns or a gamification endpoint, alone apart from status): the whole response as written,
+    // with no wrapping.
+    if args.keys.contains("envelope") {
+        let gameApi = YamlNetworkFake.gameApiEndpoints.contains(endpoint)
+        guard endpoint == "getCampaigns" || gameApi,
+              args.keys.allSatisfy({ ["endpoint", "envelope", "status"].contains($0) })
+        else {
+            throw YamlTestFailure(
+                "envelope is for mockApi getCampaigns or a gamification endpoint, alone apart from status",
+                expected: "mockApi: { endpoint: getCampaigns, envelope: ..., status: 200 }",
+                line: world.step.line)
+        }
+        let rule = YamlNetworkFake.Rule(status: args["status"] as? Int ?? 200, body: try world.json(args["envelope"]))
+        // A game endpoint's once-envelope is a single answer; getCampaigns keeps its envelope as a rule.
+        if once && gameApi {
+            world.network.addOnce(rule, for: endpoint)
+        } else {
+            world.network.setRule(rule, for: endpoint)
+        }
+        return
     }
     let hang = args["hang"] as? Bool ?? false
     let fail = args["fail"]
@@ -472,25 +495,37 @@ private func bodyContains(_ have: Any?, _ want: Any?) -> Bool {
         if fail as? String == "network" {
             return YamlNetworkFake.Rule(networkError: true)
         }
+        if fail as? String == "timeout" {
+            return YamlNetworkFake.Rule(timeout: true)
+        }
         let status: Int? = {
             if let code = fail as? Int { return code }
             return Int("\(fail)")
         }()
         guard let status else {
             throw YamlTestFailure(
-                "fail is not a status code or \"network\"",
-                expected: "e.g. 503 or network",
+                "fail is not a status code, \"network\" or \"timeout\"",
+                expected: "e.g. 503, network or timeout",
                 actual: "\(fail)",
                 line: world.step.line)
         }
         return YamlNetworkFake.Rule(status: status, body: "{}")
     }
     let raw = args["body"]
+    // The skin file: a `.html` path relative to the test file, served as its text.
+    if endpoint == "skinBundle", let path = raw as? String {
+        let url = world.yamlDir.appendingPathComponent(path)
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else {
+            throw YamlTestFailure("skin file not found", expected: "a file at \(url.path)", line: world.step.line)
+        }
+        return YamlNetworkFake.Rule(status: args["status"] as? Int ?? 200, body: text)
+    }
     let body: Any?
     if endpoint == "getCampaigns", raw != nil {
         body = ["data": ["response": ["campaigns": try campaigns(world, raw)]]]
     } else if let parsed = try world.json(raw) {
-        if endpoint == "userContext", let inner = parsed as? [String: Any] {
+        if endpoint == "userContext" || YamlNetworkFake.gameApiEndpoints.contains(endpoint),
+           let inner = parsed as? [String: Any] {
             // The inner response, wrapped as every Engage endpoint answers.
             body = ["isSuccess": true, "data": ["response": inner]]
         } else {

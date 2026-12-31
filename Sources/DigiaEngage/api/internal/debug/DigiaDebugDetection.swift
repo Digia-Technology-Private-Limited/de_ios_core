@@ -9,7 +9,12 @@ import Foundation
 /// instead inspects the app bundle itself, so it's correct regardless of how
 /// this framework was linked.
 enum DigiaDebugDetection {
+    /// Test-only: what `isDebugBuild()` answers while set, so a test can run a release build on a
+    /// simulator. nil (the default, and always in production) reads the build as below.
+    nonisolated(unsafe) static var isDebugBuildOverrideForTesting: Bool?
+
     static func isDebugBuild() -> Bool {
+        if let override = isDebugBuildOverrideForTesting { return override }
         // Simulator builds carry no provisioning profile but are never production.
         #if targetEnvironment(simulator)
         return true

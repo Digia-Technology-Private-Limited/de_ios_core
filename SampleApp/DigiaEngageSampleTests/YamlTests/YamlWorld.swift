@@ -73,6 +73,16 @@ final class YamlWorld {
     var yamlGameLayerToken: Int?
     var onPhone = false
     var onTablet = false
+    /// Whether the plain host screen draws a `DigiaHost`: `launchApp host: none` and `unmountHost` take it down,
+    /// `mountHost` and `remountHost` put it back.
+    var hostMounted = true
+    /// `launchApp host: auto`: the app draws no host of its own and calls `Digia.attach(to: window)`, so the SDK
+    /// adds its own `DigiaHostView`. Kept from the first launch, as `host` is ignored on a relaunch.
+    var attachesHost = false
+
+    /// `useViewHost`: every launch of the test builds the app from UIKit views and the SDK's View API
+    /// (`YamlViewHostScreen`) instead of SwiftUI's `DigiaHost`.
+    var useViewHost = false
 
     /// The first launch's host, kept across stopApp/relaunch rounds in one
     /// test: the contract ignores `host` on a relaunch.
@@ -106,6 +116,9 @@ final class YamlWorld {
     /// Whether `launchApp` has booted the SDK since the last `stopApp`.
     var launched = false
 
+    /// The gamification test's fake skin and game state (`commands-gamification.yaml`); nil in every other test.
+    var game: YamlGameSession?
+
     /// The network log size at the `clearState` launch; `mockApi` rules set
     /// before `launchApp` survive across launches within one test.
     var apiBaseline = 0
@@ -137,6 +150,10 @@ final class YamlWorld {
     /// `seedStorage` values by logical key, written at the next launch.
     var seeds: [String: Any] = [:]
 
+    /// The test seeded `legacy_install` or `analytics_database`: from then on every launch is a new process for
+    /// storage too (the migrator runs and the analytics queues reopen their files), not only for the SDK's state.
+    var restartsStorage = false
+
     /// The slots and anchors the test mounted on the plain host screen.
     let mounts = YamlHostMounts()
 
@@ -159,6 +176,9 @@ final class YamlWorld {
         // A splash test's events carry the test clock (`setTime` moves it anywhere), not the real time the
         // install began at; its analytics queues are emptied at every `clearState` launch.
         if isSplashTest { return true }
+        // A test that restarts storage reopens the queues after the `clearState` wipe, so nothing an earlier test
+        // queued is left; and the events an older SDK left (`legacy_install`) carry their own, older times.
+        if restartsStorage { return true }
         guard let text = event["occurred_at"] as? String else { return true }
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -176,6 +196,31 @@ final class YamlWorld {
     /// installs; clipboard, share and review come from `platform`.
     var customKVReceived: [[String: Any]] = []
 
+    /// Fake CEP plugins `registerCep` registered since the last launchApp, by id (`assertCep plugin`).
+    var extraCeps: [String: YamlRecordingCep] = [:]
+
+    /// How many of `customKVReceived` came before the latest launch (`assertHostHandled` reads from here).
+    var customKVLaunchMark = 0
+
+    /// The test uses `setActionHandler` or `assertHostHandled` (set by the runner from the file's steps). Only then
+    /// does launch install recording deep-link and open-URL handlers; every other test keeps today's none, so the
+    /// SDK opens those links itself and the opener assertions see them. Mirrors Android's `recordsHostHandlers`.
+    var recordsHostHandlers = false
+
+    /// What the host's deep-link and open-URL handlers received since the latest launch, by kind; see
+    /// `assertHostHandled`. Filled only when `recordsHostHandlers`.
+    var hostLinks: [String: [String]] = [:]
+
+    /// Every link handed to the OS opener or to a host deep-link / open-URL handler since the first launch, in order:
+    /// what `assertOpenedLinks` reads (`commands.yaml`: where the link went is not checked).
+    var openedLinks: [String] = []
+
+    /// A host deep-link or open-URL handler the driver installed received [link].
+    func recordHostLink(_ kind: String, _ link: String) {
+        hostLinks[kind, default: []].append(link)
+        openedLinks.append(link)
+    }
+
     // MARK: - Boot, relaunch, teardown
 
     /// Boots the real SDK serving [campaigns] through the fake network, with
@@ -184,19 +229,23 @@ final class YamlWorld {
     func bootForTest(
         clearState: Bool, mountPhone: Bool, mountTablet: Bool = false, mountHost: Bool = true, background: Bool = false,
         waitForReady: Bool = true, device: [String: Any]? = nil, withCep: Bool = true, wrapper: String? = nil,
-        realNetwork: Bool = false
+        realNetwork: Bool = false, analytics: AnalyticsConfig? = nil, fontFamily: String? = nil, attachHost: Bool = false
     ) async throws {
         let sdk = SDKInstance.shared
         // A relaunch keeps the first launch's host: the contract ignores `host`
         // on a relaunch, so golden files stay on the phone frame across their
         // stopApp/relaunch rounds.
-        if !bootedOnce { phoneHost = mountPhone; tabletHost = mountTablet; bootedOnce = true }
+        if !bootedOnce { phoneHost = mountPhone; tabletHost = mountTablet; attachesHost = attachHost; bootedOnce = true }
+        // `auto` is kept on a relaunch too: the SDK's attached host stays the only one.
+        let mountHost = mountHost && !attachesHost
         if let old = window {
             // A relaunch is a new process: the old screen goes with it.
             old.isHidden = true
             window = nil
         }
         sdk.resetForTesting()
+        // setNetworkOnline lasts one launch: every launch starts online.
+        PathNetworkMonitor.setSimulatedOnlineForTesting(nil)
         if !isSplashTest, SplashController.shared.phase != .idle {
             SplashController.shared.endForTesting()
         }
@@ -214,6 +263,9 @@ final class YamlWorld {
         // the `mockApi` step above); every other suite gets the general fake,
         // because a real player never loads the fixture media reliably in a
         // test process (the story and canvas videos it leaves flaky).
+        // `rebufferVideos` lasts for one test: no player a new launch sees is buffering.
+        YamlFakePlayer.setRebuffering(false)
+        YamlFakePlayer.resetForLaunch()
         MediaServices.override(videoPool: pipFixtureServed
             ? pipPlayerPool(MediaServices.current.videoLoader)
             : yamlVideoPlayerPool(MediaServices.current.videoLoader))
@@ -261,6 +313,11 @@ final class YamlWorld {
         FloaterStoryOrchestrator.disableExitAnimationForTesting = true
         InlineCarouselRenderer.autoPlaySleepForTesting = { try await clock.sleep(nanoseconds: $0) }
         DigiaInlineCanvasView.tickSleepForTesting = { try await clock.sleep(nanoseconds: $0) }
+        // Games: the haptics throttle, the prewarm discard timers and the rewards page's ready timeout.
+        GameHaptics.nowForTesting = { clock.nowSeconds }
+        GamePrewarmer.sleepForTesting = { try await clock.sleep(nanoseconds: $0) }
+        GamePrewarmer.nowForTesting = { Date(timeIntervalSinceReferenceDate: clock.nowSeconds) }
+        RewardsPageViewController.readySleepForTesting = { try await clock.sleep(nanoseconds: $0) }
         TrustedTimeAnchor.monotonicNsecForTesting = { UInt64(max(0, time.monotonicMs)) * 1_000_000 }
         // Waits, cap windows, the session and the user context all count on
         // the test's clocks, from before the SDK starts.
@@ -271,10 +328,13 @@ final class YamlWorld {
         // initialize after `foreground` must see the app on screen.
         sdk.launchedInBackground = { [weak self] in self?.inBackground ?? background }
         sdk.deviceFactsForTesting = device.map(Self.deviceFacts)
+        try await pinDefaultGamePhone(self)
         inBackground = background
         if clearState {
             // Splash tests only: a fresh install has an empty splash cache folder (and a folder at all).
             if isSplashTest { clearSplashFiles() }
+            // Gamification tests only: a fresh install has an empty skin cache.
+            if game != nil { YamlGameSession.clearSkinCache() }
             network.clearLog()
             mounts.items = []
             mounts.belowFold = []
@@ -305,6 +365,10 @@ final class YamlWorld {
             if defaults?.object(forKey: AppOpensCounter.storageKey) != nil {
                 defaults?.set(0, forKey: AppOpensCounter.storageKey)
             }
+            // What an older SDK left in the standard defaults (`seedStorage legacy_install`) goes with the install.
+            Self.removeLegacyInstall()
+            // A database path an `analytics_database: unavailable` test left blocked by a directory.
+            Self.unblockAnalyticsDatabases()
             // Clear persisted SQLite analytics & app-event rows cleanly through
             // their open connections (never unlink the files while open).
             let analyticsQueue = SQLiteAnalyticsQueue(
@@ -337,7 +401,16 @@ final class YamlWorld {
             // singleton whose in-memory flag survives the storage wipe.
             SDKInstance.shared.debugOverlayControllerSnapshot().setVisible(false)
         }
+        // An update over an older SDK: no storage version marker, so this launch's migrator moves the legacy keys. Only
+        // on a `clearState` launch: a relaunch keeps the marker the first migration wrote.
+        if clearState && seeds["legacy_install"] != nil {
+            UserDefaults(suiteName: SdkHarness.storageSuite)?.removeObject(forKey: "storage.version")
+        }
+        let databaseCondition = seeds["analytics_database"] as? String
         applySeeds()
+        if restartsStorage {
+            await sdk.restartStorageForTesting { Self.applyAnalyticsDatabase(databaseCondition) }
+        }
         ComponentTestHost.enableAccessibilityAutomation()
         GoldenFonts.install()
         // Thumbnail videos would otherwise play real frames during golden
@@ -368,7 +441,13 @@ final class YamlWorld {
             }
         }
         YamlImageStubLoader.resetRequestLog()
-        ActionPlatform.current = platform.actionPlatform
+        var actions = platform.actionPlatform
+        let osOpen = actions.open
+        actions.open = { [weak self] link in
+            osOpen(link)
+            self?.openedLinks.append(link)
+        }
+        ActionPlatform.current = actions
         guard let client = sdk.networkClient as? URLSessionNetworkClient else {
             throw YamlTestFailure("unexpected network client",
                                   expected: "URLSessionNetworkClient",
@@ -408,7 +487,13 @@ final class YamlWorld {
         // defers `initialize`) draws the app's first screen before `initialize`.
         let screenFirst = splashDrawsScreenBeforeInitialize(self)
         if screenFirst { try mount(mountPhone: phoneHost, mountTablet: tabletHost, mountHost: mountHost) }
-        let config = DigiaConfig(apiKey: "test-api-key", fontFamily: GoldenFonts.family, wrapperBinding: wrapper)
+        // `launchApp config` overrides the analytics keys and the host's font family only; without it, today's config exactly.
+        // A game test's host sets no font unless it asks (`config.fontFamily`): the golden font is for screenshots, which no
+        // game test takes, and a host family would hide the campaign's own from the skin's init.
+        let family = fontFamily ?? (yamlDir.lastPathComponent == "gamification" ? nil : GoldenFonts.family)
+        let config = analytics.map {
+            DigiaConfig(apiKey: "test-api-key", fontFamily: family, analyticsConfig: $0, wrapperBinding: wrapper)
+        } ?? DigiaConfig(apiKey: "test-api-key", fontFamily: family, wrapperBinding: wrapper)
         // Everything `initialize` does for this launch; a splash test can hold it back (`deferInitialize`) until
         // `initializeSdk`.
         let initializeApp: @MainActor () async throws -> Void = { [self] in
@@ -437,6 +522,12 @@ final class YamlWorld {
             // reset clears the runner's handlers, so every boot re-installs it.
             Digia.setCustomKVHandler { [weak self] payload in
                 self?.customKVReceived.append(payload.mapValues { $0 as Any })
+            }
+            customKVLaunchMark = customKVReceived.count
+            if recordsHostHandlers {
+                hostLinks = ["deepLink": [], "openURL": []]
+                Digia.setDeepLinkHandler { [weak self] link in self?.recordHostLink("deepLink", link) }
+                Digia.setOpenURLHandler { [weak self] link in self?.recordHostLink("openURL", link) }
             }
         }
         if isSplashTest && splash.deferInitialize {
@@ -511,13 +602,115 @@ final class YamlWorld {
                 // A previous install's device ID, seeding a returning device.
                 // Identity storage is scoped, so the key carries its domain.
                 defaults?.set("\(value)", forKey: "identity.device_id")
+            } else if key.hasPrefix("raw:"), let storageKey = rawStorageKey(String(key.dropFirst(4))) {
+                defaults?.set("\(value)", forKey: storageKey)
+            } else if key == "legacy_install", let legacy = value as? [String: Any] {
+                Self.writeLegacyInstall(legacy)
             }
         }
+    }
+
+    /// The standard-defaults keys an SDK from before the unified storage kept (`LocalStorageMigrator.swift`).
+    private static let legacyKeys = [
+        "digia_anonymous_id", "digia_engage_device_id", "digia_user_id", "digia_analytics_queue",
+        "digia_debug_overlay_bubble_visible", "digia_anchorless_capture_enabled", "digia_anchorless_capture_include_text",
+        "digia_anchorless_capture_include_media", "digia_anchorless_capture_include_structure",
+        "digia_component_registry_recording_enabled", "digia_live_testing_enabled", "digia_live_testing_device_name",
+    ]
+
+    private static func removeLegacyInstall() {
+        let standard = UserDefaults.standard
+        for key in legacyKeys { standard.removeObject(forKey: key) }
+        for key in standard.dictionaryRepresentation().keys where key.hasPrefix("freq:") {
+            standard.removeObject(forKey: key)
+        }
+    }
+
+    /// `seedStorage legacy_install`: writes where the older iOS SDK kept each value, in the standard defaults.
+    private static func writeLegacyInstall(_ legacy: [String: Any]) {
+        let standard = UserDefaults.standard
+        if let id = legacy["device_id"] { standard.set("\(id)", forKey: "digia_anonymous_id") }
+        if let user = legacy["user_id"] { standard.set("\(user)", forKey: "digia_user_id") }
+        if let queue = legacy["analytics_queue"] {
+            if let text = queue as? String {
+                standard.set(text, forKey: "digia_analytics_queue")
+            } else if let data = try? JSONSerialization.data(withJSONObject: queue),
+                      let text = String(data: data, encoding: .utf8) {
+                standard.set(text, forKey: "digia_analytics_queue")
+            }
+        }
+        for (campaignKey, state) in legacy["frequency"] as? [String: Any] ?? [:] {
+            standard.set("\(state)", forKey: "freq:\(campaignKey)")
+        }
+        if let visible = legacy["debug_bubble_visible"] as? Bool {
+            standard.set(visible, forKey: "digia_debug_overlay_bubble_visible")
+        }
+        if let name = (legacy["live_test"] as? [String: Any])?["device_name"] {
+            standard.set("\(name)", forKey: "digia_live_testing_device_name")
+        }
+    }
+
+    /// The analytics database files: the event queue and the host-app event queue.
+    private static func analyticsDatabasePaths() -> [String] {
+        [AnalyticsDatabaseOpener.fileName, AnalyticsDatabaseOpener.appEventsFileName].compactMap {
+            try? AnalyticsDatabaseOpener.defaultPath(fileName: $0)
+        }
+    }
+
+    private static func unblockAnalyticsDatabases() {
+        for path in analyticsDatabasePaths() {
+            var isDirectory: ObjCBool = false
+            if FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue {
+                try? FileManager.default.removeItem(atPath: path)
+            }
+        }
+    }
+
+    /// `seedStorage analytics_database`, run while the queues are closed: `corrupt` leaves bytes that are not a
+    /// database (no `-wal` or `-shm` beside them), `unavailable` a directory at the path. Nil (a later launch of the
+    /// test) puts back a path that can be opened; the files themselves stay.
+    private static func applyAnalyticsDatabase(_ condition: String?) {
+        let files = FileManager.default
+        for path in analyticsDatabasePaths() {
+            switch condition {
+            case "corrupt":
+                for suffix in ["", "-wal", "-shm", "-journal"] { try? files.removeItem(atPath: path + suffix) }
+                files.createFile(atPath: path, contents: Data(repeating: 0x5A, count: 4096))
+            case "unavailable":
+                for suffix in ["", "-wal", "-shm", "-journal"] { try? files.removeItem(atPath: path + suffix) }
+                try? files.createDirectory(atPath: path, withIntermediateDirectories: true)
+            default:
+                break
+            }
+        }
+        if condition == nil { unblockAnalyticsDatabases() }
+    }
+
+    /// `resizeHost`: the size of the window the app is drawn in, as a rotation or a split screen changes it, with the
+    /// app still running. A launch mounts its own window, so it starts at its host's size again.
+    func resizeHost(width: Int, height: Int) async throws {
+        guard width > 0, height > 0 else {
+            throw YamlTestFailure("bad resizeHost size", expected: "positive width and height",
+                                  actual: "\(width)x\(height)", line: step.line)
+        }
+        guard let window else {
+            throw YamlTestFailure("nothing to resize", expected: "launchApp before this command", line: step.line)
+        }
+        window.frame = CGRect(origin: .zero, size: CGSize(width: width, height: height))
+        // The host's controllers were framed by hand, so they are resized by hand.
+        func fill(_ controller: UIViewController) {
+            controller.view.frame = window.bounds
+            controller.children.forEach(fill)
+        }
+        window.rootViewController.map(fill)
+        window.layoutIfNeeded()
+        await settle()
     }
 
     private func mount(mountPhone: Bool, mountTablet: Bool = false, mountHost: Bool = true) throws {
         onPhone = mountPhone
         onTablet = mountTablet
+        hostMounted = mountHost
         if mountPhone {
             let device = sidewaysHost
                 ? ViewImageConfig(
@@ -536,7 +729,9 @@ final class YamlWorld {
             // nothing (existing overlay goldens keep matching), the mounted
             // slots otherwise, so slot content can be golden-tested.
             let phoneMounts = self.mounts
-            let host = UIHostingController(rootView: DigiaHost { YamlPhoneHome(mounts: phoneMounts, topInset: device.safeArea.top) }
+            let host: UIViewController = useViewHost
+                ? YamlViewHostScreen(mounts: phoneMounts, topInset: device.safeArea.top, withHost: true)
+                : UIHostingController(rootView: DigiaHost { YamlPhoneHome(mounts: phoneMounts, topInset: device.safeArea.top) }
                 .environment(\.canvasLottieRuntime, CanvasLottieRuntime(playbackMode: .frozen(progress: 0.5)))
                 .transaction { $0.animation = nil; $0.disablesAnimations = true })
             rootVC.addChild(host)
@@ -603,7 +798,19 @@ final class YamlWorld {
             // host: none boots the SDK with no DigiaHost at all: accepted
             // deliveries pend for a surface that never comes.
             let host: UIViewController
-            if mountHost {
+            if useViewHost && mountHost {
+                // The UIKit set-up the SDK documents first: its `DigiaHostViewController` as the window's root,
+                // holding the app's navigation controller, whose screen draws no host of its own.
+                let screen = YamlViewHostScreen(mounts: mounts, withHost: false)
+                let navigation = UINavigationController(rootViewController: screen)
+                navigation.setNavigationBarHidden(true, animated: false)
+                let root = DigiaHostViewController(content: navigation)
+                root.loadViewIfNeeded()
+                screen.adoptHost(root.view.subviews.compactMap { $0 as? DigiaHostView }.last)
+                host = root
+            } else if useViewHost {
+                host = YamlViewHostScreen(mounts: mounts, withHost: false)
+            } else if mountHost {
                 host = UIHostingController(rootView: DigiaHost { YamlHostHome(mounts: mounts) }
                 .environment(\.canvasLottieRuntime, CanvasLottieRuntime(playbackMode: .frozen(progress: 0.5)))
                     .transaction { $0.animation = nil; $0.disablesAnimations = true })
@@ -614,6 +821,8 @@ final class YamlWorld {
             }
             window.rootViewController = splashHostRoot(self, host)
             window.makeKeyAndVisible()
+            // host: auto: the screen above draws no DigiaHost; the SDK adds its own to the window's root.
+            if attachesHost { Digia.attach(to: window) }
             // Floaters read the device box from the app's window; pin it to
             // this window, as `deliverFloater` does for the harness, or the
             // window lands partly off-screen on a larger simulator.
@@ -687,6 +896,8 @@ final class YamlWorld {
         onTablet = false
         activeFloaterWindowGeometryOverride = nil
         SDKInstance.shared.resetForTesting()
+        PathNetworkMonitor.setSimulatedOnlineForTesting(nil)
+        DigiaDebugDetection.isDebugBuildOverrideForTesting = nil
         // Splash tests only: the process is gone, and its splash with it.
         restoreSplashProcess(self)
         launched = false
@@ -694,11 +905,17 @@ final class YamlWorld {
 
     func tearDown() {
         UIView.setAnimationsEnabled(true)
+        game?.end()
+        game = nil
         stop()
         clearSplashCache(self)
         StoryRailState.thumbnailPlaybackDisabledForTesting = false
         YamlImageStubLoader.failMissing = false
         Digia.setCustomKVHandler(nil)
+        if recordsHostHandlers {
+            Digia.setDeepLinkHandler(nil)
+            Digia.setOpenURLHandler(nil)
+        }
         if inBackground {
             // The next test starts in the foreground.
             inBackground = false
@@ -733,6 +950,10 @@ final class YamlWorld {
         FloaterStoryOrchestrator.disableExitAnimationForTesting = false
         InlineCarouselRenderer.autoPlaySleepForTesting = nil
         DigiaInlineCanvasView.tickSleepForTesting = nil
+        GameHaptics.nowForTesting = nil
+        GamePrewarmer.sleepForTesting = nil
+        GamePrewarmer.nowForTesting = nil
+        RewardsPageViewController.readySleepForTesting = nil
         TrustedTimeAnchor.monotonicNsecForTesting = nil
         SurveyClock.sleepForTesting = nil
         SurveyClock.nowForTesting = nil
@@ -801,6 +1022,8 @@ final class YamlWorld {
             if services.sessionReporter.isBusy && !network.isHolding("session") { return true }
         }
         if splashIsBusy { return true }
+        // Gamification tests only: a closing game, or a game page still loading.
+        if game?.isBusy == true { return true }
         return false
     }
 
@@ -925,6 +1148,8 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
         var status = 200
         var body: Any? = nil
         var networkError = false
+        /// `fail: timeout`: the request fails as the client's own timeout would.
+        var timeout = false
     }
 
     /// Answers the campaign bundle with the world's current campaigns, like
@@ -938,7 +1163,67 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
     private var rules: [String: Rule] = [:]
     private var once: [String: [Rule]] = [:]
     private var log: [YamlRequest] = []
-    private var held: [String: [CheckedContinuation<NetworkResponse?, Never>]] = [:]
+    private var held: [String: [Held]] = [:]
+
+    /// One request a `hang` rule parks until `releaseApi`, or until its own read timeout passes in the real time the
+    /// test waits (`waitRealTime`), as a real request's would. Guarded by [lock].
+    private final class Held: @unchecked Sendable {
+        var continuation: CheckedContinuation<NetworkResponse?, Never>?
+        var timedOut = false
+        /// The read timeout in ms, and [realWaitedMs] when the request was parked; nil limit waits for `releaseApi`.
+        var limitMs: Int64?
+        var waitedAtStart: Int64 = 0
+    }
+
+    /// Real milliseconds the test has waited (`waitRealTime`); a held request's own timeout counts these, not the
+    /// harness's own run time, so a test that holds a request and moves only its clock keeps it held. Guarded by [lock].
+    private var realWaitedMs: Int64 = 0
+
+    /// Adds [ms] of real waiting and ends every held request whose own read timeout has now passed.
+    func addRealWait(ms: Int64) {
+        let expired: [CheckedContinuation<NetworkResponse?, Never>] = lock.withLock {
+            realWaitedMs += ms
+            var due: [CheckedContinuation<NetworkResponse?, Never>] = []
+            for endpoint in held.keys {
+                held[endpoint]?.removeAll { request in
+                    guard let limit = request.limitMs, realWaitedMs - request.waitedAtStart >= limit,
+                          let continuation = request.continuation else { return false }
+                    request.continuation = nil
+                    request.timedOut = true
+                    due.append(continuation)
+                    return true
+                }
+            }
+            return due
+        }
+        expired.forEach { $0.resume(returning: nil) }
+    }
+
+    /// Parks a request on [endpoint]. Nil when it is released with no answer; throws `URLError(.timedOut)` when
+    /// [timeout] (seconds of `waitRealTime`) passes first. A request without a timeout waits for `releaseApi`.
+    private func hold(_ endpoint: String, timeout: TimeInterval?) async throws -> NetworkResponse? {
+        let request = Held()
+        let answer = await withCheckedContinuation { continuation in
+            lock.withLock {
+                request.continuation = continuation
+                if let timeout, timeout > 0 {
+                    request.limitMs = Int64(timeout * 1000)
+                    request.waitedAtStart = realWaitedMs
+                }
+                held[endpoint, default: []].append(request)
+            }
+        }
+        if lock.withLock({ request.timedOut }) { throw URLError(.timedOut) }
+        return answer
+    }
+
+    /// Takes the continuations out of [requests]; call under [lock].
+    private static func take(_ requests: [Held]) -> [CheckedContinuation<NetworkResponse?, Never>] {
+        requests.compactMap { request in
+            defer { request.continuation = nil }
+            return request.continuation
+        }
+    }
     private var _inFlightCount = 0
 
     /// Unheld requests currently inside `execute` / `executeMultipart`.
@@ -994,7 +1279,22 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
         "liveTestAck": "/api/v1/engage/sdk/testInvocation/ack",
         "liveTestEvent": "/api/v1/engage/sdk/testInvocation/event",
         "liveTestConnect": "/api/v1/engage/sdk/live/connect",
+        // Gamification (commands-gamification.yaml): the backend calls and the skin file download.
+        "gamificationGrantChance": "/api/v1/engage/sdk/gamification/grantChance",
+        "gamificationState": "/api/v1/engage/sdk/gamification/state",
+        "gamificationPlay": "/api/v1/engage/sdk/gamification/play",
+        "gamificationPeek": "/api/v1/engage/sdk/gamification/peek",
+        "gamificationGetRewards": "/api/v1/engage/sdk/gamification/getRewards",
+        "skinBundle": "/index.html",
     ]
+
+    /// The gamification endpoints whose answer is wrapped `{ isSuccess, data: { response } }`.
+    static let gameApiEndpoints: Set<String> = [
+        "gamificationGrantChance", "gamificationState", "gamificationPlay", "gamificationPeek", "gamificationGetRewards",
+    ]
+
+    /// The skin a game download gets when no `mockApi skinBundle` names one (commands-gamification.yaml).
+    static let defaultSkinPath = "sdk_testing_fixtures/gamification/skins/stub_skin.html"
 
     static func endpointName(for url: URL) -> String {
         let absolute = url.absoluteString
@@ -1123,14 +1423,12 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
             if rule.hang {
                 tracked = false
                 endInFlight()
-                let heldAnswer = await withCheckedContinuation { continuation in
-                    lock.lock()
-                    held[endpoint, default: []].append(continuation)
-                    lock.unlock()
-                }
+                let heldAnswer = try await hold(endpoint, timeout: request.readTimeout)
                 if let heldAnswer { return heldAnswer }
             } else if rule.networkError {
                 throw URLError(.notConnectedToInternet)
+            } else if rule.timeout {
+                throw URLError(.timedOut)
             } else if let response = answer(rule) {
                 return response
             }
@@ -1159,12 +1457,7 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
             if rule.hang {
                 tracked = false
                 endInFlight()
-                let heldAnswer = await withCheckedContinuation { continuation in
-                    lock.lock()
-                    held[endpoint, default: []].append(continuation)
-                    lock.unlock()
-                }
-                if let heldAnswer { return .reply(heldAnswer) }
+                if let heldAnswer = try? await hold(endpoint, timeout: nil) { return .reply(heldAnswer) }
             } else if rule.networkError {
                 return .drop
             } else if let response = answer(rule) {
@@ -1217,6 +1510,13 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
             ])
             return NetworkResponse(statusCode: 200, headers: [:], body: body, isSuccessful: true)
         }
+        if endpoint == "skinBundle" {
+            // The stub skin, read from the workspace fixtures.
+            let skin = FixtureLoader.workspaceURL()
+                .flatMap { try? Data(contentsOf: $0.appendingPathComponent(Self.defaultSkinPath)) } ?? Data()
+            return NetworkResponse(
+                statusCode: 200, headers: ["Content-Type": "text/html"], body: skin, isSuccessful: true)
+        }
         if endpoint == "recordPageCapture" {
             // Unmocked, the upload succeeds, as other endpoints' defaults do.
             return NetworkResponse(
@@ -1235,10 +1535,15 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
         lock.withLock { rules[endpoint]?.hang == true || !(held[endpoint]?.isEmpty ?? true) }
     }
 
+    /// Whether a request to the endpoint is parked by a `hang` rule now (armed alone is not enough).
+    func hasParked(_ endpoint: String) -> Bool {
+        lock.withLock { !(held[endpoint]?.isEmpty ?? true) }
+    }
+
     /// Answers every held request as the harness would, so none outlives the test.
     func releaseAll() {
         lock.withLock {
-            let all = held.values.flatMap { $0 }
+            let all = Self.take(held.values.flatMap { $0 })
             held.removeAll()
             return all
         }.forEach { $0.resume(returning: nil) }
@@ -1248,7 +1553,7 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
     /// Returns false when nothing was held.
     func release(endpoint: String, with rule: Rule?) -> Bool {
         lock.lock()
-        let pending = held.removeValue(forKey: endpoint) ?? []
+        let pending = Self.take(held.removeValue(forKey: endpoint) ?? [])
         if rules[endpoint]?.hang == true { rules.removeValue(forKey: endpoint) }
         lock.unlock()
         guard !pending.isEmpty else { return false }
@@ -1275,11 +1580,7 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
             if rule.hang {
                 tracked = false
                 endInFlight()
-                let heldAnswer = await withCheckedContinuation { continuation in
-                    lock.lock()
-                    held[endpoint, default: []].append(continuation)
-                    lock.unlock()
-                }
+                let heldAnswer = try await hold(endpoint, timeout: nil)
                 if let heldAnswer { return heldAnswer }
             } else if rule.networkError {
                 throw URLError(.notConnectedToInternet)
@@ -1341,11 +1642,22 @@ private final class YamlSseSubscription: CancellableSubscription, @unchecked Sen
 /// is ready, as the contract says), and records every call the SDK makes.
 @MainActor
 final class YamlRecordingCep: DigiaCEPPlugin {
-    let id = "yaml-test"
+    /// `yaml-test` for the plugin `launchApp` attaches; a `registerCep` plugin carries its own.
+    init(id: String = "yaml-test") { self.id = id }
+    let id: String
     private(set) var host: DigiaCEPHost?
 
     /// `{ call: setup|teardown|onScreenChanged|trackEvent, ... }`, in order.
     private(set) var calls: [[String: Any]] = []
+
+    /// The calls and the deliveries in the order they happened: an index into `calls`, or `-1 - n` for delivery n.
+    /// `assertCep` reads it, so a trigger sits between the calls around it, as on Android and Flutter.
+    private(set) var order: [Int] = []
+
+    private func record(_ call: [String: Any]) {
+        order.append(calls.count)
+        calls.append(call)
+    }
 
     /// Every delivery, in delivery order, with the trigger as delivered.
     private(set) var deliveries: [(trigger: CEPTriggerPayload, presentation: any CampaignPresentation)] = []
@@ -1369,26 +1681,27 @@ final class YamlRecordingCep: DigiaCEPPlugin {
         _ = presentation.onSignal { [weak self] signal in
             self?.signals[key, default: []].append(signal.type)
         }
+        order.append(-1 - deliveries.count)
         deliveries.append((payload, presentation))
     }
 
     func attach(host: DigiaCEPHost) {
         self.host = host
-        calls.append(["call": "setup"])
+        record(["call": "setup"])
         flush()
     }
 
     func detach() {
-        calls.append(["call": "teardown"])
+        record(["call": "teardown"])
         host = nil
     }
 
     func onScreenChanged(_ screenName: String) {
-        calls.append(["call": "onScreenChanged", "screenName": screenName])
+        record(["call": "onScreenChanged", "screenName": screenName])
     }
 
     func trackEvent(_ eventName: String, properties: [String: Any]) {
-        calls.append(["call": "trackEvent", "name": eventName, "properties": properties])
+        record(["call": "trackEvent", "name": eventName, "properties": properties])
     }
 
     func onHostReady() {
@@ -1674,6 +1987,10 @@ final class YamlHostMounts: ObservableObject {
     /// counted by the box's tap handler. Reset when the anchor is mounted.
     var anchorTaps: [String: Int] = [:]
 
+    /// Where a slot or anchor mounted with `align` sits in the host column
+    /// (`left`, `center`, `right`). One without keeps the stretched layout exactly.
+    @Published var aligns: [Item: String] = [:]
+
     func slotMounted(_ key: String) -> Bool {
         items.contains(Item(kind: "slot", key: key)) || belowFold.contains(Item(kind: "slot", key: key))
     }
@@ -1743,6 +2060,19 @@ struct YamlHostHome: View {
 
     @ViewBuilder
     private func hostSlot(_ item: YamlHostMounts.Item) -> some View {
+        if let align = mounts.aligns[item] {
+            // `mountSlot`/`mountAnchor align`: a slot half the column's width, an anchor box 96 wide, at that edge.
+            let edge: Alignment = align == "left" ? .leading : align == "right" ? .trailing : .center
+            YamlAlignedBox(widthFactor: item.kind == "slot" ? 0.5 : nil, fixedWidth: 96, edge: edge) {
+                unalignedSlot(item)
+            }
+        } else {
+            unalignedSlot(item)
+        }
+    }
+
+    @ViewBuilder
+    private func unalignedSlot(_ item: YamlHostMounts.Item) -> some View {
         if item.kind == "slot" {
             // A test hook for tapSlot (and any slot-frame lookup): the driver
             // host, never the SDK. `children: .contain`, like the SDK's own
@@ -1754,6 +2084,8 @@ struct YamlHostHome: View {
                 .accessibilityIdentifier("slot:\(item.key)")
                 // The reels tests boot on an unmetered link and change it with `setLinkMetered`; nil for every other test.
                 .environment(\.storySlowNetwork, yamlReelsLinkOverride)
+                // The reels tests that set a volume level hear the hardware keys through the driver's seam; the system's for every other test.
+                .environment(\.volumeObserver, yamlReelsVolumeOverride ?? SystemVolumeObserver())
         } else {
             DigiaAnchor(anchorKey: item.key) {
                 // The app's own tap handler counts the taps that reach it (assertAnchorTapped).
@@ -1762,6 +2094,30 @@ struct YamlHostHome: View {
                     .onTapGesture { mounts.anchorTaps[item.key, default: 0] += 1 }
             }
         }
+    }
+}
+
+/// `mountSlot`/`mountAnchor align`: its one child gets [widthFactor] of the offered width (or [fixedWidth]) and the
+/// full offered height, placed at [edge] of the column.
+struct YamlAlignedBox: Layout {
+    let widthFactor: CGFloat?
+    let fixedWidth: CGFloat
+    let edge: Alignment
+
+    private func childWidth(_ total: CGFloat) -> CGFloat { widthFactor.map { total * $0 } ?? fixedWidth }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 390
+        let size = subviews.first?.sizeThatFits(ProposedViewSize(width: childWidth(width), height: proposal.height)) ?? .zero
+        return CGSize(width: width, height: size.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let child = subviews.first else { return }
+        let width = childWidth(bounds.width)
+        let x: CGFloat = edge == .leading ? bounds.minX : edge == .trailing ? bounds.maxX - width : bounds.midX - width / 2
+        child.place(at: CGPoint(x: x, y: bounds.minY), anchor: .topLeading,
+                    proposal: ProposedViewSize(width: width, height: bounds.height))
     }
 }
 

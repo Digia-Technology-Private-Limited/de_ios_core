@@ -173,19 +173,38 @@ struct GameDeviceInfo: Equatable, Sendable {
     }
 
     static func hapticsAllowedNow() -> Bool {
-        !UIAccessibility.isReduceMotionEnabled
+        !(fakePhoneForTesting?.reducedMotion ?? UIAccessibility.isReduceMotionEnabled)
     }
+
+    /// The facts a fake phone reports (`setGameDevice` in the YAML driver).
+    struct FakePhone: Sendable {
+        var ramMb: Int
+        var availableRamMb: Int?
+        var cores: Int
+        var batteryPercent: Int?
+        var charging: Bool?
+        var powerSave: Bool
+        var thermal: ProcessInfo.ThermalState
+        var reducedMotion: Bool
+        var sensors: [String]
+    }
+
+    /// Test seam: when set, `current`, `hapticsAllowedNow` and the motion source's sensor list read this phone
+    /// instead of `ProcessInfo` / `UIDevice` / CoreMotion. Nil in production.
+    nonisolated(unsafe) static var fakePhoneForTesting: FakePhone?
 
     /// Reads the live device facts for `init`. Every read is permission-free; one that is
     /// unavailable is left out of `facts` (unknown), never guessed.
     @MainActor
     static func current(sdkVersion: String) -> GameDeviceInfo {
         let process = ProcessInfo.processInfo
-        let ramMb = Int(process.physicalMemory / 1_024 / 1_024)
-        let cores = process.activeProcessorCount
-        let thermal = thermalName(process.thermalState)
-        let lowPower = process.isLowPowerModeEnabled
-        let reducedMotion = UIAccessibility.isReduceMotionEnabled
+        let phone = fakePhoneForTesting
+        let ramMb = phone?.ramMb ?? Int(process.physicalMemory / 1_024 / 1_024)
+        let cores = phone?.cores ?? process.activeProcessorCount
+        let thermalState = phone?.thermal ?? process.thermalState
+        let thermal = thermalName(thermalState)
+        let lowPower = phone?.powerSave ?? process.isLowPowerModeEnabled
+        let reducedMotion = phone?.reducedMotion ?? UIAccessibility.isReduceMotionEnabled
         var sensors: [String] = []
         for name in GameMotionSource.orderedSensorNames
         where GameMotionSource.hardwareAvailable(sensor: name) {
@@ -194,7 +213,7 @@ struct GameDeviceInfo: Equatable, Sendable {
         let facts = GameDeviceTier.scored(
             readFacts(
                 process: process, ramMb: ramMb, cores: cores, lowPower: lowPower,
-                reducedMotion: reducedMotion, thresholds: measurementThresholds))
+                reducedMotion: reducedMotion, thresholds: measurementThresholds, phone: phone))
         return GameDeviceInfo(
             osVersion: UIDevice.current.systemVersion,
             sdkVersion: sdkVersion,
@@ -216,11 +235,12 @@ struct GameDeviceInfo: Equatable, Sendable {
     @MainActor
     private static func readFacts(
         process: ProcessInfo, ramMb: Int, cores: Int, lowPower: Bool, reducedMotion: Bool,
-        thresholds: GameMeasurementThresholds = measurementThresholds
+        thresholds: GameMeasurementThresholds = measurementThresholds, phone: FakePhone? = nil
     ) -> [String: TierOperand] {
         // The app's remaining memory budget; 0 means unavailable (simulator, older OS).
         let availableBytes = os_proc_available_memory()
-        let availableMb: Int? = availableBytes > 0 ? Int(availableBytes / 1_024 / 1_024) : nil
+        var availableMb: Int? = availableBytes > 0 ? Int(availableBytes / 1_024 / 1_024) : nil
+        if let phone { availableMb = phone.availableRamMb }
 
         // Battery reads need monitoring on; restore the host's setting afterwards.
         let device = UIDevice.current
@@ -229,23 +249,28 @@ struct GameDeviceInfo: Equatable, Sendable {
         let rawLevel = device.batteryLevel
         let state = device.batteryState
         device.isBatteryMonitoringEnabled = wasMonitoring
-        let batteryPct: Int? = rawLevel >= 0 ? Int((rawLevel * 100).rounded()) : nil
-        let charging: Bool? = switch state {
+        var batteryPct: Int? = rawLevel >= 0 ? Int((rawLevel * 100).rounded()) : nil
+        var charging: Bool? = switch state {
         case .charging, .full: true
         case .unplugged: false
         default: nil
         }
+        if let phone {
+            batteryPct = phone.batteryPercent
+            charging = phone.charging
+        }
+        let thermalState = phone?.thermal ?? process.thermalState
 
         var facts: [String: TierOperand] = [
             "totalRamInMb": .number(Double(ramMb)),
             "isPowerSaveMode": .bool(lowPower),
-            "thermalStatus": .string(thermalName(process.thermalState)),
+            "thermalStatus": .string(thermalName(thermalState)),
             "isReduceMotionEnabled": .bool(reducedMotion),
             "cpuCores": .number(Double(cores)),
             "cpuLevel": .number(Double(cpuLevel(cores: cores, ramMb: ramMb, thresholds: thresholds))),
             "memoryLevel": .number(Double(memoryLevel(
                 totalMb: ramMb, availableMb: availableMb, thresholds: thresholds))),
-            "thermalLevel": .number(Double(thermalLevel(process.thermalState))),
+            "thermalLevel": .number(Double(thermalLevel(thermalState))),
             "batteryLevel": .number(Double(batteryLevel(
                 percentage: batteryPct, charging: charging == true, thresholds: thresholds))),
         ]

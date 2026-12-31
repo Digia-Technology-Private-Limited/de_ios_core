@@ -24,6 +24,46 @@ let yamlStoryVideoHandlers: [String: YamlHandler] = [
     "assertMedia": assertMedia,
     "assertStoryCache": assertStoryCache,
     "tapCanvasVideoControl": tapCanvasVideoControl,
+    "assertCanvasVideo": assertCanvasVideo,
+    "rebufferVideos": { world, args in
+        _ = try world.sdk
+        YamlFakePlayer.setRebuffering(args["on"] as? Bool ?? false)
+        await world.settle()
+    },
+    // The fakes hold the decoders (`YamlFakePlayer.decoderCapacity`): an item made beyond the limit fails with
+    // AVFoundation's decoder-busy error, which the engine and the floater handle as on a phone.
+    "setVideoDecoders": { world, args in
+        _ = try world.sdk
+        guard let capacity = args["capacity"] as? Int, capacity >= 0 else {
+            throw YamlTestFailure("setVideoDecoders needs a capacity of 0 or more", line: world.step.line)
+        }
+        YamlFakePlayer.setDecoderCapacity(capacity)
+    },
+    // The OS takes a playing video's decoder: its item fails with AVFoundation's decoder error.
+    "evictVideo": { world, args in
+        _ = try world.sdk
+        var playing = YamlFakePlayer.launched.filter { $0.rate > 0 }
+        let campaign = args["campaign"] as? String
+        if let campaign {
+            // The player of the campaign's video: a fake whose item was made for a video file the campaign names.
+            guard let body = world.campaigns.first(where: { $0["campaignKey"] as? String == campaign }) else {
+                throw YamlTestFailure(
+                    "evictVideo: no campaign \"\(campaign)\"", expected: "a campaign mockApi served",
+                    line: world.step.line)
+            }
+            let files = Set(yamlVideoURLs(in: body).map(yamlVideoFileName))
+            playing = playing.filter { $0.sourceURL.map { files.contains(yamlVideoFileName($0)) } ?? false }
+        }
+        guard let player = playing.max(by: { $0.startedAt < $1.startedAt }) else {
+            throw YamlTestFailure(
+                "evictVideo: no playing video\(campaign.map { " for \"\($0)\"" } ?? "")",
+                expected: "a playing video",
+                actual: "playing: \(YamlFakePlayer.launched.filter { $0.rate > 0 }.map { $0.sourceURL ?? "?" })",
+                line: world.step.line)
+        }
+        player.loseDecoder()
+        await world.settle()
+    },
     "mockPoster": { _, _ in
         throw YamlTestFailure(
             "mockPoster is not supported on iOS",
@@ -37,6 +77,23 @@ let yamlStoryVideoHandlers: [String: YamlHandler] = [
             actual: "file-loaded videos, with no poster seam to observe")
     },
 ]
+
+/// Every video URL a campaign body names (strings ending in a video extension), as Android's `videoUrlsOf`.
+private func yamlVideoURLs(in json: Any?) -> [String] {
+    switch json {
+    case let object as [String: Any]: return object.values.flatMap(yamlVideoURLs)
+    case let array as [Any]: return array.flatMap(yamlVideoURLs)
+    case let string as String:
+        return string.range(of: #"\.(mp4|m3u8|webm|mov)(\?.*)?$"#, options: .regularExpression) != nil ? [string] : []
+    default: return []
+    }
+}
+
+/// A video URL's file name, without its query.
+private func yamlVideoFileName(_ url: String) -> String {
+    String(url.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first ?? "")
+        .split(separator: "/").last.map(String.init) ?? url
+}
 
 /// Every story-video turn the running test has seen, sampled from the live
 /// view hierarchy. Held strongly: an `ObjectIdentifier` of a released player
@@ -630,6 +687,15 @@ private func pointOnScreen(_ point: String, in window: UIWindow) throws -> CGPoi
         if let presented = vc.presentedViewController { out.append(contentsOf: findPlayerVCs(presented)) }
         return out
     }
+    // A video whose player was taken shows its still with a play glyph and no player controls: play taps the glyph.
+    if action == "play", canvasPlayer(world, slot: slot, in: window) == nil,
+       let glyph = lostStillGlyph(world, slot: slot, in: window)
+    {
+        let frame = glyph.accessibilityFrame
+        try TouchSynthesizer.tap(at: window.convert(CGPoint(x: frame.midX, y: frame.midY), from: nil), in: window)
+        await world.settle()
+        return
+    }
     guard let playerVC = findPlayerVCs(window.rootViewController).last, let player = playerVC.player else {
         throw YamlTestFailure(
             "no canvas AVPlayerViewController found in slot \"\(slot)\"",
@@ -637,6 +703,24 @@ private func pointOnScreen(_ point: String, in window: UIWindow) throws -> CGPoi
             line: world.step.line)
     }
     switch action {
+    case "mute", "unmute":
+        // AVKit's own mute button sets the player's isMuted, as this does; the player in this slot, not the last one.
+        guard let slotPlayer = canvasPlayer(world, slot: slot, in: window) else {
+            throw YamlTestFailure(
+                "no canvas video player found in slot \"\(slot)\"",
+                expected: "a visible digia/videoPlayer with showControls: true",
+                line: world.step.line)
+        }
+        // As on the other stacks, the control offers only the state the video is not in.
+        let offers = slotPlayer.isMuted ? "Unmute" : "Mute"
+        let wanted = action == "mute" ? "Mute" : "Unmute"
+        if offers != wanted {
+            throw YamlTestFailure(
+                "the mute control in slot \"\(slot)\" offers \"\(offers)\"",
+                expected: "a control that offers \"\(wanted)\"", actual: offers, line: world.step.line)
+        }
+        slotPlayer.isMuted = action == "mute"
+        await world.settle()
     case "pause":
         player.pause()
         await world.settle()
@@ -699,10 +783,86 @@ private func pointOnScreen(_ point: String, in window: UIWindow) throws -> CGPoi
     default:
         throw YamlTestFailure(
             "tapCanvasVideoControl: unknown action \"\(action)\"",
-            expected: "play, pause or fullscreen",
+            expected: "play, pause, fullscreen, mute or unmute",
             actual: action,
             line: world.step.line)
     }
+}
+
+/// The player of the `AVPlayerViewController` drawn inside the mounted [slot] (its centre inside the slot's frame), or nil.
+@MainActor private func canvasPlayer(_ world: YamlWorld, slot: String, in window: UIWindow) -> AVPlayer? {
+    guard let slotView = YamlWorld.find(in: window, where: { YamlWorld.identifier(of: $0) == "slot:\(slot)" }),
+          !slotView.accessibilityFrame.isEmpty
+    else { return nil }
+    let slotFrame = window.convert(slotView.accessibilityFrame, from: window.screen.coordinateSpace)
+    func walk(_ vc: UIViewController?) -> [AVPlayerViewController] {
+        guard let vc else { return [] }
+        var out: [AVPlayerViewController] = []
+        if let p = vc as? AVPlayerViewController { out.append(p) }
+        for child in vc.children { out += walk(child) }
+        return out + walk(vc.presentedViewController)
+    }
+    return walk(window.rootViewController).last { playerVC in
+        guard playerVC.player != nil, playerVC.view.window === window else { return false }
+        let frame = playerVC.view.convert(playerVC.view.bounds, to: window)
+        return slotFrame.contains(CGPoint(x: frame.midX, y: frame.midY))
+    }?.player
+}
+
+/// Whether the mounted [slot] shows the "Play video" glyph a canvas video draws once its player was taken.
+@MainActor private func slotShowsLostStill(_ world: YamlWorld, slot: String, in window: UIWindow) -> Bool {
+    lostStillGlyph(world, slot: slot, in: window) != nil
+}
+
+/// The "Play video" glyph of [slot]'s lost still, if it shows one.
+@MainActor private func lostStillGlyph(_ world: YamlWorld, slot: String, in window: UIWindow) -> NSObject? {
+    guard let slotView = YamlWorld.find(in: window, where: { YamlWorld.identifier(of: $0) == "slot:\(slot)" }),
+          !slotView.accessibilityFrame.isEmpty
+    else { return nil }
+    let slotFrame = slotView.accessibilityFrame
+    return YamlWorld.findAll(in: window, where: { $0.accessibilityLabel == "Play video" }).first { glyph in
+        slotFrame.contains(CGPoint(x: glyph.accessibilityFrame.midX, y: glyph.accessibilityFrame.midY))
+    }
+}
+
+/// The embedded `digia/videoPlayer` in [slot]: whether it plays now and whether it plays muted. Polls, as a play the
+/// step before asked for reports a beat later.
+@MainActor private func assertCanvasVideo(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    let slot = args["slot"] as? String ?? ""
+    let wantPlaying = args["playing"] as? Bool
+    let wantMuted = args["muted"] as? Bool
+    if wantPlaying == nil && wantMuted == nil {
+        throw YamlTestFailure(
+            "assertCanvasVideo: nothing to check", expected: "playing or muted", line: world.step.line)
+    }
+    guard world.mounts.slotMounted(slot), let window = world.window else {
+        throw YamlTestFailure(
+            "no slot \"\(slot)\" is mounted", expected: "a mountSlot before this step", line: world.step.line)
+    }
+    // No player counts as not playing only while the slot shows the lost-still play glyph; an empty slot is no video.
+    func state() -> (playing: Bool, muted: Bool)? {
+        if let player = canvasPlayer(world, slot: slot, in: window) { return (player.rate > 0, player.isMuted) }
+        return slotShowsLostStill(world, slot: slot, in: window) ? (false, false) : nil
+    }
+    func holds(_ got: (playing: Bool, muted: Bool)?) -> Bool {
+        guard let got else { return false }
+        if canvasPlayer(world, slot: slot, in: window) == nil { return wantPlaying == false && wantMuted == nil }
+        return (wantPlaying.map { $0 == got.playing } ?? true) && (wantMuted.map { $0 == got.muted } ?? true)
+    }
+    let deadline = Date().addingTimeInterval(3)
+    var got = state()
+    while !holds(got), Date() <= deadline {
+        try? await Task.sleep(nanoseconds: 15_000_000)
+        got = state()
+    }
+    if holds(got) { return }
+    throw YamlTestFailure(
+        "canvas video in slot \"\(slot)\"",
+        expected: [wantPlaying.map { "playing: \($0)" }, wantMuted.map { "muted: \($0)" }]
+            .compactMap { $0 }.joined(separator: ", "),
+        actual: got.map { "playing: \($0.playing), muted: \($0.muted)" } ?? "no canvas video in slot",
+        line: world.step.line)
 }
 
 /// The splash-mode video players seen this launch: each `SplashVideoSurface` makes one `SplashPlayerView`. A view is
