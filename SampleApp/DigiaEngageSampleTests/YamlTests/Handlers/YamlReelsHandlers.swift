@@ -173,8 +173,9 @@ private enum PagerPage: Equatable {
 @MainActor private func slotPager(_ world: YamlWorld, _ key: String) -> ReelsPagerCollectionView? {
     guard let window = world.window, let frame = slotFrame(world, key) else { return nil }
     return views(under: window).compactMap { $0 as? ReelsPagerCollectionView }.first { pager in
+        // The pager's top edge: a slot shorter than its campaign cuts the pager's bottom off, so its middle can sit outside.
         let bounds = pager.convert(pager.bounds, to: window)
-        return frame.insetBy(dx: -1, dy: -1).contains(CGPoint(x: bounds.midX, y: bounds.midY))
+        return frame.insetBy(dx: -1, dy: -1).contains(CGPoint(x: bounds.midX, y: bounds.minY + 1))
     }
 }
 
@@ -759,7 +760,9 @@ private let slotPlayerKeys: Set<String> = [
     }
     // D25: the player's laid-out height in points, within 1 (the host's fixed height with `adaptToSlotHeight`, else today's rule).
     if let want = args["slotHeight"] as? Double ?? (args["slotHeight"] as? Int).map(Double.init) {
-        let height = Double(pager.convert(pager.bounds, to: window).height)
+        // The part the slot shows: a slot shorter than its campaign cuts the pager's bottom off.
+        let bounds = pager.convert(pager.bounds, to: window)
+        let height = Double(slotFrame(world, key).map { bounds.intersection($0).height } ?? bounds.height)
         if abs(height - want) > 1 {
             return fail("the slot player is \(String(format: "%.1f", height)) pt tall", "slotHeight: \(want)", "slotHeight: \(String(format: "%.1f", height))")
         }
