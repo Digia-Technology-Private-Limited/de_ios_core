@@ -200,7 +200,7 @@ enum GamePrewarmer {
             return
         }
         Task { @MainActor in
-            guard (try? await sleep(UInt64(seconds * 1_000_000_000))) != nil else { return }
+            guard (try? await sleep(DigiaSafe.nanoseconds(seconds: seconds))) != nil else { return }
             body()
         }
     }
