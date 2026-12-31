@@ -2771,10 +2771,13 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         case "Digia Experience Dismissed":
             return GuideEvent.Dismissed(
                 dismissReason: str("dismiss_reason") ?? DismissReason.userClose.value,
-                abandonedAtItem: int("abandoned_at_step") ?? int("step_index"),
-                itemTotal: int("step_total"))
+                abandonedAtItem: str("dismiss_reason") == "completed" ? nil : (int("abandoned_at_step") ?? int("step_index")),
+                itemTotal: int("step_total"),
+                dwellMs: (props["dwell_ms"] as? NSNumber)?.int64Value)
         case "Digia Experience Completed":
-            return GuideEvent.Completed(itemTotal: int("step_total"))
+            return GuideEvent.Completed(
+                itemTotal: int("step_total"),
+                timeToCompleteMs: (props["time_to_complete_ms"] as? NSNumber)?.int64Value)
         default:
             return nil
         }
