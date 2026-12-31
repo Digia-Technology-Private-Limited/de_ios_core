@@ -31,7 +31,7 @@ struct CanvasButtonRendererTests {
                     "fill": ["type": "solid", "color": "#007AFF"]
                 ]
             ])
-            guard case .button(_, _, _, let style, _, _, _, _, _, _) = widget else {
+            guard case .button(_, _, _, let style, _, _, _, _, _, _, _) = widget else {
                 Issue.record("Expected a parsed button widget")
                 return
             }
@@ -44,7 +44,7 @@ struct CanvasButtonRendererTests {
                     "outline": ["color": "#007AFF", "width": 2.0]
                 ]
             ])
-            guard case .button(_, _, _, let style, _, _, _, _, _, _) = widget else {
+            guard case .button(_, _, _, let style, _, _, _, _, _, _, _) = widget else {
                 Issue.record("Expected a parsed button widget")
                 return
             }
@@ -56,7 +56,7 @@ struct CanvasButtonRendererTests {
             )
         case .text:
             let widget = try parsedButton(["style": ["variant": "text"]])
-            guard case .button(_, _, _, let style, _, _, _, _, _, _) = widget else {
+            guard case .button(_, _, _, let style, _, _, _, _, _, _, _) = widget else {
                 Issue.record("Expected a parsed button widget")
                 return
             }
@@ -104,7 +104,7 @@ struct CanvasButtonRendererTests {
         guard case .button(
             let box, let label, let cornerRadius, _, let shadow,
             let isPrimary, let isDestructive, let applyDestructiveStyling,
-            let actions, let confirm
+            let actions, let confirm, _
         ) = widget else {
             Issue.record("Expected a parsed button widget")
             return
@@ -138,7 +138,7 @@ struct CanvasButtonRendererTests {
         guard case .button(
             _, let label, let cornerRadius, let style, let shadow,
             let isPrimary, let isDestructive, let applyDestructiveStyling,
-            let actions, let confirm
+            let actions, let confirm, _
         ) = widget else {
             Issue.record("Expected a parsed button widget")
             return

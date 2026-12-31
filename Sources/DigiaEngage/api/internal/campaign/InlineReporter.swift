@@ -109,11 +109,13 @@ final class InlineReporter {
     ) {
         let actionType = action?.analyticsType
         let actionUrl = action?.analyticsURL
-        // The first item tap also counts as an experience-level engagement click (once).
-        ctx.events.digiaExperienceClickedOnce(
-            payload: payload,
-            event: CarouselEvent.Clicked(actionType: actionType, actionUrl: actionUrl)
-        )
+        // Every tap on an item that does something is also a tap on the campaign.
+        if action != nil {
+            ctx.events.toDigia(
+                CarouselEvent.Clicked(actionType: actionType, actionUrl: actionUrl),
+                payload: payload
+            )
+        }
         ctx.events.toDigia(
             CarouselEvent.StepClicked(
                 itemIndex: itemIndex,

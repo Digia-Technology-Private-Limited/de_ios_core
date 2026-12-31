@@ -60,7 +60,7 @@ struct DigiaInlineCanvasView: View {
                 )
             }
         }
-        .background(SlotVisibilityReader(visible: $visible))
+        .background(SlotExposureReader { visible = $0 })
         .onAppear {
             applicationActive = UIApplication.shared.applicationState == .active
         }

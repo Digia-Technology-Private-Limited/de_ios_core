@@ -82,7 +82,7 @@ struct NudgeDialogComponentTests {
 
         guard case .widget(let id, _, let widget) = canvas.children[2],
             id == "dialogButton",
-            case .button(_, let label, _, _, _, let isPrimary, _, _, let actions, _) = widget
+            case .button(_, let label, _, _, _, let isPrimary, _, _, let actions, _, _) = widget
         else {
             Issue.record("Expected dialogButton button widget")
             return
@@ -157,7 +157,7 @@ struct NudgeDialogComponentTests {
 
         guard case .widget(let btnId, _, let btnWidget) = darkCanvas.children[2],
             btnId == "dialogButton",
-            case .button(_, let btnLabel, _, _, _, let isPrimary, _, _, let actions, _) = btnWidget
+            case .button(_, let btnLabel, _, _, _, let isPrimary, _, _, let actions, _, _) = btnWidget
         else {
             Issue.record("Expected dialogButton widget")
             return

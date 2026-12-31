@@ -1025,7 +1025,13 @@ private struct SurveyBody: View {
                     try? await SurveyClock.sleep(nanoseconds: 500_000_000)
                 }
             }
-            if remainingSecs == 0 { onClose() }
+            if remainingSecs == 0 {
+                SDKInstance.shared.surveyReporter.markSurveyDismissed(
+                    abandonedAtItem: vm.currentItemIndex,
+                    answeredCount: vm.answers.values.filter { $0.isAnswered }.count,
+                    reason: .autoTimeout
+                )
+            }
         }
     }
 

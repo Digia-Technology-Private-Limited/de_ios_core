@@ -159,6 +159,54 @@ extension DigiaEngageTests {
             #expect(dismissed?.props["dwell_ms"] != nil)
         }
 
+        // MARK: - Decline and conversion
+
+        @Test("a decline on the last step closes the guide without completing it")
+        func declineNeverCompletes() async throws {
+            let sdk = try await makeSdk([guideJson("g")])
+            let guide = deliver(sdk, "g", "cep-1")
+            sdk.guideOrchestrator.reportGuideShown()
+
+            sdk.guideOrchestrator.reportGuideStepClicked(
+                actionType: "dismiss", actionUrl: nil, ctaLabel: "No", isDecline: true)
+            sdk.guideOrchestrator.dismissGuide()
+
+            #expect(guide.outcome == .dismissed(reason: .userClose, completed: false))
+            let events = try await digiaEvents(sdk)
+            #expect(!events.contains { $0.name == "Digia Experience Completed" })
+            #expect(events.last?.props["converted"] as? Bool == false)
+        }
+
+        @Test("Dismissed says whether its showing converted, by one rule for every surface")
+        func dismissedSaysConverted() async throws {
+            let sdk = try await makeSdk([nudgeJson("n")])
+            let payload = CEPTriggerPayload(cepCampaignId: "cep-1", campaignKey: "n", cepMetadata: [:])
+            let game = GameEvent.Dismissed(
+                reason: "user", dwellMs: 1, chanceId: "c", skinId: "s", skinVersion: 1, plays: 0, playRefused: "")
+            func converts(
+                _ events: [EngageAnalyticsEvent], isPrimary: Bool = false, end: EngageAnalyticsEvent = NudgeEvent.Dismissed()
+            ) async throws -> Bool? {
+                for event in events { sdk.events.toDigia(event, payload: payload, isPrimary: isPrimary) }
+                sdk.events.toDigia(end, payload: payload)
+                return try await digiaEvents(sdk).last?.props["converted"] as? Bool
+            }
+            let step = StoriesEvent.StepClicked(itemIndex: 1, ctaLabel: nil, actionType: nil, actionUrl: nil)
+
+            #expect(try await converts([]) == false)
+            #expect(try await converts([NudgeEvent.Clicked(ctaRole: "secondary")]) == false)
+            #expect(try await converts([NudgeEvent.Clicked()]) == true)
+            #expect(try await converts([]) == false, "the mark is used up")
+            #expect(try await converts([SurveyEvent.Clicked(elementId: "welcome_start")]) == false)
+            #expect(try await converts([SurveyEvent.Completed()]) == true)
+            #expect(try await converts([FloaterEvent.Completed()]) == false, "sent on every close by one that starts enlarged")
+            #expect(try await converts([step]) == false)
+            #expect(try await converts([step], isPrimary: true) == true)
+            // The tap that opens a game converts the entry, not the game.
+            #expect(try await converts([StoriesEvent.Opened()], end: game) == false)
+            #expect(try await converts([]) == true)
+            #expect(try await converts([GameEvent.Clicked(elementId: "play", chanceId: "c")], end: game) == true)
+        }
+
         // MARK: - SR97 R3-07
 
         @Test("tearing down a nudge leaves an inline slot that shares its CEP id")

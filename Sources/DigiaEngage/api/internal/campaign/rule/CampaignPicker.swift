@@ -20,7 +20,6 @@ struct RuleDecision {
     /// In campaign order.
     let skipped: [SkippedCampaign]
     let winner: CampaignModel?
-    let winnerRule: ValidRule?
     /// Eligible overlays without a wait and a lower priority than `winner`, in
     /// `compareByPriority` order.
     let heldBack: [CampaignModel]
@@ -101,7 +100,6 @@ func pickCampaign(
     return RuleDecision(
         skipped: skipped,
         winner: now.first?.0,
-        winnerRule: now.first?.1,
         heldBack: now.dropFirst().map { $0.0 },
         waiting: waiting,
         inlineWinners: slotOrder.compactMap { slot in

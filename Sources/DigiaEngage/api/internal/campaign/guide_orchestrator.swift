@@ -54,6 +54,8 @@ final class GuideOrchestrator: ObservableObject {
     /// R4-D2).
     var guideCompletionFired = false
     private var lastReportedGuideStep: (token: Int64, index: Int)?
+    /// The step whose last tap was a decline: nothing on it completes the guide until another tap.
+    private var declinedStep: (token: Int64, index: Int)?
     /// Terminal reason the initiator knows and the dismiss call does not carry
     /// directly — consumed once by the next guide dismiss.
     var pendingGuideDismissReason: DismissReason?
@@ -277,7 +279,8 @@ extension GuideOrchestrator {
         actionUrl: String?,
         ctaLabel: String?,
         action: EngageAction? = nil,
-        elementId: String? = nil
+        elementId: String? = nil,
+        isDecline: Bool = false
     ) {
         guard let state, let step = state.currentStep else { return }
         guard let ctx = reportingContext() else { return }
@@ -291,6 +294,7 @@ extension GuideOrchestrator {
             ),
             payload: state.payload
         )
+        declinedStep = isDecline ? (state.token, state.stepIndex) : nil
         if !state.hasNext,
            action != .previous {
             reportGuideCompletedIfNeeded(state)
@@ -301,6 +305,7 @@ extension GuideOrchestrator {
     /// then sent as `timeToCompleteMs` and no frequency completion is recorded.
     func reportGuideCompletedIfNeeded(_ state: ActiveGuideState, anchorLeft: Bool = false) {
         guard let ctx = reportingContext() else { return }
+        if let declinedStep, declinedStep == (state.token, state.stepIndex) { return }
         guard !guideCompletionFired else { return }
         guideCompletionFired = true
         if !anchorLeft, !isLiveTestCepId(state.payload.cepCampaignId) {

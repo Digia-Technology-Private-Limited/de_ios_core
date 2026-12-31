@@ -28,7 +28,7 @@ struct CanvasTapRegionRendererTests {
             ]
         ])
         #expect(canvas.children.count == 1)
-        guard case .tapRegion(let id, let rect, let actions, let isPrimary) = canvas.children.first else {
+        guard case .tapRegion(let id, let rect, let actions, let isPrimary, _) = canvas.children.first else {
             Issue.record("Expected tapRegion child")
             return
         }

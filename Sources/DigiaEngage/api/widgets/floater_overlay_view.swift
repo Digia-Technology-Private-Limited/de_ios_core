@@ -547,7 +547,8 @@ private func performFloaterCanvasAction(
     let resolvedAction = request.actions.first?.resolved(with: state.variableContext)
     SDKInstance.shared.pipReporter.reportFloaterStepClicked(
         elementId: request.elementId, ctaLabel: request.label ?? "",
-        actionType: resolvedAction?.analyticsType, actionUrl: resolvedAction?.analyticsURL
+        actionType: resolvedAction?.analyticsType, actionUrl: resolvedAction?.analyticsURL,
+        isPrimary: request.isPrimary
     )
     Task {
         await SDKInstance.shared.executeActionFlow(

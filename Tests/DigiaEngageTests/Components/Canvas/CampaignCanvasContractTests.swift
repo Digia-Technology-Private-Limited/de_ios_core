@@ -127,7 +127,7 @@ struct CampaignCanvasContractTests {
             ],
         ])
 
-        guard case .widget(_, _, .button(_, let label, _, let style, _, _, _, _, _, _)) = canvas.children[0] else {
+        guard case .widget(_, _, .button(_, let label, _, let style, _, _, _, _, _, _, _)) = canvas.children[0] else {
             Issue.record("Expected button")
             return
         }
@@ -286,7 +286,7 @@ struct CampaignCanvasContractTests {
         guard case .image(_, _, _, let x, let y, let scale, _) = widgets[1] else { Issue.record("Expected image"); return }
         #expect(x == 1); #expect(y == 0); #expect(scale == 4)
 
-        guard case .button(let buttonBox, let label, let buttonRadius, let style, let shadow, let primary, let destructive, let applyDestructive, _, let confirm) = widgets[2],
+        guard case .button(let buttonBox, let label, let buttonRadius, let style, let shadow, let primary, let destructive, let applyDestructive, _, let confirm, _) = widgets[2],
               case .fill(let buttonFill) = style,
               case .gradient(let buttonType, _, _, _, _, _, _, _) = buttonFill
         else { Issue.record("Expected gradient button"); return }

@@ -58,7 +58,7 @@ final class PipReporter {
     /// is a genuine conversion with no chrome/content ambiguity, so `FloaterEvent
     /// .StepClicked`'s own default (`"primary"`) applies.
     func reportFloaterStepClicked(
-        elementId: String, ctaLabel: String, actionType: String?, actionUrl: String?
+        elementId: String, ctaLabel: String, actionType: String?, actionUrl: String?, isPrimary: Bool
     ) {
         guard let state = orchestrator.state else { return }
         ctx.events.toDigia(
@@ -67,7 +67,7 @@ final class PipReporter {
                 actionUrl: actionUrl,
                 timeToActionMs: ctx.dwell.elapsedMs(state.payload.cepCampaignId)
             ),
-            payload: state.payload
+            payload: state.payload, isPrimary: isPrimary
         )
     }
 

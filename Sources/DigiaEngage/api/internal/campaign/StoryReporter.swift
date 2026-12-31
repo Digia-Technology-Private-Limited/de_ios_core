@@ -32,7 +32,8 @@ final class StoryReporter {
         itemIndex: Int,
         ctaLabel: String?,
         actionType: String?,
-        actionUrl: String?
+        actionUrl: String?,
+        isPrimary: Bool = false
     ) {
         ctx.events.toDigia(
             StoriesEvent.StepClicked(
@@ -41,7 +42,7 @@ final class StoryReporter {
                 actionType: actionType,
                 actionUrl: actionUrl
             ),
-            payload: payload
+            payload: payload, isPrimary: isPrimary
         )
     }
 

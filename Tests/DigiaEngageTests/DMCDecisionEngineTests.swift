@@ -87,6 +87,8 @@ struct DMCDecisionEngineTests {
     private var routed: Box<[String]>
     /// Campaigns the router drops, as it does for a busy surface.
     private let dropped = Box<Set<String>>([])
+    /// Campaigns the router drops for a broken setup.
+    private let broken = Box<Set<String>>([])
     private let engine: DecisionEngine
 
     private final class Box<T> { var value: T; init(_ value: T) { self.value = value } }
@@ -96,6 +98,7 @@ struct DMCDecisionEngineTests {
         let facts = facts
         let routed = Box<[String]>([])
         let dropped = dropped
+        let broken = broken
         self.routed = routed
         engine = DecisionEngine(
             facts: facts,
@@ -103,6 +106,9 @@ struct DMCDecisionEngineTests {
                 routed.value.append(campaign.campaignKey)
                 if dropped.value.contains(campaign.campaignKey) {
                     return .dropped(reason: .surfaceBusy, detail: nil)
+                }
+                if broken.value.contains(campaign.campaignKey) {
+                    return .dropped(reason: .invalidConfig, detail: nil)
                 }
                 facts.frequency?.recordShow(campaign.campaignKey, campaign.frequency)
                 return routedVerdict(campaign)
@@ -346,6 +352,26 @@ struct DMCDecisionEngineTests {
         #expect(gating("hero_low", TimelineReason.lowerPriority).first?.extras == [
             "verdict": "eligible", "outcome": "held_back", "lost_to": "hero_high",
         ])
+    }
+
+    @Test("a campaign with a broken setup gives its turn to the next one, a busy surface does not")
+    func brokenWinnerFallsThrough() {
+        defer { finish() }
+        broken.value = ["o1", "i1"]
+        dropped.value = ["o2"]
+        for (key, priority) in [("o1", 900), ("o2", 600), ("o3", 100)] {
+            facts.add(Self.campaign(key, priority: priority))
+        }
+        for (key, priority) in [("i1", 900), ("i2", 600), ("i3", 100)] {
+            facts.add(Self.inline(key, "hero", priority: priority))
+        }
+        engine.ready()
+
+        engine.send(.event("cart_landed", [:]))
+
+        #expect(routedKeys == ["i1", "i2", "o1", "o2"])
+        #expect(gating("o3", TimelineReason.lowerPriority).count == 1)
+        #expect(gating("i3", TimelineReason.lowerPriority).count == 1)
     }
 
     // dmc-case: dmc.priority.already_in_slot_not_routed_again

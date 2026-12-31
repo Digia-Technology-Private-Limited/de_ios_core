@@ -215,7 +215,10 @@ final class FloaterStoryOrchestrator: ObservableObject {
         storyOpen = false
         accumulateStoryMs()
         if active.config.behavior.onStoryEnd == .dismiss {
-            dismiss(.ctaTaken)
+            // A story that played to its end did its job; one that loops only ends when closed.
+            var loops = false
+            if case .story(_, _, _, _, _, _, let restarts, _, _) = active.config.story { loops = restarts }
+            dismiss(completed && !loops ? .ctaTaken : .userClose)
             return
         }
         onStepDismissed(active)

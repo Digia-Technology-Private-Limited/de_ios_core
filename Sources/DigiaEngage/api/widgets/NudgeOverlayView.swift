@@ -19,8 +19,8 @@ func performCanvasAction(
             elementId: request.elementId, isPrimary: request.isPrimary
         )
     }
-    guard !request.actions.isEmpty else { return }
     let action = request.actions.first?.resolved(with: variables)
+    // The main tap area counts as a tap without an action too, as on Android and Flutter.
     SDKInstance.shared.nudgeOrchestrator.emitNudgeClick(
         elementId: request.elementId,
         ctaLabel: request.label,
@@ -28,6 +28,7 @@ func performCanvasAction(
         actionUrl: action?.analyticsURL,
         ctaRole: request.isPrimary ? "primary" : "secondary"
     )
+    guard !request.actions.isEmpty else { return }
     Task {
         await SDKInstance.shared.executeActionFlow(
             request.actions,

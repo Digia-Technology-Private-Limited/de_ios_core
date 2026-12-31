@@ -94,7 +94,7 @@ extension EngageEventEmitter {
 
 /// A JSON `true` only: JSONSerialization hands booleans as `NSNumber`, and a
 /// number 1 is not a boolean.
-private func isTrue(_ raw: Any?) -> Bool {
+func isTrue(_ raw: Any?) -> Bool {
     guard let n = raw as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { return false }
     return n.boolValue
 }

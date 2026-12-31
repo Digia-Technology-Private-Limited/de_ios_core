@@ -293,7 +293,7 @@ struct CampaignCanvasParser {
             case "tapRegion":
                 let actions = parseActions(child["onClick"] as? [String: Any])
                 let isPrimary = child["isPrimary"] as? Bool ?? false
-                if isPrimary || !actions.isEmpty { children.append(.tapRegion(id: id, rect: rect, actions: actions, isPrimary: isPrimary)) }
+                if isPrimary || !actions.isEmpty { children.append(.tapRegion(id: id, rect: rect, actions: actions, isPrimary: isPrimary, isDecline: isTrue(child["isDecline"]))) }
             case "widget":
                 if let widget = try parseWidget(child["widget"] as? [String: Any]) {
                     children.append(.widget(id: id, rect: rect, widget: widget))
@@ -615,7 +615,8 @@ struct CampaignCanvasParser {
                 titleFontWeight: DigiaFontWeight.value(confirm["titleFontWeight"], default: 700),
                 messageFontWeight: DigiaFontWeight.value(confirm["messageFontWeight"], default: 400),
                 buttonFontWeight: DigiaFontWeight.value(confirm["buttonFontWeight"], default: 600)
-            )
+            ),
+            isDecline: isTrue(props["isDecline"])
         )
     }
 

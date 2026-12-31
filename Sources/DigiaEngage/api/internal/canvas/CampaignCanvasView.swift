@@ -649,11 +649,11 @@ private struct CanvasChildView: View {
         case .widget(let id, _, let widget):
             CampaignCanvasRendererRegistry.render(widget, isDark: isDark, onAction: onAction)
                 .environment(\.digiaCanvasChildId, id)
-        case .tapRegion(let id, _, let actions, let isPrimary):
+        case .tapRegion(let id, _, let actions, let isPrimary, let isDecline):
             Color.clear.contentShape(Rectangle()).onTapGesture {
                 onAction(
                     canvasTapRegionActionRequest(
-                        actions: actions, elementId: id, isPrimary: isPrimary))
+                        actions: actions, elementId: id, isPrimary: isPrimary, isDecline: isDecline))
             }
         }
     }
@@ -687,13 +687,13 @@ enum CampaignCanvasRendererRegistry {
             guard
                 case .button(
                     let box, let label, let radius, let style, let shadow, let primary,
-                    let destructive, let apply, let actions, let confirm) = widget
+                    let destructive, let apply, let actions, let confirm, let decline) = widget
             else { return AnyView(EmptyView()) }
             return AnyView(
                 CanvasButtonRenderer(
                     box: box, label: label, cornerRadius: radius, style: style, shadow: shadow,
                     isPrimary: primary, isDestructive: destructive, applyDestructiveStyling: apply,
-                    actions: actions, confirm: confirm, isDark: dark, onAction: action))
+                    actions: actions, confirm: confirm, isDecline: decline, isDark: dark, onAction: action))
         },
         "progress": { widget, dark, _ in
             guard
@@ -1673,6 +1673,7 @@ private struct CanvasButtonRenderer: View {
     let applyDestructiveStyling: Bool
     let actions: [EngageAction]
     let confirm: CampaignCanvasConfirmDialog
+    let isDecline: Bool
     let isDark: Bool
     let onAction: (CampaignCanvasActionRequest) -> Void
     @State private var confirming = false
@@ -1751,7 +1752,8 @@ private struct CanvasButtonRenderer: View {
             canvasButtonActionRequest(
                 actions: actions,
                 isPrimary: isPrimary,
-                label: label.plainText
+                label: label.plainText,
+                isDecline: isDecline
             )
         )
     }
@@ -2522,24 +2524,28 @@ internal func canvasButtonEffectiveColors(
 internal func canvasButtonActionRequest(
     actions: [EngageAction],
     isPrimary: Bool,
-    label: String
+    label: String,
+    isDecline: Bool = false
 ) -> CampaignCanvasActionRequest {
     CampaignCanvasActionRequest(
         actions: actions,
         elementId: isPrimary ? "cta_primary" : "cta_secondary",
         label: label,
-        isPrimary: isPrimary
+        isPrimary: isPrimary,
+        isDecline: isDecline
     )
 }
 
 internal func canvasTapRegionActionRequest(
     actions: [EngageAction],
     elementId: String,
-    isPrimary: Bool
+    isPrimary: Bool,
+    isDecline: Bool = false
 ) -> CampaignCanvasActionRequest {
     CampaignCanvasActionRequest(
         actions: actions,
         elementId: elementId,
-        isPrimary: isPrimary
+        isPrimary: isPrimary,
+        isDecline: isDecline
     )
 }

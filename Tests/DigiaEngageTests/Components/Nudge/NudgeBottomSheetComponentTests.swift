@@ -76,7 +76,7 @@ struct NudgeBottomSheetComponentTests {
         let buttonNode = canvas.children[2]
         guard case .widget(let id, _, let widget) = buttonNode,
               id == "button",
-              case .button(_, let label, _, _, _, let isPrimary, _, _, let actions, _) = widget else {
+              case .button(_, let label, _, _, _, let isPrimary, _, _, let actions, _, _) = widget else {
             Issue.record("Expected button widget for child with id 'button'")
             return
         }

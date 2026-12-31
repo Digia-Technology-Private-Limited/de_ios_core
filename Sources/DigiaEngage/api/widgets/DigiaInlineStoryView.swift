@@ -127,7 +127,6 @@ struct InlineStoryOverlayContent: View {
                 SDKInstance.shared.storyReporter.reportStoryStepViewed(payload, itemIndex: index + 1, itemTotal: total)
             },
             tapLayout: .edges(width: 88),
-            reportsCompletionOnLoop: false,
             // Any teardown before the last frame is a dismissal (swipe, edge, ESC, close, CTA).
             dismissesOnDisappear: true,
             // `main`'s inline story video page letterboxed on this dark grey (OD-18).

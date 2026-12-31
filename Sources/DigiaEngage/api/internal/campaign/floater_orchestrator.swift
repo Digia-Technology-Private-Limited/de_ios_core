@@ -653,12 +653,8 @@ final class FloaterOrchestrator: ObservableObject {
     private func onVideoEnded(token: Int64) {
         guard let active = state, active.token == token, !mediaEnded else { return }
         mediaEnded = true
-        // Non-looping media reaching its end completes the showing unconditionally —
-        // even one that was never expanded. This mirrors an explicitly
-        // flagged-but-unresolved product question already logged in
-        // `ai_docs/pip-campaign-design.md` §5.4; ported as-is rather than "fixed"
-        // independently here, since it is a product decision, not an iOS bug.
-        complete()
+        // Only a showing the user saw full screen completes (as in `dismiss`).
+        if everExpanded { complete() }
         switch active.config.behavior.onMediaEnd {
         case .dismiss: dismiss(.mediaEnd)
         case .collapse: collapse()

@@ -104,9 +104,10 @@ final class EngageEventEmitter {
     /// `cepCampaignId`s that have already fired a Digia first-render impression.
     private var digiaImpressed: Set<String> = []
 
-    /// `cepCampaignId`s that have already fired a Digia first-engagement click.
-    private var digiaClicked: Set<String> = []
     private var timerImpressedStateByCampaign: [String: String] = [:]
+
+    /// Showings that converted, until their `Experience Dismissed` says so.
+    private var converted: Set<String> = []
 
     init(
         cep: PresentationSink,
@@ -126,9 +127,35 @@ final class EngageEventEmitter {
         sink(for: payload).toCep(event, payload: payload)
     }
 
-    /// Rich analytics signal to Digia only.
-    func toDigia(_ event: EngageAnalyticsEvent, payload: CEPTriggerPayload) {
-        sink(for: payload).toDigia(event, payload: payload)
+    /// Rich analytics signal to Digia only. `isPrimary` says that a step click hit a button the author
+    /// marked primary, where the event itself cannot.
+    func toDigia(_ event: EngageAnalyticsEvent, payload: CEPTriggerPayload, isPrimary: Bool = false) {
+        sink(for: payload).toDigia(withConversion(event, payload, isPrimary), payload: payload)
+    }
+
+    private func withConversion(
+        _ event: EngageAnalyticsEvent, _ payload: CEPTriggerPayload, _ isPrimary: Bool
+    ) -> EngageAnalyticsEvent {
+        let properties = event.properties
+        // A game opened from an entry shares the entry's delivery, but is a showing of its own.
+        let isGame = event.eventName == "Digia Game Played" || properties["display_style"] as? String == GameEvent.displayStyle
+        let showing = (payload.presentationId ?? payload.cepCampaignId) + (isGame ? "/game" : "")
+        switch event.eventName {
+        case "Digia Experience Viewed":
+            converted.remove(showing)
+        case "Digia Experience Clicked":
+            // Starting a survey is no conversion, only finishing it is.
+            if properties["cta_role"] as? String != "secondary", !(event is SurveyEvent.Clicked) { converted.insert(showing) }
+        case "Digia Step Clicked":
+            if isPrimary || (event as? ReelsEvent.StepClicked)?.ctaRole == "primary" { converted.insert(showing) }
+        case "Digia Experience Completed", "Digia Game Played":
+            // A floating video that starts at full size sends Completed on every close.
+            if !(event is FloaterEvent.Completed) { converted.insert(showing) }
+        case "Digia Experience Dismissed":
+            return ShowingEndedEvent(event: event, converted: converted.remove(showing) != nil)
+        default: break
+        }
+        return event
     }
 
     /// Fires a coarse CEP signal and its rich Digia counterpart together.
@@ -153,8 +180,11 @@ final class EngageEventEmitter {
         timerImpressedStateByCampaign[payload.cepCampaignId] = stateID
         if digiaImpressed.insert(payload.cepCampaignId).inserted {
             toCep(.impressed, payload: payload)
+            toDigia(event, payload: payload)
+        } else {
+            // One showing is one view; a later state is a step of it.
+            toDigia(InlineCanvasEvent.StepViewed(viewed: event), payload: payload)
         }
-        toDigia(event, payload: payload)
     }
 
     /// Whether this campaign has recorded its first-render impression — the
@@ -179,25 +209,15 @@ final class EngageEventEmitter {
         toCep(.clicked(elementID: elementId), payload: payload)
     }
 
-    /// Records `event` (an experience-level "Clicked") to Digia the first time the
-    /// user engages with this campaign, deduped by `cepCampaignId`. Used for inline
-    /// widgets where the first item tap is the campaign's engagement signal.
-    func digiaExperienceClickedOnce(payload: CEPTriggerPayload, event: EngageAnalyticsEvent) {
-        guard digiaClicked.insert(payload.cepCampaignId).inserted else { return }
-        toDigia(event, payload: payload)
-    }
-
-    /// Forgets the impression + first-click marks so a later re-trigger re-arms both.
+    /// Forgets the impression mark so a later re-trigger re-arms it.
     func resetImpression(_ cepCampaignId: String) {
         digiaImpressed.remove(cepCampaignId)
-        digiaClicked.remove(cepCampaignId)
         timerImpressedStateByCampaign.removeValue(forKey: cepCampaignId)
     }
 
-    /// Forgets every impression + first-click mark.
+    /// Forgets every impression mark.
     func clearImpressions() {
         digiaImpressed.removeAll()
-        digiaClicked.removeAll()
         timerImpressedStateByCampaign.removeAll()
     }
 }
