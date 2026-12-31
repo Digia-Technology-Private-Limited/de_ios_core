@@ -29,10 +29,10 @@ extension SplashController {
         guard let scene = ViewControllerUtil.findWindowScene(), scene.activationState == .foregroundActive else {
             return .failure(.init(code: DropReason.hostNotMounted, message: "no foreground screen to show the splash on"))
         }
-        guard let campaignJSON = try? JSONSerialization.data(withJSONObject: campaign) else {
+        guard let campaignJSON = JSONSafe.data(campaign) else {
             return .failure(.init(code: TimelineReason.malformedCampaignSkipped, message: "campaign could not be read"))
         }
-        let tokensJSON = designTokens.flatMap { try? JSONSerialization.data(withJSONObject: $0) }
+        let tokensJSON = designTokens.flatMap { JSONSafe.data($0) }
         let entry = SplashEntry(
             id: Self.rawId(campaign) ?? "live-test",
             campaignKey: campaign["campaignKey"] as? String ?? "live_test", updatedAt: nil, ownerUserId: nil,

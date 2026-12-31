@@ -100,7 +100,7 @@ enum SurveyLogicHandler {
         while let node = current {
             if !visited.insert(node.id).inserted { return SURVEY_FINISHED }  // cycle guard
             let block = survey.blockFor(node)
-            if block == nil || isVisible(block: block!, ownerNodeId: node.id, answers: answers, survey: survey) {
+            if block.map({ isVisible(block: $0, ownerNodeId: node.id, answers: answers, survey: survey) }) ?? true {
                 return node.id
             }
             current = nextNodeAfter(survey: survey, node: node)

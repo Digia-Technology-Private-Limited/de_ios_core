@@ -41,6 +41,6 @@ enum ViewControllerUtil {
                                         width: 0, height: 0)
             popover.permittedArrowDirections = []
         }
-        top.present(viewController, animated: animated)
+        CrashShield.leaf(.callback) { top.present(viewController, animated: animated) }
     }
 }

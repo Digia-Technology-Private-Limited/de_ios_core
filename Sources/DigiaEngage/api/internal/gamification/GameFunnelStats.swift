@@ -19,7 +19,7 @@ final class GameFunnelStats: @unchecked Sendable {
     private var dwellTotalMs: Int64 = 0
 
     init(chanceId: String, clock: @escaping () -> Int64 = {
-        Int64(MonotonicClock.nowMs())
+        Int64(MonotonicClock.nowMs())  // trap-safe: monotonic clock
     }) {
         latestChanceId = chanceId
         self.clock = clock

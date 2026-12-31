@@ -137,7 +137,7 @@ final class ReelsSurface: ObservableObject, CampaignSurface {
 
     init(_ sdk: SDKInstance) { self.sdk = sdk }
 
-    private unowned let sdk: SDKInstance
+    private unowned let sdk: SDKInstance  // trap-safe: the only SDKInstance is `static let shared`; it is never released in an app
 
     private struct Entry {
         let payload: CEPTriggerPayload
@@ -276,6 +276,7 @@ final class ReelsSurface: ObservableObject, CampaignSurface {
                     reelIdOf: { config.reels.indices.contains($0) ? config.reels[$0].id : nil },
                     startMuted: config.player.startMuted,
                     // The SDK's own clock seam (a test moves it by hand, as for waits); in an app it is the monotonic clock.
+                    // trap-safe: monotonic clock in Int
                     clock: { [weak sdk] in sdk.map { Int64($0.waitClock()) } ?? reelsUptimeMs() },
                     send: { [weak sdk] event in sdk?.events.toDigia(event, payload: payload) },
                     // "Stop after completed" (D19): the same call stories and guides feed.
@@ -500,6 +501,7 @@ final class ReelsSurface: ObservableObject, CampaignSurface {
     /// click (O10). Any other is one `Step Clicked` with the first non-navigation step; the first one marked primary also
     /// marks the CEP clicked, once for the showing.
     func onPlayerAction(_ showing: ReelsPlayerShowing, page: Int, request: CampaignCanvasActionRequest) {
+        guard ShieldPoint.pass(.reels, .callback, showing.payload) else { return }
         reportClick(showing.stats, variables: showing.variables, payload: showing.payload, page: page, request: request)
     }
 
@@ -605,6 +607,12 @@ final class ReelsSurface: ObservableObject, CampaignSurface {
             showing.payload.presentationId == occupant.presentationId
         else { return }
         close(showing, reason: reason)
+    }
+
+    func dismissForFailure(cepCampaignId: String) {
+        for occupant in occupants where occupant.cepCampaignId == cepCampaignId {
+            end(occupant, reason: .cancelled)
+        }
     }
 
     /// Takes the player of delivery `payload` off the screen: a CEP cancel of one on screen ends it like any close

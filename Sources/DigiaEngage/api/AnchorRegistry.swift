@@ -336,7 +336,7 @@ public final class AnchorRegistry: NSObject, ObservableObject {
         // A run-loop timer, like the sampler's display link.
         let timer = Timer(timeInterval: TimeInterval(delayMs) / 1_000, repeats: false) {
             [weak self] _ in
-            MainActor.assumeIsolated {
+            MainActor.assumeIsolated {  // trap-safe: the timer is on RunLoop.main
                 guard let self, self.activeKey == key else { return }
                 self.stepDelayTimer = nil
                 self.startWatching(key: key)
@@ -353,7 +353,11 @@ public final class AnchorRegistry: NSObject, ObservableObject {
     func remainingStepDelayMs(for key: String?) -> Int? {
         guard let key, activeKey == key, let stepDelayDeadline else { return nil }
         let remaining = stepDelayDeadline.timeIntervalSinceNow * 1_000
-        return Int(min(max(0, remaining), Double(stepDelayMs)))
+        // Audit P0-10: cap before Int(). A saturated stepDelayMs (Int.max from
+        // an old unclamped parse) makes Double(stepDelayMs) exactly 2^63, and
+        // `remaining` rounds up to 2^63 — Int(2^63) traps. 9e15 ms (≈285 years)
+        // is unreachable and converts exactly.
+        return Int(min(max(0, remaining), Double(stepDelayMs), 9e15))  // trap-safe: clamped to 0...9e15
     }
 
     private var isInStepDelay: Bool { stepDelayTimer != nil }

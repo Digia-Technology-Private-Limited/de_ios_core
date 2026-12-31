@@ -115,7 +115,7 @@ final class ExposureMonitor {
         guard !checkScheduled else { return }
         checkScheduled = true
         DispatchQueue.main.async { [weak self] in
-            MainActor.assumeIsolated {
+            MainActor.assumeIsolated {  // trap-safe: main queue or a RunLoop.main timer
                 guard let self else { return }
                 self.checkScheduled = false
                 self.check()
@@ -141,7 +141,8 @@ final class ExposureMonitor {
         }
         for (id, scroll) in current where scrollObservers[id] == nil {
             let observation = scroll.observe(\.contentOffset) { [weak self] _, _ in
-                MainActor.assumeIsolated { self?.scheduleCheck() }
+                // The host may move its own scroll view off the main thread; this must not trap.
+                Digia.onMain { self?.scheduleCheck() }
             }
             scrollObservers[id] = ScrollObserver(scroll: scroll, observation: observation)
         }
@@ -150,7 +151,7 @@ final class ExposureMonitor {
     private func startTimerIfNeeded() {
         guard timer == nil else { return }
         let timer = Timer(timeInterval: Self.interval, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.check() }
+            MainActor.assumeIsolated { self?.check() }  // trap-safe: main queue or a RunLoop.main timer
         }
         timer.tolerance = Self.interval / 2
         // Common modes, so it keeps firing while the user drags a scroll view.

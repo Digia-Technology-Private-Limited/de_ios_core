@@ -217,6 +217,10 @@ enum TimelineReason: String, CaseIterable, DiagnosticReason {
     /// The splash ended with no Dismissed event: `why` is `no_draw` (the failsafe fired) or `hosts_gone`.
     case splashAbandoned = "splash_abandoned"
 
+    /// An SDK failure the crash shield recorded. Symbols only — never message text, never a stack
+    /// trace, never host frames.
+    case sdkCrash = "sdk_crash"
+
     // MARK: interaction
 
     /// The user tapped it. Which element is in `extras`.

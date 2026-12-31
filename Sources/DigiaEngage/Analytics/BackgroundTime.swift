@@ -16,7 +16,7 @@ protocol BackgroundTimeProvider: AnyObject {
 final class UIKitBackgroundTime: BackgroundTimeProvider {
     func begin(name: String, expiration: @escaping @MainActor () -> Void) -> Int? {
         let id = UIApplication.shared.beginBackgroundTask(withName: name) {
-            MainActor.assumeIsolated { expiration() }
+            MainActor.assumeIsolated { expiration() }  // trap-safe: UIKit calls the expiration handler on the main thread
         }
         return id == .invalid ? nil : id.rawValue
     }

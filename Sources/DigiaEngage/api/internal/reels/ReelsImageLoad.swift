@@ -130,7 +130,8 @@ struct ReelsPathWatch {
 /// What the image page's load depends on besides its picture: the path watch and the clock. Tests pass their own.
 struct ReelsImageLoadTuning {
     var watch = ReelsPathWatch.system
-    var nowMs: @MainActor () -> Int64 = { Int64(DispatchTime.now().uptimeNanoseconds / 1_000_000) }
+    var nowMs: @MainActor () -> Int64 = { Int64(DispatchTime.now().uptimeNanoseconds / 1_000_000) }  // trap-safe: monotonic clock
+    // trap-safe: only called with a positive backoff constant
     var sleepMs: @MainActor (Int64) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0) * 1_000_000) }
     /// The monotonic clock the image's timer reads, in nanoseconds.
     var uptimeNs: @MainActor () -> UInt64 = { DispatchTime.now().uptimeNanoseconds }

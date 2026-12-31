@@ -11,6 +11,7 @@ import UIKit
 /// The insets are padding inside the scroll content rather than content margins, so a scroll
 /// offset, a scroll target and a stop are all the same number.
 struct CanvasCarouselRailRenderer: View {
+    @Environment(\.digiaCampaignKey) private var campaignKey
     let widget: CampaignCanvasWidget
     let isDark: Bool
     let onAction: (CampaignCanvasActionRequest) -> Void
@@ -49,6 +50,7 @@ struct CanvasCarouselRailRenderer: View {
                 initialStop = 0
                 return
             }
+            // trap-safe: a looping strip has a finite viewportFraction in 0.1...1
             let trailing = Int(min(max((1 / viewportFraction).rounded(.up), 1), 11)) + 1
             drawn = CarouselRailStops(
                 width: rail.width,
@@ -356,6 +358,9 @@ struct CanvasCarouselRailRenderer: View {
             return
         }
         let advance: @MainActor (Bool) -> Void = { animated in
+            guard ShieldPoint.pass(
+                .carousel, .timer, SDKInstance.shared.inlineController.getCampaign(campaignKey: campaignKey))
+            else { return }
             let current = restingStop ?? layout.initialStop
             guard let next = nextStop(from: current, layout: layout), let proxy = motion.proxy else { return }
             advancedAutomatically = true
@@ -370,6 +375,7 @@ struct CanvasCarouselRailRenderer: View {
         }
         if let sleep = InlineCarouselRenderer.autoPlaySleepForTesting {
             guard autoPlayTask == nil else { return }
+            // trap-safe: test seam only; an app never sets it
             let intervalNs = UInt64(max(0.001, autoPlayInterval) * 1_000_000_000)
             autoPlayTask = Task { @MainActor in
                 while !Task.isCancelled {

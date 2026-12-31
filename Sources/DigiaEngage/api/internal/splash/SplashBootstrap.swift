@@ -7,6 +7,7 @@ import Foundation
 @objc(DigiaEngageSplashBootstrap)
 final class SplashBootstrap: NSObject {
     @objc static func installFromLoad() {
-        MainActor.assumeIsolated { SplashHook.shared.installFromLoad() }
+        // `+load` runs off the main thread when a host loads the framework from one.
+        Digia.onMain { SplashHook.shared.installFromLoad() }
     }
 }

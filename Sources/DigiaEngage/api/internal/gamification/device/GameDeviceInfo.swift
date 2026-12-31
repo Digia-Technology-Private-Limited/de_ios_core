@@ -199,7 +199,7 @@ struct GameDeviceInfo: Equatable, Sendable {
     static func current(sdkVersion: String) -> GameDeviceInfo {
         let process = ProcessInfo.processInfo
         let phone = fakePhoneForTesting
-        let ramMb = phone?.ramMb ?? Int(process.physicalMemory / 1_024 / 1_024)
+        let ramMb = phone?.ramMb ?? Int(process.physicalMemory / 1_024 / 1_024)  // trap-safe: device memory in bytes, divided down
         let cores = phone?.cores ?? process.activeProcessorCount
         let thermalState = phone?.thermal ?? process.thermalState
         let thermal = thermalName(thermalState)
@@ -239,6 +239,7 @@ struct GameDeviceInfo: Equatable, Sendable {
     ) -> [String: TierOperand] {
         // The app's remaining memory budget; 0 means unavailable (simulator, older OS).
         let availableBytes = os_proc_available_memory()
+        // trap-safe: device memory in bytes, divided down
         var availableMb: Int? = availableBytes > 0 ? Int(availableBytes / 1_024 / 1_024) : nil
         if let phone { availableMb = phone.availableRamMb }
 
@@ -249,7 +250,7 @@ struct GameDeviceInfo: Equatable, Sendable {
         let rawLevel = device.batteryLevel
         let state = device.batteryState
         device.isBatteryMonitoringEnabled = wasMonitoring
-        var batteryPct: Int? = rawLevel >= 0 ? Int((rawLevel * 100).rounded()) : nil
+        var batteryPct: Int? = rawLevel >= 0 ? Int((rawLevel * 100).rounded()) : nil  // trap-safe: battery level is -1 or 0...1
         var charging: Bool? = switch state {
         case .charging, .full: true
         case .unplugged: false

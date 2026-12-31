@@ -47,7 +47,7 @@ final class SDKServices {
         self.identityManager = identityManager
         let sessionManager = SessionManager(
             storage: storage.scoped("session"),
-            timeoutMs: Int64(config.analyticsConfig.sessionTimeoutMs),
+            timeoutMs: Int64(config.analyticsConfig.sessionTimeoutMs),  // trap-safe: integer widening, cannot overflow
             clock: clock,
             observeLifecycle: true
         )

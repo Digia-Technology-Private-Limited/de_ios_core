@@ -260,19 +260,24 @@ struct StoryViewerTests {
         #expect(inline.completed.isEmpty)
     }
 
-    // Guards `guard index == currentIndex` in `StoryViewerSession.pageMutedByOther`: the next page
+    // Guards `index == currentIndex` in `StoryViewerSession.pageMuteCallback`: the next page
     // takes the sound while the page it replaces is still told it lost it, and that must not mute
     // the viewer the person left on.
     @Test("a page that is no longer on screen losing the sound does not mute the viewer; the page on screen does")
-    func onlyThePageOnScreenMutesTheViewer() {
+    func onlyThePageOnScreenMutesTheViewer() async throws {
         let viewer = session([Self.video(), Self.video()])
+        let leftPageLost = viewer.pageMuteCallback(index: 0)
         viewer.advance(now: 1)
         #expect(viewer.currentIndex == 1)
 
-        viewer.pageMutedByOther(index: 0)
+        // A mute with no interruption behind it is applied after the classification delay.
+        let settle: UInt64 = 800_000_000 // past AudioSuspensionWatch's 300 ms
+        leftPageLost()
+        try await Task.sleep(nanoseconds: settle)
         #expect(!viewer.muted, "the page left behind")
 
-        viewer.pageMutedByOther(index: 1)
+        viewer.pageMuteCallback(index: 1)()
+        try await Task.sleep(nanoseconds: settle)
         #expect(viewer.muted, "the page on screen")
     }
 

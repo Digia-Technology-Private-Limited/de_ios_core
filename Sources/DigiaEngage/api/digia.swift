@@ -267,6 +267,25 @@ public enum Digia {
         SDKInstance.shared.endCampaignsForJsReload()
     }
 
+    /// Records a failure a wrapper SDK caught in its own layer, under the same limits and upload path
+    /// as a native one. The wrapper has already closed the campaign. `frames` carry positions only,
+    /// never messages or paths. An unknown `entryPoint` is recorded as `callback`.
+    ///
+    /// For Digia's own React Native module. Not part of the supported integration surface.
+    public static func recordExternalCrash(
+        exceptionType: String, frames: [String], entryPoint: String,
+        campaignKey: String?, surfaceType: String?
+    ) {
+        CrashShield.recordSink?(
+            ShieldFailure(
+                source: ShieldSource(rawValue: entryPoint) ?? .callback,
+                errorName: exceptionType,
+                sdkFrames: frames,
+                campaignKey: campaignKey,
+                surfaceType: surfaceType,
+                attribution: campaignKey == nil ? nil : "hint"))
+    }
+
     /// True when any overlay (toast, dialog, bottom sheet, anchored tooltip/spotlight)
     /// is currently active. Used by host views to decide whether to forward hit tests
     /// to the SwiftUI layer or pass them through to content below.
@@ -323,7 +342,10 @@ public enum Digia {
     ///
     /// Safe to call from any thread: it hops to the main actor itself.
     nonisolated public static func setUserId(_ userId: String) {
-        onMain { SDKInstance.shared.setUserId(userId) }
+        onMain {
+            guard ShieldPoint.pass("api.setUserId", source: .publicAPI) else { return }
+            SDKInstance.shared.setUserId(userId)
+        }
     }
 
     /// Sets the authenticated user ID together with a proof of it.
@@ -335,7 +357,10 @@ public enum Digia {
     ///
     /// Safe to call from any thread: it hops to the main actor itself.
     nonisolated public static func setUserId(_ userId: String, userHash: String?) {
-        onMain { SDKInstance.shared.setUserId(userId, userHash: userHash) }
+        onMain {
+            guard ShieldPoint.pass("api.setUserId", source: .publicAPI) else { return }
+            SDKInstance.shared.setUserId(userId, userHash: userHash)
+        }
     }
 
     /// Supplies attributes about the current user, for campaigns to interpolate
@@ -483,15 +508,19 @@ public enum Digia {
     ///
     /// Safe to call from any thread: it hops to the main actor itself.
     nonisolated public static func setCurrentScreen(name: String) {
-        onMain { SDKInstance.shared.setCurrentScreen(name) }
+        onMain {
+            guard ShieldPoint.pass("api.setCurrentScreen", source: .publicAPI) else { return }
+            SDKInstance.shared.setCurrentScreen(name)
+        }
     }
 
     /// Runs `work` on the main actor: at once when already on the main thread,
     /// otherwise queued behind earlier calls, in call order.
     nonisolated static func onMain(_ work: @escaping @MainActor @Sendable () -> Void) {
         if Thread.isMainThread {
-            MainActor.assumeIsolated { work() }
+            MainActor.assumeIsolated { work() }  // trap-safe: checked main thread, or on DispatchQueue.main
         } else {
+            // trap-safe: checked main thread, or on DispatchQueue.main
             DispatchQueue.main.async { MainActor.assumeIsolated { work() } }
         }
     }

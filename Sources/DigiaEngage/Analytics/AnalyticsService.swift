@@ -392,9 +392,17 @@ final class AnalyticsService {
 
         do {
             // Built off the main actor. Every stored payload was validated as
-            // JSON when it was queued.
+            // JSON when it was queued — re-checked here because a raise (not a
+            // throw) on a non-finite number would abort the process from the
+            // detached task, where nothing can catch it.
+            let track = Self.trackBody(batch)
+            guard JSONSerialization.isValidJSONObject(track) else {
+                log.e("Batch dropped — payload is not valid JSON")
+                retryAttempt = 0
+                return
+            }
             let body = try await Task.detached(priority: .utility) {
-                try JSONSerialization.data(withJSONObject: Self.trackBody(batch))
+                try JSONSerialization.data(withJSONObject: track)
             }.value
             guard let url = URL(string: DigiaEndpoints.track) else { return }
             let request = NetworkRequest(url: url, method: .post, headers: jsonHeaders, body: body)
@@ -505,7 +513,7 @@ final class AnalyticsService {
         retryIsForTransport = forTransport
         retryAttempt = attempt
         let delayMs = retryDelayMs(attempt)
-        let delayNs = UInt64(delayMs) * 1_000_000
+        let delayNs = UInt64(delayMs) * 1_000_000  // trap-safe: fixed backoff constants, capped
         retryTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: delayNs)
             guard !Task.isCancelled, let self, !self.isCleared else { return }
@@ -517,7 +525,7 @@ final class AnalyticsService {
     private func retryDelayMs(_ attempt: Int) -> Int {
         // The test override is meant to give exact, deterministic timing, so it
         // deliberately bypasses jitter.
-        if let schedule = retryScheduleMs {
+        if let schedule = retryScheduleMs, !schedule.isEmpty {
             let idx = max(0, min(attempt - 1, schedule.count - 1))
             return schedule[idx]
         }
@@ -535,7 +543,7 @@ final class AnalyticsService {
     private func applyJitter(_ delayMs: Int) -> Int {
         let range = Double(delayMs) * Self.jitterFraction
         let jitter = Double.random(in: -range...range)
-        return max(0, Int(Double(delayMs) + jitter))
+        return max(0, Int(Double(delayMs) + jitter))  // trap-safe: backoff constant plus bounded jitter
     }
 
     private func isoString(_ date: Date) -> String {

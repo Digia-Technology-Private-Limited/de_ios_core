@@ -304,7 +304,8 @@ final class ReelsShowingStats: ReelsPlayerObserver {
     func onProgress(_ page: Int, positionMs: Int64, durationMs: Int64?) {
         guard open, let current = visit, current.page == page else { return }
         if let length = durationMs, length > 0 {
-            let percent = Int(min(max(positionMs, 0), length) * 100 / length)
+            // In Double: a huge media time would overflow the multiplication.
+            let percent = DigiaSafe.int(Double(min(max(positionMs, 0), length)) * 100 / Double(length)) ?? 0
             current.maxPercent = max(current.maxPercent ?? 0, percent)
             // A wrap: the playhead leaves the end and restarts with no seek. A restart from the middle (a remount, a recovery
             // after a failure) is no loop, and the poll never reads the very end, so a wrap is a full watch.

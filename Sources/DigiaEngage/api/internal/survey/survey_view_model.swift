@@ -210,6 +210,7 @@ final class SurveyViewModel: ObservableObject {
             let current = progressCurrent(countQuestionsOnly: countQuestionsOnly)
             var stops = progressStops(countQuestionsOnly: countQuestionsOnly)
             if navigatingBack && stops.count > current {
+                // trap-safe: `count > current` makes the removed prefix non-empty.
                 stops.removeLast(stops.count - current)
             }
             while stops.count < current {

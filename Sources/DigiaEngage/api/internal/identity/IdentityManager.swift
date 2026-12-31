@@ -48,6 +48,7 @@ final class IdentityManager: @unchecked Sendable {
         #if canImport(UIKit)
         let idfv: String?
         if Thread.isMainThread {
+            // trap-safe: checked main thread just above
             idfv = MainActor.assumeIsolated { UIDevice.current.identifierForVendor?.uuidString }
         } else {
             idfv = DispatchQueue.main.sync { UIDevice.current.identifierForVendor?.uuidString }

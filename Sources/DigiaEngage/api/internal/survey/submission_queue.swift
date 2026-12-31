@@ -44,6 +44,7 @@ final class SubmissionQueue {
         self.networkMonitor = networkMonitor
     }
 
+    // trap-safe: wall clock, far inside the integer range
     private static func nowMs() -> Int64 { Int64(SurveyClock.now().timeIntervalSince1970 * 1000) }
 
     /// Starts following the network and sends what a previous run left.
@@ -66,7 +67,8 @@ final class SubmissionQueue {
     /// Stores `body` and sends it at once, without waiting behind the queue.
     func submit(body: [String: Any], campaignKey: String) {
         guard !disposed else { return }
-        guard let data = try? JSONSerialization.data(withJSONObject: body),
+        // A NaN or infinite answer raises inside `JSONSerialization`, which `try?` cannot catch.
+        guard let data = JSONSafe.data(body),
               let json = String(data: data, encoding: .utf8) else {
             log.e("Survey submission could not be encoded", campaign: campaignKey)
             return
@@ -180,7 +182,7 @@ final class SubmissionQueue {
         retryTask = Task { @MainActor [weak self] in
             self?.timerStarting = false
             do {
-                try await SurveyClock.sleep(nanoseconds: UInt64(delay) * 1_000_000)
+                try await SurveyClock.sleep(nanoseconds: UInt64(delay) * 1_000_000)  // trap-safe: fixed backoff table
             } catch {
                 return
             }
@@ -228,7 +230,7 @@ final class SubmissionQueue {
             storage.removeObject(forKey: Self.storageKey)
             return true
         }
-        guard let data = try? JSONSerialization.data(withJSONObject: records.map(\.json)),
+        guard let data = JSONSafe.data(records.map(\.json)),
               let json = String(data: data, encoding: .utf8) else { return false }
         storage.set(json, forKey: Self.storageKey)
         return true

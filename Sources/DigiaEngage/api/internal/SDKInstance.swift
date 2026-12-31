@@ -307,6 +307,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     /// Assigned in `init()` — its callbacks close over `self`, so it can't be a
     /// plain no-arg stored property the way `surveyOrchestrator` is. Mirrors
     /// `events`'s identical implicitly-unwrapped-var pattern below.
+    /// trap-safe: set exactly once in `init()` and never reassigned (see the
+    /// lint allowlist); a `let` would forbid the self-capturing closures.
     var floaterOrchestrator: FloaterOrchestrator!
     /// Holds the single active story floater. Its own orchestrator rather than a mode of
     /// `floaterOrchestrator`: a PiP's whole design rests on owning an `AVPlayer` that
@@ -384,6 +386,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     // coarse CEP channel (`toCep`) and Digia's rich analytics (`toDigia`).
     // Campaign id/type are resolved from the store inside the Digia sink.
     let dwellTracker = DwellTracker()
+    // trap-safe: set exactly once in `init()` and never reassigned (see the
+    // lint allowlist); a `let` would forbid the self-capturing closures.
     var events: EngageEventEmitter!
     /// Forwards the gamification orchestrator's updates, so views observing
     /// this instance refresh when the rewards state changes.
@@ -595,7 +599,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
                     timer.invalidate()
                     return
                 }
-                MainActor.assumeIsolated { self.syncFloatersObscured() }
+                MainActor.assumeIsolated { self.syncFloatersObscured() }  // trap-safe: a timer scheduled from the main actor
             }
         } else if !pipShowing, let poll = hostCoverPoll {
             poll.invalidate()
@@ -670,7 +674,13 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         // only matters for a host that disabled that. Idempotent.
         SplashHook.shared.installFromInitialize()
         let calledAt = DispatchTime.now().uptimeNanoseconds
-        LocalStorageMigrator.migrateIfNeeded(targetDefaults: defaults, standardDefaults: legacyDefaults)
+        // The shield's hook is the SDK's, not the call's: install before any
+        // early return so a retried or repeated `initialize` keeps reporting
+        // through CrashShield. Idempotent.
+        CrashShield.install(healthSink: healthSink)
+        if ShieldPoint.pass("storage.read", source: .storage) {
+            LocalStorageMigrator.migrateIfNeeded(targetDefaults: defaults, standardDefaults: legacyDefaults)
+        }
         DigiaImagePipeline.configureIfNeeded()
         hostActionExecutor.configure(config.actionHandlers)
         if sdkState == .failed {
@@ -825,6 +835,10 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         fetchTask = Task { @MainActor [weak self, networkClient] in
             let fetched: Result<CampaignBundle, Error>
             do {
+                // Armed, the shield records it and the fetch ends as a failed one.
+                guard ShieldPoint.pass("network.campaigns", source: .network) else {
+                    throw CancellationError()
+                }
                 fetched = .success(try await CampaignFetcher(networkClient: networkClient).fetch())
             } catch {
                 fetched = .failure(error)
@@ -874,6 +888,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         services?.appEventsService?.applyPolicy(config.appEvents)
         // Server-driven media caps. The image cache mutates in place; the Lottie session is
         // rebuilt only when its cap changed (a no-op on the defaults path).
+        // trap-safe: parsed with min 1, max Int32.max
         DigiaImagePipeline.imageCache.config.maxDiskSize = UInt(config.imageDiskCacheBytes)
         setLottieDiskCacheBytes(config.lottieDiskCacheBytes)
         GameDeviceTier.applyConfig(config.deviceTier)
@@ -939,6 +954,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
                 )
             }
         }
+        // Records a previous launch left, or that failed before the pipeline was up.
+        Task.detached(priority: .utility) { CrashRecordStore.uploadPendingCrashes() }
     }
 
     /// Configures the component registry and hands it the anchors buffered
@@ -1396,6 +1413,63 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         }
     }
 
+    /// What is on screen now, each campaign with the surface drawing it, for
+    /// the crash shield's attribution.
+    func shieldOccupants() -> [ShieldOccupant] {
+        var result = surfaces.flatMap { surface in
+            surface.occupants.map { occupant in
+                ShieldOccupant(
+                    surface: shieldSurface(occupant.kind, story: surface === floaterStorySurface),
+                    campaign: ShieldCampaign(
+                        cepCampaignId: occupant.cepCampaignId, campaignKey: occupant.campaignKey,
+                        presentationId: occupant.presentationId))
+            }
+        }
+        // A game holds no surface-rule occupant of its own.
+        if let game = controller.activeGame ?? GamePresenter.loading {
+            result.append(ShieldOccupant(surface: .gamification, campaign: ShieldCampaign(game.request.payload)))
+        }
+        return result
+    }
+
+    private func shieldSurface(_ kind: SurfaceKind, story: Bool) -> ShieldSurface {
+        switch kind {
+        case .nudge: return .nudge
+        case .survey: return .survey
+        case .guide: return .guide
+        case .gamification: return .gamification
+        case .reels: return .reels
+        case .floaterExpanded, .floaterCollapsed: return story ? .floaterStory : .floater
+        case .inline: return .inline
+        }
+    }
+
+    /// Takes each campaign off every surface after a failure, keeping the SDK
+    /// running: every surface closes its occupant through its own close path,
+    /// the CEP presentation is settled (exactly once), and the impression mark
+    /// is forgotten so a re-trigger impresses afresh. Emits no user-attributed
+    /// analytics: the close paths report `cancelled`, never a user close.
+    ///
+    /// The shield posts this, so a newer delivery of the same campaign may have
+    /// taken its place; that one stays.
+    func dismissCampaignsForFailure(_ targets: [ShieldCampaign]) {
+        for target in targets {
+            let id = target.cepCampaignId
+            let replaced = shieldOccupants().contains {
+                $0.campaign.cepCampaignId == id && target.presentationId != nil
+                    && $0.campaign.presentationId != target.presentationId
+            }
+            if replaced { continue }
+            if controller.activeStoryOverlay?.payload.cepCampaignId == id { controller.dismissStoryOverlay() }
+            StoryLayer.closeForFailure(campaignKey: target.campaignKey)
+            for surface in surfaces {
+                surface.dismissForFailure(cepCampaignId: id)
+            }
+            coordinator.cancelCampaign(id)
+            events.resetImpression(id)
+        }
+    }
+
     /// The fetch returned campaigns, and the first screen change has not yet checked for a plugin.
     private var needsPlugin = false
     private var hostTriggersCampaigns = false
@@ -1513,8 +1587,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
                 devicePlatform: .ios,
                 source: source,
                 screenshotSizePx: CaptureSize(
-                    width: Int((window.bounds.width * window.screen.scale).rounded()),
-                    height: Int((window.bounds.height * window.screen.scale).rounded())
+                    width: DigiaSafe.int((window.bounds.width * window.screen.scale).rounded()) ?? 0,
+                    height: DigiaSafe.int((window.bounds.height * window.screen.scale).rounded()) ?? 0
                 ),
                 appVersion: appInfo["CFBundleShortVersionString"] as? String ?? "",
                 appBuildNumber: appInfo["CFBundleVersion"] as? String ?? "",
@@ -1587,8 +1661,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             devicePlatform: .ios,
             source: source,
             screenshotSizePx: CaptureSize(
-                width: Int((window.bounds.width * window.screen.scale).rounded()),
-                height: Int((window.bounds.height * window.screen.scale).rounded())
+                width: DigiaSafe.int((window.bounds.width * window.screen.scale).rounded()) ?? 0,
+                height: DigiaSafe.int((window.bounds.height * window.screen.scale).rounded()) ?? 0
             ),
             appVersion: appInfo["CFBundleShortVersionString"] as? String ?? "",
             appBuildNumber: appInfo["CFBundleVersion"] as? String ?? "",
@@ -1946,21 +2020,31 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         // `Digia.attach(to:)`: the app may have replaced its root since; put the host back before drawing.
         DigiaHostAttachment.ensure()
         let router = CampaignRouter(
+            // trap-safe: the only SDKInstance is `static let shared`; it is never released in an app
             occupants: { [unowned self] in surfaceOccupants() },
+            // trap-safe: the only SDKInstance is `static let shared`; it is never released in an app
             supersede: { [unowned self] occupant, incoming, request in
                 settleSuperseded(
                     occupant, by: incoming, campaignKey: request.campaign.campaignKey,
                     isLiveTest: request.driver.kind == .liveTest)
             },
+            // trap-safe: the only SDKInstance is `static let shared`; it is never released in an app
             start: { [unowned self] in startCampaign($0) },
+            // trap-safe: the only SDKInstance is `static let shared`; it is never released in an app
             currentScreen: { [unowned self] in _currentScreen },
+            // trap-safe: the only SDKInstance is `static let shared`; it is never released in an app
             capReason: { [unowned self] in
                 services?.frequencyManager.blockReason(campaignKey: $0.campaignKey, policy: $0.frequency)
             },
+            // trap-safe: the only SDKInstance is `static let shared`; it is never released in an app
             campaignsSuppressed: { [unowned self] in campaignsSuppressed },
+            // trap-safe: the only SDKInstance is `static let shared`; it is never released in an app
             campaignId: { [unowned self] in campaignStore.find($0)?.id },
+            // trap-safe: the only SDKInstance is `static let shared`; it is never released in an app
             reportMissing: { [unowned self] in reportMissingCampaignVariables($0.campaign, payload: $0.payload) },
+            // trap-safe: the only SDKInstance is `static let shared`; it is never released in an app
             configCheck: { [unowned self] in checkGuideCanvasContent($0) },
+            // trap-safe: the only SDKInstance is `static let shared`; it is never released in an app
             hostUnavailable: { [unowned self] in hostUnavailable($0) }
         )
         logVerbose("routeByCampaignKey key='\(campaign.campaignKey)' type='\(campaign.campaignType)'")
@@ -2033,6 +2117,10 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
 
     /// Starts a campaign every gate has passed.
     private func startCampaign(_ request: CampaignRequest) -> RoutingVerdict {
+        CampaignMark.run(ShieldCampaign(request.payload)) { startMarkedCampaign(request) }
+    }
+
+    private func startMarkedCampaign(_ request: CampaignRequest) -> RoutingVerdict {
         switch request.campaign.config {
         case .inline(let cfg):
             return inlineSurface.startCarousel(request, cfg)
@@ -2085,6 +2173,11 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         do {
             try routeLiveTestCampaign(invocation)
         } catch {
+            // The invocation id is the delivery the failure belongs to, so it
+            // short-circuits attribution to exactly that campaign.
+            CrashShield.handleFailure(
+                source: .network, error: error,
+                campaign: ShieldCampaign(cepCampaignId: liveTestCepId(invocation.testInvocationId)))
             log.e("Live test failed — routing threw", error: error)
             // Through the context when one exists, so the single-fire guard
             // holds and the watchdog is disarmed; directly otherwise, because

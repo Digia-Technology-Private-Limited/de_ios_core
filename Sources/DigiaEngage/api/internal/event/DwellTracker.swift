@@ -44,6 +44,7 @@ final class DwellTracker {
     private var entries: [String: DwellEntry] = [:]
     private(set) var isPaused: Bool = false
 
+    // trap-safe: wall clock, far inside the integer range
     init(now: @escaping () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }) {
         self.now = now
     }

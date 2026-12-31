@@ -82,6 +82,9 @@ enum HealthReasons {
         // Breakage (#262): the story viewer could not be presented. The story is not recorded as
         // open and sends no opened analytics, so nothing else reports it.
         "story_present_failed",
+        // An SDK failure recorded by CrashShield: symbols only, message and
+        // stack never leave (mirrors Android's `sdk_crash`, same wire shape).
+        "sdk_crash",
     ]
 
     /// Which `extras` keys each reason may send as `detail` — and nothing else.
@@ -134,6 +137,10 @@ enum HealthReasons {
         "media_load_failed": ["media_kind", "cause"],
         "video_decoder_busy": ["device_class", "media_performance_class", "live_players", "replaced"],
         "cep_bridge_unavailable": ["selector"],
+        // A CrashShield record: fixed tokens and type names, never message text.
+        "sdk_crash": [
+            "exception_type", "stack_summary", "entry_point", "is_third_party", "surface_type", "attribution",
+        ],
         "internal_error": ["exception_class"],
         "user_hash_unverified": ["cause"],
         "unsupported_feature": ["feature"],
@@ -162,6 +169,9 @@ enum HealthReasons {
         "app_event_rate_limited",
         "app_event_blocked",
         "app_event_queue_full",
+        // An app-wide fact, no campaign: the crash happened last session, not
+        // in one (mirrors Android).
+        "sdk_crash",
     ]
 
     /// The extra that makes one campaign's several instances of a reason
@@ -187,6 +197,9 @@ enum HealthReasons {
         "media_load_failed": ["media_kind", "cause"],
         "internal_error": ["exception_class"],
         "gated_trigger_expired": ["signal"],
+        // Every record is its own finding (the shield's rate limits deduplicate);
+        // `record_id` is not in `detailKeys`, so it never leaves.
+        "sdk_crash": ["record_id"],
         // Campaignless, but per user and per cause: a second user, or the server
         // rejecting a hash after a missing one, is a new fact. `user_ref` is a
         // digest the manager stamps; it is not in `detailKeys`, so it never leaves.

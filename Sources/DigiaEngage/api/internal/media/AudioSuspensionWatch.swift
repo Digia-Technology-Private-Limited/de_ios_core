@@ -38,7 +38,7 @@ final class AudioSuspensionWatch {
             guard (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.began.rawValue
             else { return }
             let cause = Self.cause(of: note)
-            MainActor.assumeIsolated { self?.interruptionBegan(cause) }
+            MainActor.assumeIsolated { self?.interruptionBegan(cause) }  // trap-safe: observer on queue .main
         })
         observe(UIApplication.didEnterBackgroundNotification) { watch in
             watch.backgrounded = true
@@ -135,7 +135,7 @@ final class AudioSuspensionWatch {
 
     private func observe(_ name: Notification.Name, _ handle: @escaping @MainActor @Sendable (AudioSuspensionWatch) -> Void) {
         observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated {
+            MainActor.assumeIsolated {  // trap-safe: observer on queue .main
                 if let self { handle(self) }
             }
         })

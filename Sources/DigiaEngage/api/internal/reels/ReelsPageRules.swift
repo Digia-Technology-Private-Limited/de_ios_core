@@ -167,7 +167,7 @@ func seekFraction(x: CGFloat, width: CGFloat) -> CGFloat {
 func seekTargetMs(fraction: CGFloat, durationMs: Int64) -> Int64 {
     guard durationMs > 0, fraction.isFinite else { return 0 }
     let clamped = min(max(fraction, 0), 1)
-    return min(max(Int64(Double(clamped) * Double(durationMs)), 0), durationMs)
+    return min(max(DigiaSafe.int64(Double(clamped) * Double(durationMs)) ?? durationMs, 0), durationMs)
 }
 
 /// How far along the bar the playhead is, 0...1 (0 while the duration is unknown).
