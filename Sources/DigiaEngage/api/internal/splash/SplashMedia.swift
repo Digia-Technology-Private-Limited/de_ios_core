@@ -4,7 +4,8 @@ import Foundation
 /// Finds and rewrites the media URLs in a splash's raw canvas JSON.
 ///
 /// A media source is an object with `url` and optionally `darkUrl`, held under a `source` key (an
-/// image, Lottie or video widget, an image fill, a background), or a video's `poster`. A `source` may be wrapped as
+/// image, Lottie or video widget, an image fill, a background), or a video's `poster`; a story page's
+/// `thumbnailUrl` is a bare URL string. A `source` may be wrapped as
 /// `{ "value": … }`. Walking the raw JSON, not the parsed model, means the same walk covers nested
 /// content (carousel slides, story pages) and the rewritten JSON goes through the normal parser.
 /// A video with no `props.poster` takes the poster the backend sent in the campaign's sibling `videoPosters`
@@ -32,8 +33,11 @@ enum SplashMedia {
             if !posters.isEmpty { dict = withVideoPoster(dict, posters) }
             var out: [String: Any] = [:]
             for (key, value) in dict {
-                out[key] = key == "source" || key == "poster"
-                    ? walkSource(value, replacement) : walk(value, posters, replacement)
+                switch key {
+                case "source", "poster": out[key] = walkSource(value, replacement)
+                case "thumbnailUrl": out[key] = walkUrl(value, replacement)
+                default: out[key] = walk(value, posters, replacement)
+                }
             }
             return out
         }
@@ -66,6 +70,12 @@ enum SplashMedia {
             if let url = dict[key] as? String, isRemote(url), let new = replacement(url) { dict[key] = new }
         }
         return dict
+    }
+
+    /// A story page's `thumbnailUrl`: a bare URL string, not a `source` object.
+    private static func walkUrl(_ node: Any, _ replacement: (String) -> String?) -> Any {
+        guard let url = node as? String, isRemote(url), let new = replacement(url) else { return node }
+        return new
     }
 
     private static func isRemote(_ url: String) -> Bool {
