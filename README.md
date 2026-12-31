@@ -80,4 +80,8 @@ Use the same event name in the dashboard. Names are case-sensitive.
 
 ## License
 
-[Business Source License 1.1](LICENSE)
+Copyright © 2026 Tinkerbox Technology Private Limited. Licensed under the [Business Source License 1.1](LICENSE).
+
+---
+
+Built with ❤️ by the Digia team
