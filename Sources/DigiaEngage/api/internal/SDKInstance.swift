@@ -192,12 +192,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     let liveTestService: LiveTestService
 
     /// A `setUserId` / `clearUserId` that arrived before `services` existed.
-    /// Only the last one matters; it is applied once, when services are built.
-    private enum PendingUserChange {
-        case set(String, userHash: String?)
-        case clear
-    }
-    private var pendingUserChange: PendingUserChange?
+    private var pendingUser: (id: String, hash: String?)?
+    private var pendingClearUserId = false
 
     // DMC: the Digia-decided campaign engine and the state its wiring keeps
     // (see SDKInstance+DMC.swift). Stored here because extensions cannot.
@@ -733,15 +729,14 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         // Apply the user change buffered before services existed. The user
         // context is configured from the resulting identity once the bundle
         // lands, so this change needs no refresh of its own.
-        switch pendingUserChange {
-        case let .set(userId, userHash):
-            applyUserId(services, userId, userHash: userHash, refreshContext: false)
-        case .clear:
+        if pendingClearUserId {
             applyUserId(services, nil, refreshContext: false)
-        case nil:
-            break
         }
-        pendingUserChange = nil
+        if let pendingUser {
+            applyUserId(services, pendingUser.id, userHash: pendingUser.hash, refreshContext: false)
+        }
+        pendingUser = nil
+        pendingClearUserId = false
 
         services.submissionReporter.configure(config: config)
         // Survey submissions a previous run could not deliver (decision D7).
@@ -2324,7 +2319,10 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             // A blank ID is ignored here exactly as `IdentityManager` ignores
             // it after init, so it can't overwrite a buffered clear.
             guard !userId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-            pendingUserChange = .set(userId, userHash: userHash)
+            let id = userId.trimmingCharacters(in: .whitespacesAndNewlines)
+            // A switch away and back must not restore a persisted hash.
+            if let pendingUser, pendingUser.id != id { pendingClearUserId = true }
+            pendingUser = (id, userHash ?? (pendingUser?.id == id ? pendingUser?.hash : nil))
             return
         }
         applyUserId(services, userId, userHash: userHash)
@@ -2332,7 +2330,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
 
     func clearUserId() {
         guard let services else {
-            pendingUserChange = .clear
+            pendingUser = nil
+            pendingClearUserId = true
             return
         }
         applyUserId(services, nil)
@@ -2847,7 +2846,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         surveyReporter.resetForTesting()
         coordinator.resetForTesting()
         clearLiveTestState()
-        pendingUserChange = nil
+        pendingUser = nil
+        pendingClearUserId = false
     }
 
 }
