@@ -48,10 +48,12 @@ func attributeText(_ value: Any) -> String {
 struct UserContext {
     var campaigns: [String]
     var attributes: [String: Any]
+    /// The user hash this reply was fetched with. With another hash the server may answer differently.
     let userHash: String?
     let expiresAtMs: Int64
-    /// Whether `attributes` is all the server holds for the user.
-    var hasCompleteAttributes: Bool
+    /// True when the server checked the user hash and it is right. Only then are `attributes` the values the
+    /// server has for this user; otherwise it sends none.
+    var verified: Bool
 
     func isExpired(nowMs: Int64) -> Bool { nowMs > expiresAtMs }
 
@@ -62,7 +64,7 @@ struct UserContext {
         attributes = typedAttributes(map["attributes"])
         userHash = map["userHash"] as? String
         expiresAtMs = (map["expiresAtMs"] as? NSNumber)?.int64Value ?? 0
-        hasCompleteAttributes = map["verified"] as? Bool == true
+        verified = map["verified"] as? Bool == true
     }
 }
 

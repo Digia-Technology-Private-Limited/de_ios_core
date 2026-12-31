@@ -38,7 +38,7 @@ private final class ContextServer: NetworkClient, @unchecked Sendable {
             return NetworkResponse(statusCode: 200, headers: [:], body: raw, isSuccessful: true)
         }
         var body = try lock.withLock { reply }()
-        body["attributeChangesId"] = sent.last?["attributeChangesId"]
+        body["attributesSaved"] = true
         // The envelope the backend really replies with.
         let data = try JSONSerialization.data(withJSONObject: ["isSuccess": true, "data": ["response": body]])
         return NetworkResponse(statusCode: 200, headers: [:], body: data, isSuccessful: true)
@@ -84,7 +84,7 @@ extension UserContextManager {
         await onUserIdChanged(userId, userHash: userHash)
     }
 
-    /// As `SDKInstance.syncAttributes` does it.
+    /// As `SDKInstance.changeUserAttributes` does it.
     fileprivate func setUserAttributes(_ values: [String: Any]) async {
         changeAttributes(typedAttributes(values))
         await refresh()

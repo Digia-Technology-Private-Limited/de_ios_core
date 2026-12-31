@@ -3,99 +3,107 @@ import Foundation
 private let attributesKey = "attributes"
 private let changesKey = "attribute_changes"
 
-/// A nil `value` removes the attribute.
+/// One attribute the app set or removed. A nil `value` means removed.
 final class AttributeChange {
     let value: Any?
     init(_ value: Any?) { self.value = value }
 }
 
-struct AttributeBatch {
+/// The changes that go to the server in one request: as JSON, and as the objects they were built from.
+struct AttributeSyncRequest {
     let fields: [String: Any]
     let changes: [String: AttributeChange]
 }
 
-/// The app's attributes of the current user, on this phone: the saved map, and the changes the server
-/// has not confirmed.
+/// The current user's attributes on this phone, such as `plan = gold`.
+///
+/// It keeps two lists, both saved to disk:
+/// - ``setByApp``: every attribute the app has set.
+/// - `unconfirmedChanges`: what the app set or removed and the server has not saved yet. These are sent
+///   again until the server confirms them, so a change made offline is not lost.
 @MainActor
 final class UserAttributes {
     private let storage: LocalStorage
 
-    /// Calls merge into this rather than replacing it: no single call site knows the whole set, so
-    /// a cart screen sending cartValue must not wipe the plan that auth set.
-    private(set) var saved: [String: Any] = [:]
+    /// A new call adds to these and never replaces them all: a cart screen that sets `cartValue` must not lose `plan`.
+    private(set) var setByApp: [String: Any] = [:]
 
     /// By attribute name.
-    private var changes: [String: AttributeChange] = [:]
+    private var unconfirmedChanges: [String: AttributeChange] = [:]
 
     init(storage: LocalStorage) { self.storage = storage }
 
-    func load() {
-        // Earlier SDK versions kept a copy of the values here.
+    func loadFromDisk() {
+        // Older SDK versions kept a copy of the values under this key. It is no longer used.
         storage.remove(forKey: "attributes_sent_hash")
-        saved = typedAttributes(storage.json(forKey: attributesKey))
-        changes = (storage.json(forKey: changesKey) as? [String: Any] ?? [:]).compactMapValues { stored in
-            let value = attributeValue(stored)
-            return value != nil || stored is NSNull ? AttributeChange(value) : nil
+        setByApp = typedAttributes(storage.json(forKey: attributesKey))
+        let savedChanges = storage.json(forKey: changesKey) as? [String: Any] ?? [:]
+        unconfirmedChanges = savedChanges.compactMapValues { raw in
+            let value = attributeValue(raw)
+            return value != nil || raw is NSNull ? AttributeChange(value) : nil
         }
     }
 
     func clear() {
-        changes = [:]
-        save([:])
+        unconfirmedChanges = [:]
+        saveToDisk([:])
     }
 
-    /// What the backend merged, with the unconfirmed changes on top. Where that is not all the server
-    /// holds, the app's own attributes go on top as well.
-    func values(over context: UserContext?) -> [String: Any] {
-        var values = context?.attributes ?? [:]
-        if context?.hasCompleteAttributes != true { values.merge(saved) { $1 } }
-        for (name, change) in changes { values[name] = change.value }
+    /// The attributes that campaigns and rules see now: the server's values for a verified user, or what the
+    /// app set on this phone for anyone else. Changes the server has not confirmed yet go on top.
+    func currentValues(_ serverContext: UserContext?) -> [String: Any] {
+        var values = serverContext?.attributes ?? [:]
+        if serverContext?.verified != true { values.merge(setByApp) { $1 } }
+        for (name, change) in unconfirmedChanges { values[name] = change.value }
         return values
     }
 
-    /// A nil in `typed` removes. A value that `fresh`, the server's recent answer, already has is not a change.
-    func change(_ typed: [String: Any?], fresh: UserContext?) {
-        let known = fresh.map { values(over: $0) } ?? [:]
-        var next = saved
-        for (name, value) in typed {
-            if value == nil || !isSame(known[name], value) { changes[name] = AttributeChange(value) }
-            next[name] = value
+    /// Remembers what the app just set. A nil value in `newValues` removes the attribute.
+    ///
+    /// A value the server already has is not sent again. We only know that when its last reply is still
+    /// recent, so `recentContext` is nil when that reply has expired.
+    func recordChanges(_ newValues: [String: Any?], recentContext: UserContext?) {
+        let knownByServer = recentContext.map { currentValues($0) } ?? [:]
+        var updated = setByApp
+        for (name, value) in newValues {
+            let isNew = value == nil || !isSameValue(knownByServer[name], value)
+            if isNew { unconfirmedChanges[name] = AttributeChange(value) }
+            updated[name] = value
         }
-        save(next)
+        saveToDisk(updated)
     }
 
-    /// What to send now, or nil when no change waits and the request `isDue` for no other reason.
-    func prepare(isDue: Bool) -> AttributeBatch? {
-        guard isDue || !changes.isEmpty else { return nil }
-        let list = changes.sorted { $0.key < $1.key }.map { name, change in
+    /// The next request to the server, or nil when no change waits and the user's context is not due for a refresh.
+    func buildSyncRequest(isRefreshDue: Bool) -> AttributeSyncRequest? {
+        guard isRefreshDue || !unconfirmedChanges.isEmpty else { return nil }
+        let changes = unconfirmedChanges.sorted { $0.key < $1.key }.map { name, change in
             var item: [String: Any] = ["name": name, "op": change.value == nil ? "remove" : "set"]
             item["value"] = change.value
             return item
         }
-        return AttributeBatch(
-            fields: ["attributeChangesId": UUID().uuidString, "attributeChanges": list], changes: changes)
+        return AttributeSyncRequest(fields: ["attributeChanges": changes], changes: unconfirmedChanges)
     }
 
-    /// Takes in the server's `reply` to `batch`.
-    func settle(_ batch: AttributeBatch, reply: [String: Any]) {
-        // Not stored: the changes go again with the next refresh.
-        guard reply["attributeChangesId"] as? String == batch.fields["attributeChangesId"] as? String else { return }
-        // One changed again since stays.
-        for (name, change) in batch.changes where changes[name] === change { changes[name] = nil }
-        // Refused for good, such as over the limit, or removed elsewhere.
-        let gone = stringList(reply["droppedAttributes"]) + stringList(reply["removedAttributes"])
-        save(saved.filter { !gone.contains($0.key) || changes[$0.key] != nil })
+    /// Forgets the changes that the server confirmed in its `reply` to `request`.
+    func applyServerReply(_ request: AttributeSyncRequest, reply: [String: Any]) {
+        // The server could not save them, or is too old to know them. They stay and go with the next request.
+        guard reply["attributesSaved"] as? Bool == true else { return }
+        // If the app changed one again while the request was out, the newer change still has to be sent.
+        for (name, sent) in request.changes where unconfirmedChanges[name] === sent { unconfirmedChanges[name] = nil }
+        // The server refused these for good, for example because the user has too many attributes.
+        let refused = stringList(reply["droppedAttributes"]).filter { unconfirmedChanges[$0] == nil }
+        saveToDisk(setByApp.filter { !refused.contains($0.key) })
     }
 
-    private func save(_ map: [String: Any]) {
-        saved = map
-        // First: an app killed between the two writes still sends the change.
-        storage.set(json: changes.mapValues { $0.value ?? NSNull() }, forKey: changesKey)
-        storage.set(json: map, forKey: attributesKey)
+    private func saveToDisk(_ attributes: [String: Any]) {
+        setByApp = attributes
+        // Changes first: if the app is killed between the two writes, the change is still sent.
+        storage.set(json: unconfirmedChanges.mapValues { $0.value ?? NSNull() }, forKey: changesKey)
+        storage.set(json: attributes, forKey: attributesKey)
     }
 
-    /// Storage and the server give 30.0 back as 30.
-    private func isSame(_ a: Any?, _ b: Any?) -> Bool {
+    /// 30 and 30.0 are the same: storage and the server return either one.
+    private func isSameValue(_ a: Any?, _ b: Any?) -> Bool {
         ruleIsBool(a) == ruleIsBool(b) && (a as AnyObject).isEqual(b)
     }
 }

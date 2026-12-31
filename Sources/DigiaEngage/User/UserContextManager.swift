@@ -74,8 +74,9 @@ final class UserContextManager {
 
     /// The current user's request, which the next one waits for so that changes arrive in order.
     private var inFlight: Task<Void, Never>?
-    /// Counts user changes: an answer to a request from before the last one is not for the current user.
-    private var userChanges = 0
+    /// Goes up when the user or their hash changes. A reply is ignored if this went up while its request
+    /// was out: it describes the previous user.
+    private var userSwitchCount = 0
 
     init(
         storage: LocalStorage,
@@ -88,9 +89,9 @@ final class UserContextManager {
         attributes = UserAttributes(storage: storage)
     }
 
-    var attributesSnapshot: [String: Any] { attributes.saved }
+    var attributesSnapshot: [String: Any] { attributes.setByApp }
 
-    var resolvedValues: [String: Any] { attributes.values(over: context) }
+    var resolvedValues: [String: Any] { attributes.currentValues(context) }
 
     /// ``resolvedValues`` as text, for a campaign to interpolate.
     var resolvedAttributes: [String: String] { resolvedValues.mapValues(attributeText) }
@@ -107,16 +108,17 @@ final class UserContextManager {
     /// someone else.
     func configure(restoredUserId: String?, restoredUserHash: String? = nil) {
         announcedUserId = storage.string(forKey: ownerKey)
-        attributes.load()
+        attributes.loadFromDisk()
         context = UserContext(json: storage.json(forKey: contextKey))
         if announcedUserId != restoredUserId { dropPreviousUser(restoredUserId) }
         userId = restoredUserId
         userHash = restoredUserId == nil ? nil : restoredUserHash
     }
 
-    /// A nil in `typed` removes. Rules see the new values before the network request starts.
-    func changeAttributes(_ typed: [String: Any?]) {
-        attributes.change(typed, fresh: contextState == "fresh" ? context : nil)
+    /// Sets or removes (nil) attributes of the current user on this phone. Campaign rules see the new values
+    /// at once; the server gets them with the next ``refresh(force:holdsCampaigns:)``.
+    func changeAttributes(_ newValues: [String: Any?]) {
+        attributes.recordChanges(newValues, recentContext: contextState == "fresh" ? context : nil)
     }
 
     /// Hands everything held here from the previous user to `nextUserId` at once. Call it before the
@@ -131,7 +133,7 @@ final class UserContextManager {
         announcedUserId = nextUserId
         userId = nil
         userHash = nil
-        userChanges += 1
+        userSwitchCount += 1
         inFlight = nil
         reportedHashWarnings = []
     }
@@ -141,7 +143,7 @@ final class UserContextManager {
     func onUserIdChanged(_ nextUserId: String?, userHash: String? = nil) async {
         guard nextUserId == announcedUserId else { return }  // Overtaken by a later call.
         let changed = nextUserId != userId || userHash != self.userHash
-        if changed { userChanges += 1 }
+        if changed { userSwitchCount += 1 }
         userId = nextUserId
         self.userHash = userHash
         guard let nextUserId else {
@@ -185,13 +187,13 @@ final class UserContextManager {
     }
 
     private func refreshNow(_ account: String, force: Bool, holdsCampaigns: Bool) async {
-        guard account == userId, let batch = attributes.prepare(isDue: force || contextState != "fresh") else { return }
+        guard account == userId, let syncRequest = attributes.buildSyncRequest(isRefreshDue: force || contextState != "fresh") else { return }
         let fetchEnded = holdsCampaigns ? onFetchStarted?() : nil
         defer { fetchEnded?() }
-        let sentChanges = userChanges
+        let userSwitchCountAtStart = userSwitchCount
         do {
-            guard let response = try await post(DigiaEndpoints.userContext, batch.fields) else { return }
-            guard sentChanges == userChanges else { return }
+            guard let response = try await post(DigiaEndpoints.userContext, syncRequest.fields) else { return }
+            guard userSwitchCountAtStart == userSwitchCount else { return }
 
             guard response.statusCode == 200 else {
                 log.w(
@@ -216,7 +218,7 @@ final class UserContextManager {
                 }
                 return
             }
-            attributes.settle(batch, reply: payload)
+            attributes.applyServerReply(syncRequest, reply: payload)
             let dropped = stringList(payload["droppedAttributes"])
             if !dropped.isEmpty {
                 log.w("User attributes rejected by the server: \(dropped.joined(separator: ", "))")
