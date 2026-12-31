@@ -126,6 +126,9 @@ enum GamePrewarmer {
         warmSource = source
         hiddenSince = nil
         game.preload(held: true)
+        // The warm game uses up the warm engine: it took it when it was ready, and a
+        // spare still loading goes now, so one warm resource is held, as on Android.
+        freeEngine(reason: "game_warm")
         log.d("prewarm game started source=\(source) campaign=\(request.campaignKey)")
         let warmedAt = now()
         after(GamePrewarmPolicy.idleSeconds + 0.1) {
