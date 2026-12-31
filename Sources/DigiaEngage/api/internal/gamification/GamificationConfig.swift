@@ -144,7 +144,14 @@ struct GamificationConfig: Equatable {
         var slots: [GamificationSlotConfig] = []
         for rawSlot in config.objectArray("slots") {
             guard let outcomeKey = rawSlot.nonBlankString("outcomeKey") else {
-                log.d("Gamification slot dropped — missing outcomeKey")
+                // Only this slot is left out, the campaign stays; Android and Flutter log it
+                // as malformed_campaign_skipped too.
+                log.e(
+                    "Dropped — gamification slot without an outcomeKey",
+                    campaign: CampaignParseScope.current?.campaignKey,
+                    stage: .parse,
+                    reason: TimelineReason.malformedCampaignSkipped
+                )
                 continue
             }
             var slotValues: [String: JSONValue] = [:]
