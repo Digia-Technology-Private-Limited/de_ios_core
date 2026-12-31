@@ -419,7 +419,8 @@ struct DMCUserContextManagerTests {
         live.record(["event_name": "cart"], occurredAt: Date(timeIntervalSince1970: .greatestFiniteMagnitude), isAppEvent: true)
         #expect(live.recentEventsForRequest()?.compactMap { $0["id"] as? Int } == Array(1...100))
         live.limits = EligibilityLimits(waitMs: 5000, groupingDelayMs: 100, maxRecentEvents: 2, maxEventAgeMs: 60_000)
-        #expect(live.recentEventsForRequest()?.compactMap { $0["id"] as? Int } == [99, 100])
+        live.record(["event_id": 101, "event_name": "cart"], occurredAt: Date(timeIntervalSince1970: 1), isAppEvent: true)
+        #expect(live.recentEventsForRequest()?.compactMap { $0["id"] as? Int } == [100, 101])
     }
 
     @Test("no event is kept when no campaign has an audience")

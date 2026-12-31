@@ -52,7 +52,7 @@ struct EligibilityLimits: Equatable, Sendable {
     let waitMs: Int
     /// Events within this time share one call.
     let groupingDelayMs: Int
-    /// The server takes no more. The oldest go first.
+    /// The server takes no more. The oldest go first: it has counted them.
     let maxRecentEvents: Int
     /// The server drops an event older than an hour.
     let maxEventAgeMs: Int
@@ -64,9 +64,7 @@ struct EligibilityLimits: Equatable, Sendable {
 /// or a passed `validUntil` puts in doubt, and the `/eval` calls that settle them.
 @MainActor
 final class LiveEligibility {
-    var limits = EligibilityLimits.defaults {
-        didSet { trimRecentEvents() }
-    }
+    var limits = EligibilityLimits.defaults
     private static let maxFutureSkewMs: Double = 60_000
 
     private let nowMs: () -> Int64
@@ -204,7 +202,7 @@ final class LiveEligibility {
         let affected = Set(campaignsChangedBy(recent))
         if answered, affected.isEmpty { return }
         recentEvents.append(recent)
-        trimRecentEvents()
+        while recentEvents.count > limits.maxRecentEvents { recentEvents.removeFirst() }
         mark(affected)
         if invalidate(affected) { manager?.saveContext() }
     }
@@ -220,11 +218,6 @@ final class LiveEligibility {
 
     private func campaignsChangedBy(_ event: [String: Any]) -> [String] {
         eligibility?.campaignsChangedBy(event) ?? []
-    }
-
-    private func trimRecentEvents() {
-        let extra = recentEvents.count - limits.maxRecentEvents
-        if extra > 0 { recentEvents.removeFirst(extra) }
     }
 
     private func isTooOld(_ event: [String: Any]) -> Bool {
