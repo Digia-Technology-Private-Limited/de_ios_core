@@ -1,7 +1,5 @@
 # DigiaEngage iOS
 
-[![](https://img.shields.io/endpoint?url=https%3A%2F%2Fswiftpackageindex.com%2Fapi%2Fpackages%2FDigia-Technology-Private-Limited%2Fdigia_expr_swift%2Fbadge%3Ftype%3Dswift-versions)](https://swiftpackageindex.com/Digia-Technology-Private-Limited/digia_engage_ios)
-[![](https://img.shields.io/endpoint?url=https%3A%2F%2Fswiftpackageindex.com%2Fapi%2Fpackages%2FDigia-Technology-Private-Limited%2Fdigia_expr_swift%2Fbadge%3Ftype%3Dplatforms)](https://swiftpackageindex.com/Digia-Technology-Private-Limited/digia_engage_ios)
 [![License: BSL 1.1](https://img.shields.io/badge/License-BSL%201.1-blue.svg)](LICENSE)
 
 Digia Engage is an iOS SDK for rendering server-driven, Digia-managed experiences inside host applications. It provides dynamic page rendering, slots, overlays, dialogs, toasts, action execution, and cached image loading for SwiftUI-based integrations.
@@ -25,8 +23,8 @@ Add the package to your `Package.swift`:
 ```swift
 dependencies: [
     .package(
-        url: "https://github.com/Digia-Technology-Private-Limited/digia_engage_ios.git",
-        from: "3.6.0"
+        url: "https://github.com/Digia-Technology-Private-Limited/digia_engage_iOS.git",
+        from: "4.8.0"
     ),
 ]
 ```
@@ -46,17 +44,14 @@ Or add it directly in Xcode via **File → Add Package Dependencies** and enter 
 
 ### CocoaPods
 
-DigiaEngage is not published to the CocoaPods trunk. To use it with CocoaPods, point your `Podfile` at a local checkout:
+Add the [Digia spec repo](https://www.digia.tech/docs/developer/reference/ios-spec-repo/) before the public source at the top of your `Podfile`.
 
 ```ruby
-pod 'DigiaEngage', '~> 3.6.0'
+source 'https://github.com/Digia-Technology-Private-Limited/digia-podspecs.git'
+source 'https://cdn.cocoapods.org/'
 ```
 
-Then run:
-
-```bash
-pod install
-```
+Inside your app target, add `pod 'DigiaEngage', '~> 4.8.0'`. Run `pod install --repo-update`.
 
 ## Usage
 
@@ -218,6 +213,18 @@ Report screens so campaigns can target them, either with `DigiaNavigationScreenO
 navigation controller's delegate (keep a strong reference to it) or with `digiaScreen("Home")` from
 `viewDidAppear`.
 
+## Identity and rewards
+
+After initialization, [identify the signed-in user](https://www.digia.tech/docs/developer/digia-cep/identify-users/).
+If verification is enabled, obtain `userHash` from your backend.
+
+```swift
+Digia.setUserId("user-123", userHash: userHash)
+```
+
+Call `Digia.openRewards()` when the user selects [Rewards](https://www.digia.tech/docs/developer/digia-cep/gamification/).
+On logout, call `Digia.clearUserId()`.
+
 ## Plugins
 
 Digia Engage has a plugin architecture for CEP integrations.
@@ -238,7 +245,7 @@ A sample app is included in `SampleApp/`. It links the local Swift package (`Dig
 open SampleApp/DigiaEngageSample.xcodeproj
 ```
 
-Select the **DigiaEngageSample** scheme and run on an iOS 16+ simulator (Xcode resolves package dependencies automatically).
+Select the **DigiaEngageSample** scheme and run on an iOS 17+ simulator (Xcode resolves package dependencies automatically).
 
 ## License
 
