@@ -119,9 +119,7 @@ public struct DigiaSlot<Placeholder: View>: View {
     @ViewBuilder
     private func content(ghost: LastCanvas?) -> some View {
         Group {
-            if placementKey == SDKInstance.rewardsWidgetSlotKey {
-                GameRewardsWidgetView()
-            } else if let payload = inlineController.getCampaign(placementKey) ?? ghost?.payload {
+            if let payload = inlineController.getCampaign(placementKey) ?? ghost?.payload {
                 let deliveryID = payload.presentationId ?? payload.cepCampaignId
                 slotContent(for: payload, ghost: ghost)
                     .id(deliveryID)

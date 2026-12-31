@@ -368,7 +368,7 @@ struct GameChanceEventsAndCepTests {
         sdk.setUserId("u_123")
         sdk.gamification.refreshRewards()
         try? await Task.sleep(nanoseconds: 500_000_000)
-        try #require(sdk.rewardsResponse != nil)
+        try #require(sdk.gamification.rewardsResponse != nil)
         func getRewardsCalls() -> Int {
             client.recordedRequests.filter {
                 $0.url.absoluteString == DigiaEndpoints.gamificationGetRewards

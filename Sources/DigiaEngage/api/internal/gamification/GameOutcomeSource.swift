@@ -240,7 +240,7 @@ final class HttpGameOutcomeSource: GameOutcomeSource, Sendable {
 
     // MARK: - Envelope
 
-    /// The rewards page and widget data. Identity travels in the headers, as
+    /// The rewards page data. Identity travels in the headers, as
     /// on every other call; the body stays an empty object.
     func getRewards() async -> Result<GameRewardsResponse, GameOutcomeError> {
         switch await post(

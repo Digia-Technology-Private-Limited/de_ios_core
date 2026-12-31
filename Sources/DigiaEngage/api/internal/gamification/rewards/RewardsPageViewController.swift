@@ -476,9 +476,7 @@ final class RewardsPageViewController: UIViewController, WKNavigationDelegate, W
         case .openGame(let chanceId, let campaignId):
             guard state == .ready else { return }
             SDKInstance.shared.gamification.openGameForRewardsChance(
-                GameRewardChance(
-                    chanceId: chanceId, campaignId: campaignId, expiresAt: nil,
-                    playable: true))
+                GameRewardChance(chanceId: chanceId, campaignId: campaignId))
         case .openLink(let raw):
             open(link: raw)
         case .copy(let text):

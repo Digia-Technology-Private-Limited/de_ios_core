@@ -183,9 +183,9 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     private let captureStorage: LocalStorage
     let networkClient: any NetworkClient
     /// The one gamification owner: play decisions, game open, skin cache,
-    /// rewards fetch and state, and skin event reporting. `openRewards`,
-    /// `refreshRewards` and the rewards state delegate below for the public
-    /// API and the rewards views; the game surfaces reach in for the rest.
+    /// rewards fetch and state, and skin event reporting. `openRewards`
+    /// delegates below for the public API; the rewards page and the game
+    /// surfaces reach in for the rest.
     lazy var gamification = GamificationOrchestrator(sdk: self)
 
     /// Where `networkClient` reads `X-Digia-Session-Id` from, per request.
@@ -1057,17 +1057,6 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     }
 
     // MARK: - Gamification
-
-    /// The inline slot the host app places once for the rewards widget.
-    static let rewardsWidgetSlotKey = "digia_rewards_widget"
-
-    /// The latest `getRewards` answer, driving the rewards page and widget.
-    var rewardsResponse: GameRewardsResponse? { gamification.rewardsResponse }
-
-    /// Fetches `getRewards` and stores it for the page and the widget.
-    func refreshRewards() {
-        gamification.refreshRewards()
-    }
 
     /// Opens the hosted rewards page. The app calls this from its own button
     /// or menu — or maps its own deep link to it (see `Digia.openRewards`).

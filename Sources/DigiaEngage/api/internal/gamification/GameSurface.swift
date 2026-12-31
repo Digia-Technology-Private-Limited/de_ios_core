@@ -8,7 +8,7 @@ private let log = DigiaLogger()
 enum GameSettle {
     /// A CEP campaign: direct, inline or floating entry.
     case presentation(payload: CEPTriggerPayload, entry: GamificationEntryKind)
-    /// The rewards widget: settles against the rewards page, not a CEP presentation.
+    /// A game the rewards page opens: settles against the rewards page, not a CEP presentation.
     case rewards(chanceId: String)
 }
 
@@ -66,7 +66,7 @@ final class GameSurface {
             return
         }
         // 2. SDK compatibility recheck, rewards only: a presentation was
-        // checked at routing, so only the rewards widget rechecks here.
+        // checked at routing, so only a rewards-page game rechecks here.
         if case .rewards = settle,
            let required = config.minSdkVersion,
            let newer = GamificationConfig.isNewer(required, than: DigiaSdkVersion.value), newer
@@ -394,7 +394,7 @@ final class GameSurface {
         }
     }
 
-    /// The rewards widget has no CEP presentation, so it opens with a
+    /// A rewards-page game has no CEP presentation, so it opens with a
     /// synthetic payload: `rewards:<chanceId>` — impressions dedup by
     /// `cepCampaignId`, so reusing the campaign id would swallow repeat plays.
     /// A Digia-managed campaign resolves its variables like a firing would;
