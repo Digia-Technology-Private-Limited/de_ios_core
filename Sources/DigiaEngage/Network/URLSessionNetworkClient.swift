@@ -91,7 +91,7 @@ final class URLSessionNetworkClient: NetworkClient, @unchecked Sendable {
     /// Android aborting mid-stream. The caller enforces the cap (a body of
     /// `maxBytes + 1` means over); transport errors propagate unchanged.
     func executeCapped(request: NetworkRequest, maxBytes: Int) async throws -> NetworkResponse {
-        let urlRequest = makeURLRequest(request)
+        let urlRequest = makeURLRequest(request, includeSDKHeaders: false)
 
         let (bytes, response): (URLSession.AsyncBytes, URLResponse)
         if request.followRedirects {
@@ -289,14 +289,14 @@ final class URLSessionNetworkClient: NetworkClient, @unchecked Sendable {
     /// Builds the `URLRequest` `execute` and `executeCapped` share: method,
     /// timeout, assembled headers, and the JSON body with its default
     /// `Content-Type`.
-    private func makeURLRequest(_ request: NetworkRequest) -> URLRequest {
+    private func makeURLRequest(_ request: NetworkRequest, includeSDKHeaders: Bool = true) -> URLRequest {
         var urlRequest = URLRequest(url: request.url)
         urlRequest.httpMethod = request.method.rawValue
         if let timeout = request.timeoutInterval {
             urlRequest.timeoutInterval = timeout
         }
 
-        let assembledHeaders = assembleHeaders(for: request.headers)
+        let assembledHeaders = includeSDKHeaders ? assembleHeaders(for: request.headers) : request.headers
         for (key, value) in assembledHeaders {
             urlRequest.setValue(value, forHTTPHeaderField: key)
         }
