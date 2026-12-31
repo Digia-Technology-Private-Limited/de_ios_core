@@ -77,8 +77,9 @@ final class UserContextManager {
     private var inFlight: Task<Void, Never>?
     var hasPendingUserContextForTest: Bool { inFlight != nil }
     private var requestsStarted = 0
-    /// Counts user changes: an answer to a request from before the last one is not for the current user.
-    private var userChanges = 0
+    /// Goes up when the user or their hash changes. A reply is ignored if this went up while its request
+    /// was out: it describes the previous user.
+    private var userSwitchCount = 0
 
     init(
         storage: LocalStorage,
@@ -93,9 +94,9 @@ final class UserContextManager {
         liveEligibility.manager = self
     }
 
-    var attributesSnapshot: [String: Any] { attributes.saved }
+    var attributesSnapshot: [String: Any] { attributes.setByApp }
 
-    var resolvedValues: [String: Any] { attributes.values(over: context) }
+    var resolvedValues: [String: Any] { attributes.currentValues(context) }
 
     /// ``resolvedValues`` as text, for a campaign to interpolate.
     var resolvedAttributes: [String: String] { resolvedValues.mapValues(attributeText) }
@@ -135,7 +136,7 @@ final class UserContextManager {
     /// someone else.
     func configure(restoredUserId: String?, restoredUserHash: String? = nil) {
         announcedUserId = storage.string(forKey: ownerKey)
-        attributes.load()
+        attributes.loadFromDisk()
         let saved = storage.json(forKey: contextKey) as? [String: Any]
         context = UserContext(json: saved)
         liveEligibility.reset(CampaignEligibility(saved))
@@ -144,9 +145,10 @@ final class UserContextManager {
         userHash = restoredUserId == nil ? nil : restoredUserHash
     }
 
-    /// A nil in `typed` removes. Rules see the new values before the network request starts.
-    func changeAttributes(_ typed: [String: Any?]) {
-        attributes.change(typed, fresh: contextState == "fresh" ? context : nil)
+    /// Sets or removes (nil) attributes of the current user on this phone. Campaign rules see the new values
+    /// at once; the server gets them with the next ``refresh(force:holdsCampaigns:)``.
+    func changeAttributes(_ newValues: [String: Any?]) {
+        attributes.recordChanges(newValues, recentContext: contextState == "fresh" ? context : nil)
     }
 
     /// Hands everything held here from the previous user to `nextUserId` at once. Call it before the
@@ -162,7 +164,7 @@ final class UserContextManager {
         announcedUserId = nextUserId
         userId = nil
         userHash = nil
-        userChanges += 1
+        userSwitchCount += 1
         inFlight = nil
         reportedHashWarnings = []
     }
@@ -172,7 +174,7 @@ final class UserContextManager {
     func onUserIdChanged(_ nextUserId: String?, userHash: String? = nil) async {
         guard nextUserId == announcedUserId else { return }  // Overtaken by a later call.
         let changed = nextUserId != userId || userHash != self.userHash
-        if changed { userChanges += 1 }
+        if changed { userSwitchCount += 1 }
         userId = nextUserId
         self.userHash = userHash
         guard let nextUserId else {
@@ -225,11 +227,11 @@ final class UserContextManager {
     }
 
     private func refreshNow(_ account: String, force: Bool, holdsCampaigns: Bool, marksCampaigns: Bool) async {
-        guard account == userId, let batch = attributes.prepare(isDue: force || contextState != "fresh") else { return }
+        guard account == userId, let syncRequest = attributes.buildSyncRequest(isRefreshDue: force || contextState != "fresh") else { return }
         let fetchEnded = holdsCampaigns ? onFetchStarted?() : nil
         defer { fetchEnded?() }
         do {
-            guard let (response, reply) = try await post(DigiaEndpoints.userContext, batch.fields) else { return }
+            guard let (response, reply) = try await post(DigiaEndpoints.userContext, syncRequest.fields) else { return }
 
             guard response.statusCode == 200 else {
                 log.w(
@@ -254,7 +256,7 @@ final class UserContextManager {
                 }
                 return
             }
-            attributes.settle(batch, reply: payload)
+            attributes.applyServerReply(syncRequest, reply: payload)
             let dropped = stringList(payload["droppedAttributes"])
             if !dropped.isEmpty {
                 log.w("User attributes rejected by the server: \(dropped.joined(separator: ", "))")
@@ -297,9 +299,9 @@ final class UserContextManager {
         var body = fields
         body["userId"] = userId
         body["userHash"] = userHash
-        let sentChanges = userChanges
+        let sentChanges = userSwitchCount
         let (response, reply) = try await Self.execute(networkClient, url, timeout, UncheckedSendable(body))
-        return sentChanges == userChanges ? (response, reply.value) : nil
+        return sentChanges == userSwitchCount ? (response, reply.value) : nil
     }
 
     /// Writes and reads JSON off the main thread: it can hold 100 events and every gated campaign.

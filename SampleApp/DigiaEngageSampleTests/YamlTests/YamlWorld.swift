@@ -943,7 +943,7 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
     private var rules: [String: Rule] = [:]
     private var once: [String: [Rule]] = [:]
     private var log: [YamlRequest] = []
-    private var held: [String: [(request: Any?, answer: CheckedContinuation<NetworkResponse?, Never>)]] = [:]
+    private var held: [String: [CheckedContinuation<NetworkResponse?, Never>]] = [:]
     private var _inFlightCount = 0
 
     /// Unheld requests currently inside `execute` / `executeMultipart`.
@@ -1093,10 +1093,9 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
         }
     }
 
-    /// `{{attributeChangesId}}` in the body becomes the id in [request], the body being answered.
-    private func answer(_ rule: Rule, to request: Any?) -> NetworkResponse? {
+    private func answer(_ rule: Rule) -> NetworkResponse? {
         if rule.networkError { return nil }
-        var data: Data?
+        let data: Data?
         if let body = rule.body {
             if let text = body as? String {
                 data = Data(text.utf8)
@@ -1105,10 +1104,6 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
             }
         } else {
             data = Data("{}".utf8)
-        }
-        if let id = (request as? [String: Any])?["attributeChangesId"] as? String, let text = data {
-            data = Data(String(decoding: text, as: UTF8.self)
-                .replacingOccurrences(of: "{{attributeChangesId}}", with: id).utf8)
         }
         return NetworkResponse(
             statusCode: rule.status, headers: [:], body: data,
@@ -1128,7 +1123,7 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
         var tracked = true
         defer { if tracked { endInFlight() } }
         let headers = assembleHeaders?(request.headers) ?? request.headers
-        let (endpoint, sent, rule) = decide(
+        let (endpoint, _, rule) = decide(
             url: request.url, body: request.body, headers: headers)
         if let rule {
             if rule.hang {
@@ -1136,13 +1131,13 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
                 endInFlight()
                 let heldAnswer = await withCheckedContinuation { continuation in
                     lock.lock()
-                    held[endpoint, default: []].append((sent, continuation))
+                    held[endpoint, default: []].append(continuation)
                     lock.unlock()
                 }
                 if let heldAnswer { return heldAnswer }
             } else if rule.networkError {
                 throw URLError(.notConnectedToInternet)
-            } else if let response = answer(rule, to: sent) {
+            } else if let response = answer(rule) {
                 return response
             }
         }
@@ -1165,20 +1160,20 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
         beginInFlight()
         var tracked = true
         defer { if tracked { endInFlight() } }
-        let (endpoint, sent, rule) = decide(url: url, body: body, headers: headers)
+        let (endpoint, _, rule) = decide(url: url, body: body, headers: headers)
         if let rule {
             if rule.hang {
                 tracked = false
                 endInFlight()
                 let heldAnswer = await withCheckedContinuation { continuation in
                     lock.lock()
-                    held[endpoint, default: []].append((sent, continuation))
+                    held[endpoint, default: []].append(continuation)
                     lock.unlock()
                 }
                 if let heldAnswer { return .reply(heldAnswer) }
             } else if rule.networkError {
                 return .drop
-            } else if let response = answer(rule, to: sent) {
+            } else if let response = answer(rule) {
                 if endpoint == "liveTestConnect", response.isSuccessful { return .stream }
                 return .reply(response)
             }
@@ -1256,7 +1251,7 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
             let all = held.values.flatMap { $0 }
             held.removeAll()
             return all
-        }.forEach { $0.answer.resume(returning: nil) }
+        }.forEach { $0.resume(returning: nil) }
     }
 
     /// Answers every held request on [endpoint], then stops holding it.
@@ -1267,8 +1262,8 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
         if rules[endpoint]?.hang == true { rules.removeValue(forKey: endpoint) }
         lock.unlock()
         guard !pending.isEmpty else { return false }
-        for (request, continuation) in pending {
-            continuation.resume(returning: rule.flatMap { answer($0, to: request) } ?? `default`(for: endpoint))
+        for continuation in pending {
+            continuation.resume(returning: rule.flatMap(answer) ?? `default`(for: endpoint))
         }
         return true
     }
@@ -1292,13 +1287,13 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
                 endInFlight()
                 let heldAnswer = await withCheckedContinuation { continuation in
                     lock.lock()
-                    held[endpoint, default: []].append((captureJSON, continuation))
+                    held[endpoint, default: []].append(continuation)
                     lock.unlock()
                 }
                 if let heldAnswer { return heldAnswer }
             } else if rule.networkError {
                 throw URLError(.notConnectedToInternet)
-            } else if let response = answer(rule, to: captureJSON) {
+            } else if let response = answer(rule) {
                 return response
             }
         }

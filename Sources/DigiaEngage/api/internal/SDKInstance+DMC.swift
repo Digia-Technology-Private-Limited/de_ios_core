@@ -294,20 +294,20 @@ extension SDKInstance {
         for (key, value) in attributes where typed[key] == nil && !(value is NSNull) {
             log.w("User attribute \"\(key)\" dropped — unsupported type")
         }
-        return syncAttributes(typed)
+        return changeUserAttributes(typed)
     }
 
     func removeUserAttributes(_ names: [String]) {
-        syncAttributes(Dictionary(names.map { ($0, nil) }, uniquingKeysWith: { $1 }))
+        changeUserAttributes(Dictionary(names.map { ($0, nil) }, uniquingKeysWith: { $1 }))
     }
 
-    /// A nil in `changes` removes.
+    /// The shared path of set and remove. A nil value in `changes` removes that attribute.
     @discardableResult
-    func syncAttributes(_ changes: [String: Any?]) -> Task<Void, Never>? {
+    func changeUserAttributes(_ changes: [String: Any?]) -> Task<Void, Never>? {
         guard !changes.isEmpty else { return nil }
         log.i("User attributes changed (\(changes.keys.sorted().joined(separator: ", ")))")
         guard let manager = services?.userContextManager else {
-            pendingAttributes.merge(changes) { $1 }
+            pendingAttributesTillSdkInit.merge(changes) { $1 }
             return nil
         }
         manager.changeAttributes(changes)
