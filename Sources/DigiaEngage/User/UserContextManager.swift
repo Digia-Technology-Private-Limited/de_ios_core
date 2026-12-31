@@ -142,8 +142,7 @@ final class UserContextManager {
     /// `userHash` for the same user is a change too: the server may now return the imported attributes.
     func onUserIdChanged(_ nextUserId: String?, userHash: String? = nil) async {
         guard nextUserId == announcedUserId else { return }  // Overtaken by a later call.
-        let changed = nextUserId != userId || userHash != self.userHash
-        if changed { userSwitchCount += 1 }
+        if nextUserId != userId || userHash != self.userHash { userSwitchCount += 1 }
         userId = nextUserId
         self.userHash = userHash
         guard let nextUserId else {
@@ -158,7 +157,7 @@ final class UserContextManager {
                 extras: ["cause": "missing_hash", "user_ref": userRef(nextUserId)]
             )
         }
-        await refresh(force: changed)
+        await refresh()
     }
 
     /// Fetches the context, skipping the call when there is nothing to learn:
