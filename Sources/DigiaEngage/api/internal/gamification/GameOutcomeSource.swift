@@ -120,16 +120,21 @@ protocol GameOutcomeSource: Sendable {
 final class HttpGameOutcomeSource: GameOutcomeSource, Sendable {
     private let networkClient: any NetworkClient
 
-    init(networkClient: any NetworkClient) {
+    private let recentEventsForRequest: @MainActor @Sendable () -> [[String: Any]]?
+
+    init(networkClient: any NetworkClient, recentEventsForRequest: @escaping @MainActor @Sendable () -> [[String: Any]]? = { nil }) {
         self.networkClient = networkClient
+        self.recentEventsForRequest = recentEventsForRequest
     }
 
+    @MainActor
     func grantChance(_ request: GrantChanceRequest) async -> GrantChanceResult {
         var body: [String: Any] = [
             "campaignKey": request.campaignKey,
             "userId": request.userId,
             "triggerId": request.triggerId,
         ]
+        body["recentEvents"] = recentEventsForRequest()
         if let userHash = request.userHash { body["userHash"] = userHash }
         // An explicit ask to show: always true, in live tests as well as CEP mode
         // (a live test also carries `testInvocationId` with the device header).
@@ -255,7 +260,7 @@ final class HttpGameOutcomeSource: GameOutcomeSource, Sendable {
     }
 
     private func post(
-        urlString: String, body: [String: Any], headers: [String: String]
+        urlString: String, body: [String: Any], headers: [String: String], isolation: isolated (any Actor)? = #isolation
     ) async -> Result<[String: Any], GameOutcomeError> {
         guard let url = URL(string: urlString) else {
             return .failure(.invalidResponse("bad endpoint"))

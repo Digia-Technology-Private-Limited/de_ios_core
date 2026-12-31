@@ -43,6 +43,10 @@ private final class EngineFacts: DecisionFacts {
         sdk.inlineController.getCampaign(slot)?.campaignKey
     }
 
+    var eligibilityWaitMs: Int {
+        sdk.services?.userContextManager.liveEligibility.limits.waitMs ?? EligibilityLimits.defaults.waitMs
+    }
+
     func awaitsEligibility(_ campaign: CampaignModel) -> Bool {
         campaign.audienceGated && sdk.services?.userContextManager.liveEligibility.awaits(campaign.campaignKey) == true
     }
@@ -262,16 +266,13 @@ extension SDKInstance {
         // A set that identity refused leaves nothing to tell the context.
         if trimmed != nil, current == nil { return }
         let manager = services.userContextManager
-        let currentHash = identity.userHash
-        // The wait opens now, before this returns, so a trigger sent in the
-        // same tick is held rather than judged against the previous user.
-        // A clear takes no hold, so it must not release one: that would end
-        // another call's wait.
-        let held = current != nil
-        if held { manager.holdForRefresh() }
+        manager.onUserIdChanged(current, userHash: identity.userHash)
+        guard current != nil else { return }
+        // Hold a trigger sent in the same tick, before the refresh starts.
+        manager.holdForRefresh()
         Task { @MainActor in
-            defer { if held { manager.releaseUnusedHold() } }
-            await manager.onUserIdChanged(current, userHash: currentHash)
+            defer { manager.releaseUnusedHold() }
+            await manager.refresh()
         }
     }
 

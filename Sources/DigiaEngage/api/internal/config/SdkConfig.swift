@@ -257,6 +257,7 @@ struct GameMeasurementThresholds: Equatable, Sendable {
 }
 
 struct SdkConfig: Equatable, Sendable {
+    let eligibilityLimits: EligibilityLimits
     let healthEnabled: Bool
     let healthSessionCap: Int
     /// The app-event upload switch, rate, burst, blocklist and limits.
@@ -282,6 +283,7 @@ struct SdkConfig: Equatable, Sendable {
     let gameStorageLimits: GameStorageLimits
 
     init(
+        eligibilityLimits: EligibilityLimits = .defaults,
         healthEnabled: Bool,
         healthSessionCap: Int,
         appEvents: AppEventUploadPolicy = .unlimited,
@@ -291,6 +293,7 @@ struct SdkConfig: Equatable, Sendable {
         gameMeasurement: GameMeasurementThresholds = .defaults,
         gameSkinLimits: GameSkinLimits = .defaults, gameStorageLimits: GameStorageLimits = .defaults
     ) {
+        self.eligibilityLimits = eligibilityLimits
         self.healthEnabled = healthEnabled
         self.healthSessionCap = healthSessionCap
         self.appEvents = appEvents
@@ -332,11 +335,18 @@ struct SdkConfig: Equatable, Sendable {
             (section(primary, path) as? NSNumber).flatMap(boolean) ?? false
         }
 
+        let eligibility = EligibilityLimits.defaults
         let limits = ["appEvents", "limits"]
         let defaults = AppEventLimits.defaults
         let blocked = section(primary, ["appEvents", "blockedNames"]) as? [Any]
         let prewarm = ["gamification", "prewarm"]
         return SdkConfig(
+            eligibilityLimits: EligibilityLimits(
+                waitMs: number(["segmentation", "eligibilityWaitMs"], min: 1, fallback: eligibility.waitMs),
+                groupingDelayMs: number(["segmentation", "groupingDelayMs"], min: 1, fallback: eligibility.groupingDelayMs),
+                maxRecentEvents: number(["segmentation", "maxRecentEvents"], min: 1, fallback: eligibility.maxRecentEvents),
+                maxEventAgeMs: number(["segmentation", "maxEventAgeMs"], min: 1, fallback: eligibility.maxEventAgeMs)
+            ),
             healthEnabled: flag(["sdkHealth", "enabled"]),
             healthSessionCap: number(["sdkHealth", "sessionCap"], min: 0, fallback: HealthSink.defaultSessionCap),
             appEvents: AppEventUploadPolicy(

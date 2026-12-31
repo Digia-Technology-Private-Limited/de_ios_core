@@ -77,6 +77,7 @@ struct DMCUserHashSDKTests {
         let sdk = makeSDK()
         try await initialize(sdk)
 
+        sdk.setUserId("dana", userHash: "old")
         sdk.setUserId("dana", userHash: "h1")
 
         let body = try #require(try await lastBody(for: "dana"))

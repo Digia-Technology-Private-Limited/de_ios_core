@@ -1,26 +1,34 @@
 import Foundation
 
+private let maxServerTimeMs = 4_102_444_800_000.0 // Year 2100
 private let log = DigiaLogger("user")
 
 /// Whether the user may see each segment-gated campaign now: the reply's `campaignEligibility`.
 struct CampaignEligibility {
-    let targetingVersion: String?
+    let targetingVersion: String
     var campaigns: [String: [String: Any]]
     let serverTime: Int64?
 
-    /// `reply` is one of `/userContext` or `/eval`. Nil when the feature is off.
+    /// `reply` is one of `/userContext` or `/eval`. Nil when no campaign has an audience.
     init?(_ reply: [String: Any]?) {
         guard let map = reply?["campaignEligibility"] as? [String: Any], ruleJSONNumber(map["version"]) == 1,
-              let entries = map["campaigns"] as? [String: Any]
+              let version = map["targetingVersion"] as? String, let entries = map["campaigns"] as? [String: Any]
         else { return nil }
-        targetingVersion = map["targetingVersion"] as? String
-        campaigns = entries.mapValues { $0 as? [String: Any] ?? [:] }
-        serverTime = ruleJSONNumber(map["serverTime"] ?? reply?["serverTime"]).flatMap { Int64(exactly: $0.rounded()) }
+        targetingVersion = version
+        campaigns = entries.mapValues {
+            var entry = $0 as? [String: Any] ?? [:]
+            if !["eligible", "notEligible"].contains(entry["status"] as? String ?? "") { entry["status"] = "unknown" }
+            return entry
+        }
+        serverTime = ruleJSONNumber(map["serverTime"] ?? reply?["serverTime"]).flatMap {
+            $0 > 0 && $0 < maxServerTimeMs ? Int64($0) : nil
+        }
     }
 
     var json: [String: Any] {
         var json: [String: Any] = ["version": 1, "campaigns": campaigns]
         json["targetingVersion"] = targetingVersion
+        json["serverTime"] = serverTime
         return json
     }
 
@@ -38,14 +46,28 @@ struct CampaignEligibility {
     }
 }
 
+/// The limits of the live check, from `getSdkConfig`.
+struct EligibilityLimits: Equatable, Sendable {
+    /// How long a trigger, and one /eval call, waits at most.
+    let waitMs: Int
+    /// Events within this time share one call.
+    let groupingDelayMs: Int
+    /// The server takes no more. The oldest go first.
+    let maxRecentEvents: Int
+    /// The server drops an event older than an hour.
+    let maxEventAgeMs: Int
+
+    static let defaults = EligibilityLimits(waitMs: 5000, groupingDelayMs: 100, maxRecentEvents: 100, maxEventAgeMs: 3_300_000)
+}
+
 /// Keeps the user's `campaignEligibility` up to date while the app is open: which campaigns an event
 /// or a passed `validUntil` puts in doubt, and the `/eval` calls that settle them.
 @MainActor
 final class LiveEligibility {
-    private static let maxRecentEvents = 100
-    /// The server refuses a call with an event older than an hour.
-    private static let maxEventAgeMs: Int64 = 55 * 60_000
-    private static let maxFutureSkewMs: Int64 = 60_000
+    var limits = EligibilityLimits.defaults {
+        didSet { trimRecentEvents() }
+    }
+    private static let maxFutureSkewMs: Double = 60_000
 
     private let nowMs: () -> Int64
     /// Owns the user and sends the requests.
@@ -59,7 +81,7 @@ final class LiveEligibility {
     private var recentEvents: [[String: Any]] = []
 
     /// Set by a reply of this session. Nil: none yet, so ``serverNowMs`` tells.
-    private var serverOffsetMs: Int64?
+    private var serverOffsetMs: Double?
     /// The server's time as the campaign bundle gave it, or nil.
     var serverNowMs: () -> Int64? = { nil }
 
@@ -68,61 +90,73 @@ final class LiveEligibility {
     /// Campaigns whose triggers wait: the running or coming `/eval` call covers them.
     private var evaluating: Set<String> = []
     private var evaluation: Task<Void, Never>?
-    /// When there were last too many events for `/eval`, so `/userContext` was fetched instead.
-    private var refreshedInsteadAt: Int64 = 0
-
-    private var waiters: [(keys: Set<String>, then: (Set<String>) -> Void)] = []
+    private var waiters: [UUID: (keys: Set<String>, then: (Set<String>) -> Void)] = [:]
 
     init(nowMs: @escaping () -> Int64) { self.nowMs = nowMs }
 
     /// Calls `then` with each group of `keys` as its check ends.
     func eligibilitySettled(_ keys: Set<String>, then: @escaping (Set<String>) -> Void) {
-        waiters.append((keys, then))
+        let id = UUID()
+        waiters[id] = (keys, then)
+        Task { [weak self, waitMs = limits.waitMs] in
+            await MonotonicClock.sleep(ms: waitMs)
+            self?.waiters[id] = nil
+        }
+        endEvaluations()
     }
 
-    private func evaluationDone() {
-        let current = waiters
-        waiters = current.map { ($0.keys.intersection(evaluating), $0.then) }.filter { !$0.0.isEmpty }
-        // Read before the first call: one can mark campaigns again.
-        let ready = current.map { $0.keys.subtracting(evaluating) }
-        for (waiter, keys) in zip(current, ready) where !keys.isEmpty { waiter.then(keys) }
+    private func endEvaluations() {
+        let active = evaluating
+        for (id, waiter) in waiters {
+            let ready = waiter.keys.subtracting(active)
+            guard !ready.isEmpty, waiters[id] != nil else { continue }
+            let remaining = waiter.keys.intersection(active)
+            waiters[id] = remaining.isEmpty ? nil : (remaining, waiter.then)
+            waiter.then(ready)
+        }
     }
 
-    func uncertain(_ key: String) -> Bool {
-        guard let entry = eligibility?.campaigns[key] else { return false }
-        return evaluating.contains(key) || marked.contains(key) || expired(entry)
+    func eligibleCampaigns(_ campaigns: [String]) -> [String] {
+        guard let listed = eligibility?.campaigns else { return campaigns }
+        return campaigns.filter { listed[$0] == nil }
+            + listed.filter { $1["status"] as? String == "eligible" && !isUncertain($0, $1) }.keys
+    }
+
+    private func isUncertain(_ key: String, _ entry: [String: Any]) -> Bool {
+        evaluating.contains(key) || marked.contains(key) || expired(entry)
     }
 
     /// Device time corrected by the server's, so a phone with a wrong clock behaves like any other.
-    private func toServerTime(_ deviceMs: Int64) -> Int64 {
-        let now = nowMs()
-        return deviceMs + (serverOffsetMs ?? (serverNowMs() ?? now) - now)
+    private func toServerTime(_ deviceMs: Double) -> Double {
+        if let serverOffsetMs { return deviceMs + serverOffsetMs }
+        guard let server = serverNowMs(), server > 0, Double(server) < maxServerTimeMs else { return deviceMs }
+        return deviceMs + (Double(server) - Double(nowMs()))
     }
 
     private func expired(_ entry: [String: Any]) -> Bool {
         guard let until = entry["validUntil"], !(until is NSNull) else { return false }
-        guard let untilMs = ruleJSONNumber(until) else { return true }
-        return Double(toServerTime(nowMs())) >= untilMs
+        guard let untilMs = ruleJSONNumber(until), (0...maxServerTimeMs).contains(untilMs) else { return true }
+        return toServerTime(Double(nowMs())) >= untilMs
     }
 
     private func updateEligibility(_ next: CampaignEligibility?) {
         eligibility = next
-        serverOffsetMs = next?.serverTime.map { $0 - nowMs() }
+        serverOffsetMs = next?.serverTime.map { Double($0) - Double(nowMs()) }
     }
 
     var isCallingForTest: Bool { !evaluating.isEmpty && marked.isEmpty }
 
     /// Another user, or the start, with the eligibility that was `saved`.
-    func reset(_ saved: CampaignEligibility? = nil) {
+    func reset(saved: CampaignEligibility? = nil, answered: Bool? = nil) {
+        self.answered = answered ?? (self.answered && eligibility == nil)
         eligibility = saved
-        answered = false
         recentEvents = []
         serverOffsetMs = nil
         marked = []
         evaluating = []
         evaluation?.cancel()
         evaluation = nil
-        refreshedInsteadAt = 0
+        waiters.removeAll()
     }
 
     /// A `/userContext` reply was applied. `marks` is false for one that `/eval` asked for: that could loop.
@@ -144,18 +178,21 @@ final class LiveEligibility {
         evaluating = []
         mark(unresolved.union(recentEvents.flatMap(campaignsChangedBy)))
         invalidate(marked)
-        evaluationDone()
+        endEvaluations()
     }
 
     /// Marks before the event reaches the trigger engine, so the same trigger waits for its result.
     func record(_ event: [String: Any], occurredAt: Date, isAppEvent: Bool) {
+        if answered && eligibility == nil { return }
+        let time = (occurredAt.timeIntervalSince1970 * 1000).rounded(.towardZero)
+        guard (0...maxServerTimeMs).contains(time) else { return }
         // Neither: an SDK health event.
         guard isAppEvent || event["campaign_id"] != nil else { return }
         let properties = event["properties"] as? [String: Any]
         var recent: [String: Any] = ["source": isAppEvent ? "app" : "campaign"]
         recent["id"] = event["event_id"]
         recent["name"] = event["event_name"]
-        recent["occurredAt"] = Int64(occurredAt.timeIntervalSince1970 * 1000)
+        recent["occurredAt"] = time
         if isAppEvent {
             recent["properties"] = properties
         } else {
@@ -167,8 +204,7 @@ final class LiveEligibility {
         let affected = Set(campaignsChangedBy(recent))
         if answered, affected.isEmpty { return }
         recentEvents.append(recent)
-        // One over the limit is enough to know that `/eval` cannot take them.
-        if recentEvents.count > Self.maxRecentEvents + 1 { recentEvents.removeFirst() }
+        trimRecentEvents()
         mark(affected)
         if invalidate(affected) { manager?.saveContext() }
     }
@@ -186,9 +222,14 @@ final class LiveEligibility {
         eligibility?.campaignsChangedBy(event) ?? []
     }
 
+    private func trimRecentEvents() {
+        let extra = recentEvents.count - limits.maxRecentEvents
+        if extra > 0 { recentEvents.removeFirst(extra) }
+    }
+
     private func isTooOld(_ event: [String: Any]) -> Bool {
-        let age = nowMs() - (event["occurredAt"] as? Int64 ?? 0)
-        return !(-Self.maxFutureSkewMs...Self.maxEventAgeMs).contains(age)
+        let age = Double(nowMs()) - (event["occurredAt"] as? Double ?? 0)
+        return !(-Self.maxFutureSkewMs...Double(limits.maxEventAgeMs)).contains(age)
     }
 
     /// The cached decision must stay closed if the app exits during the check.
@@ -209,11 +250,12 @@ final class LiveEligibility {
         evaluating.formUnion(marked)
         guard evaluation == nil else { return }
         evaluation = Task { [weak self] in
-            repeat {
+            while let delay = self?.limits.groupingDelayMs {
                 // Groups the events of one action.
-                await MonotonicClock.sleep(ms: 100)
+                await MonotonicClock.sleep(ms: delay)
                 await self?.manager?.awaitProfile()
-            } while await self?.evaluateMarked() == true
+                if await self?.evaluateMarked() != true { break }
+            }
         }
     }
 
@@ -242,33 +284,24 @@ final class LiveEligibility {
         if !again { evaluation = nil }
         // Only now: until here the campaigns still count as uncertain.
         if applied { manager?.onContextSettled?() }
-        evaluationDone()
+        endEvaluations()
         return again
     }
 
     /// One `/eval` call. False when its reply was not applied.
     private func evaluate() async throws -> Bool {
-        guard let manager, let held = eligibility, let targetingVersion = held.targetingVersion else { return false }
+        guard let manager, let held = eligibility, let events = recentEventsForRequest() else { return false }
+        let targetingVersion = held.targetingVersion
         let version = contextVersion
-        recentEvents.removeAll(where: isTooOld)
-        if recentEvents.count > Self.maxRecentEvents {
-            guard abs(nowMs() - refreshedInsteadAt) >= 60_000 else { return false }
-            refreshedInsteadAt = nowMs()
-            await manager.refresh(force: true, holdsCampaigns: false, marksCampaigns: false)
-            return false
-        }
-        // The server refuses events its own clock finds too old or in the future.
-        let events = recentEvents.filter { !held.campaignsChangedBy($0).isEmpty }.map { event in
-            event.merging(["occurredAt": toServerTime(event["occurredAt"] as? Int64 ?? 0)]) { $1 }
-        }
         guard let (response, reply) = try await manager.post(
-            DigiaEndpoints.eval, timeout: 5, ["targetingVersion": targetingVersion, "recentEvents": events])
+            DigiaEndpoints.eval, timeout: Double(limits.waitMs) / 1000, ["targetingVersion": targetingVersion, "recentEvents": events]),
+            response.statusCode == 200, contextVersion == version, let reply
         else { return false }
-        if response.statusCode == 409 {
-            await manager.refresh(force: true, holdsCampaigns: false, marksCampaigns: false)
+        if ruleIsBool(reply["targetingOutdated"]), reply["targetingOutdated"] as? Bool == true {
+            await manager.refreshContext()
             return false
         }
-        guard response.statusCode == 200, contextVersion == version, let next = CampaignEligibility(reply),
+        guard let next = CampaignEligibility(reply),
               next.targetingVersion == targetingVersion, eligibility?.targetingVersion == targetingVersion,
               held.campaigns.keys.allSatisfy({ next.campaigns[$0] != nil })
         else { return false }
@@ -276,5 +309,17 @@ final class LiveEligibility {
         invalidate(marked)
         manager.saveContext()
         return true
+    }
+
+    /// Events the stored counts may miss, for both evaluation and grantChance. Nil when no campaign has an audience.
+    func recentEventsForRequest() -> [[String: Any]]? {
+        guard let eligibility else { return nil }
+        recentEvents.removeAll(where: isTooOld)
+        return recentEvents.compactMap { event in
+            guard !eligibility.campaignsChangedBy(event).isEmpty, let time = event["occurredAt"] as? Double else { return nil }
+            let corrected = toServerTime(time)
+            guard (0...maxServerTimeMs).contains(corrected) else { return nil }
+            return event.merging(["occurredAt": Int64(corrected)]) { $1 }
+        }
     }
 }

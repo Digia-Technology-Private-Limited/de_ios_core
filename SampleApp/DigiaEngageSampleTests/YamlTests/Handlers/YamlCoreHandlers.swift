@@ -83,10 +83,20 @@ let yamlCoreHandlers: [String: YamlHandler] = [
 /// Before `launchApp`: a value a previous run left in storage.
 @MainActor private func seedStorage(_ world: YamlWorld, _ args: [String: Any]) async throws {
     let key = args["key"] as? String ?? ""
+    if key == "raw", let value = args["value"] as? [String: Any],
+       let name = value["name"] as? String, let text = value["text"] as? String {
+        switch name {
+        case "user_context.attributes": world.seeds["user.attributes"] = text
+        case "sdk_config": world.seeds["sdk_config.test-api-key"] = text
+        case _ where name.hasPrefix("frequency."): world.seeds[name] = text
+        default: throw YamlTestFailure("seedStorage: unknown raw key \(name)", line: world.step.line)
+        }
+        return
+    }
     guard key == "app_opens" || key == "device_id" else {
         throw YamlTestFailure(
             "seedStorage: unknown key \"\(key)\"",
-            expected: "app_opens, device_id",
+            expected: "app_opens, device_id, raw",
             line: world.step.line)
     }
     world.seeds[key] = args["value"] ?? NSNull()

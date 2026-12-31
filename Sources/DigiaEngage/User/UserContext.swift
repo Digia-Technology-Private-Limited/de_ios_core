@@ -10,7 +10,7 @@ func attributeValue(_ value: Any?) -> Any? {
         // Bool bridges to NSNumber; keep it a boolean.
         if CFGetTypeID(number) == CFBooleanGetTypeID() { return number.boolValue }
         if CFNumberIsFloatType(number) { return number.doubleValue.isFinite ? number.doubleValue : nil }
-        return number.intValue
+        return Int(exactly: number)
     case let double as Double:
         return double.isFinite ? double : nil
     case let float as Float:
@@ -72,7 +72,7 @@ struct UserContext {
         attributes = typedAttributes(map["attributes"])
         userHash = map["userHash"] as? String
         expiresAtMs = (map["expiresAtMs"] as? NSNumber)?.int64Value ?? 0
-        verified = map["verified"] as? Bool == true
+        verified = ruleIsBool(map["verified"]) && map["verified"] as? Bool == true
     }
 }
 

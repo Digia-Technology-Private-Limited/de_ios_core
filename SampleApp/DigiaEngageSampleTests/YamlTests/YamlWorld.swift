@@ -512,6 +512,8 @@ final class YamlWorld {
                 // A previous install's device ID, seeding a returning device.
                 // Identity storage is scoped, so the key carries its domain.
                 defaults?.set("\(value)", forKey: "identity.device_id")
+            } else {
+                defaults?.set(value, forKey: key)
             }
         }
     }

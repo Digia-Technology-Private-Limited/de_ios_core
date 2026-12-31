@@ -866,6 +866,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
 
     private func applySdkConfig(_ config: SdkConfig) {
         healthSink.applyConfig(enabled: config.healthEnabled, sessionCap: config.healthSessionCap)
+        services?.userContextManager.liveEligibility.limits = config.eligibilityLimits
         appEventLimits = config.appEvents.limits
         services?.appEventsService?.applyPolicy(config.appEvents)
         // Server-driven media caps. The image cache mutates in place; the Lottie session is

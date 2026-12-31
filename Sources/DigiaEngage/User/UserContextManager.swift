@@ -103,9 +103,7 @@ final class UserContextManager {
 
     /// `campaigns`, with the status in `campaignEligibility` deciding for each campaign it lists.
     var eligibleCampaigns: [String] {
-        let listed = liveEligibility.eligibility?.campaigns ?? [:]
-        return (context?.campaigns ?? []).filter { listed[$0] == nil }
-            + listed.filter { $1["status"] as? String == "eligible" && !liveEligibility.uncertain($0) }.keys
+        liveEligibility.eligibleCampaigns(context?.campaigns ?? [])
     }
 
     /// For the log: `missing`, `stale` or `fresh`.
@@ -122,7 +120,10 @@ final class UserContextManager {
 
     /// Returns once no `/userContext` request is out, so `/eval` never reads the user before their attributes are saved.
     func awaitProfile() async {
-        while let active = inFlight { await ended(active) }
+        while let active = inFlight {
+            await ended(active)
+            await Task.yield() // Let a queued write take over.
+        }
     }
 
     /// Saves the context with the eligibility as it is now: a restart must not bring back an older decision.
@@ -135,14 +136,17 @@ final class UserContextManager {
     /// The SDK loaded its identity: restores the last user, dropping the cache when it described
     /// someone else.
     func configure(restoredUserId: String?, restoredUserHash: String? = nil) {
+        userSwitchCount += 1
+        inFlight = nil
         announcedUserId = storage.string(forKey: ownerKey)
         attributes.loadFromDisk()
         let saved = storage.json(forKey: contextKey) as? [String: Any]
         context = UserContext(json: saved)
-        liveEligibility.reset(CampaignEligibility(saved))
         if announcedUserId != restoredUserId { dropPreviousUser(restoredUserId) }
         userId = restoredUserId
         userHash = restoredUserId == nil ? nil : restoredUserHash
+        let eligibility = context == nil ? nil : CampaignEligibility(saved)
+        liveEligibility.reset(saved: eligibility, answered: context != nil && (eligibility == nil || contextState == "fresh"))
     }
 
     /// Sets or removes (nil) attributes of the current user on this phone. Campaign rules see the new values
@@ -171,7 +175,7 @@ final class UserContextManager {
 
     /// Called when the host app identifies a user, after ``dropPreviousUser(_:)``; nil clears. A new
     /// `userHash` for the same user is a change too: the server may now return the imported attributes.
-    func onUserIdChanged(_ nextUserId: String?, userHash: String? = nil) async {
+    func onUserIdChanged(_ nextUserId: String?, userHash: String? = nil) {
         guard nextUserId == announcedUserId else { return }  // Overtaken by a later call.
         if nextUserId != userId || userHash != self.userHash { userSwitchCount += 1 }
         userId = nextUserId
@@ -188,7 +192,10 @@ final class UserContextManager {
                 extras: ["cause": "missing_hash", "user_ref": userRef(nextUserId)]
             )
         }
-        await refresh()
+    }
+
+    func refreshContext() async {
+        await refresh(force: true, holdsCampaigns: false, marksCampaigns: false)
     }
 
     /// Fetches the context, skipping the call when there is nothing to learn:
@@ -260,7 +267,7 @@ final class UserContextManager {
             if !dropped.isEmpty {
                 log.w("User attributes rejected by the server: \(dropped.joined(separator: ", "))")
             }
-            if userHash != nil, payload["verified"] as? Bool == false,
+            if userHash != nil, ruleIsBool(payload["verified"]), payload["verified"] as? Bool == false,
                 reportedHashWarnings.insert("server_unverified").inserted
             {
                 log.d(
@@ -315,7 +322,7 @@ final class UserContextManager {
             connectTimeout: timeout,
             readTimeout: timeout
         ))
-        return (response, UncheckedSendable(payload(of: response.body)))
+        return (response, UncheckedSendable(replyPayload(response.body)))
     }
 
     /// The context's lifetime. A JSON number only (a boolean is not one), whole
@@ -338,8 +345,9 @@ final class UserContextManager {
     /// Unwraps the `{isSuccess, data: {response}}` envelope every Engage SDK
     /// endpoint replies with, tolerating a bare body so a shape change degrades
     /// to reading what is there. Mirrors the campaign fetcher.
-    private nonisolated static func payload(of body: Data?) -> [String: Any]? {
+    private nonisolated static func replyPayload(_ body: Data?) -> [String: Any]? {
         guard let body, let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return nil }
+        if ruleIsBool(json["isSuccess"]), json["isSuccess"] as? Bool == false { return nil }
         if let data = json["data"] as? [String: Any], let response = data["response"] { return response as? [String: Any] }
         if let response = json["response"] { return response as? [String: Any] }
         return json

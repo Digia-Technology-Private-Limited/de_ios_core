@@ -34,6 +34,8 @@ enum WaitCancelCause: String {
     var wire: String { rawValue }
 }
 
+enum WaitPhase { case delay, checking, checked }
+
 /// One campaign that a trigger matched and that now waits for its delay.
 struct PendingWait {
     let campaignKey: String
@@ -49,8 +51,7 @@ struct PendingWait {
     /// signal that was held while the SDK loaded.
     let startedAtMs: Int
     var endsAtMs: Int
-    /// The delay is over and the campaign's eligibility is checked again; see ``Waits/keepForCheck(_:maxMs:)``.
-    var isChecking = false
+    var phase = WaitPhase.delay
 }
 
 /// The running `delay` waits, at most one per campaign; waits of different
@@ -139,7 +140,7 @@ final class Waits {
     /// They fire once more at ``checkEnded(_:)``, or after `maxMs` without it.
     func keepForCheck(_ ended: [PendingWait], maxMs: Int) {
         for var wait in ended {
-            wait.isChecking = true
+            wait.phase = .checking
             wait.endsAtMs = nowMs() + maxMs
             pending[wait.campaignKey] = wait
         }
@@ -147,7 +148,10 @@ final class Waits {
     }
 
     func checkEnded(_ campaignKeys: Set<String>) {
-        for key in campaignKeys where pending[key]?.isChecking == true { pending[key]?.endsAtMs = nowMs() }
+        for key in campaignKeys where pending[key]?.phase == .checking {
+            pending[key]?.phase = .checked
+            pending[key]?.endsAtMs = nowMs()
+        }
         schedule()
     }
 

@@ -60,9 +60,21 @@ struct GameOutcomeSourceTests {
         #expect(sent["campaignKey"] as? String == "bill_pay_spin")
         #expect(sent["userId"] as? String == "u_123")
         #expect(sent["triggerId"] as? String == "cep-1")
+        #expect(sent["recentEvents"] == nil)
         #expect(sent["showNow"] as? Bool == true)
         #expect(sent["testInvocationId"] == nil)
         #expect(request.headers["x-digia-device-id"] == nil)
+    }
+
+    @Test("grantChance carries the current recent events")
+    func grantChanceEvents() async throws {
+        let client = MockNetworkClient()
+        let source = HttpGameOutcomeSource(networkClient: client) { [["id": "order", "occurredAt": 123]] }
+        client.enqueueResponse(statusCode: 200, body: envelope(#"{"granted":false}"#))
+        _ = await source.grantChance(grantRequest())
+        let events = try #require(try body(of: client)["recentEvents"] as? [[String: Any]])
+        #expect(events.first?["id"] as? String == "order")
+        #expect(events.first?["occurredAt"] as? Int == 123)
     }
 
     @Test("a denial carries its reason; a holdout carries none")

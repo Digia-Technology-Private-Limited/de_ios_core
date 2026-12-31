@@ -66,7 +66,9 @@ final class GamificationOrchestrator: ObservableObject {
             networkClient: sdk.networkClient,
             fileMaxBytes: sdk.gameSkinLimits.skinFileMaxBytes,
             cacheMaxBytes: Int64(sdk.gameSkinLimits.skinCacheMaxBytes))
-        self.gameOutcomeSource = HttpGameOutcomeSource(networkClient: sdk.networkClient)
+        self.gameOutcomeSource = HttpGameOutcomeSource(networkClient: sdk.networkClient) { [weak sdk] in
+            sdk?.services?.userContextManager.liveEligibility.recentEventsForRequest()
+        }
     }
 
     /// Applies the SDK config skin limits to the cache. The SDK calls it for

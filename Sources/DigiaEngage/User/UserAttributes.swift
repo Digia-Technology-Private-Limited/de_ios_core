@@ -1,6 +1,7 @@
 import Foundation
 
 private let attributesKey = "attributes"
+private let sentKey = "attributes_sent_hash"
 private let changesKey = "attribute_changes"
 
 /// One attribute the app set or removed. A nil `value` means removed.
@@ -34,9 +35,14 @@ final class UserAttributes {
     init(storage: LocalStorage) { self.storage = storage }
 
     func loadFromDisk() {
-        // Older SDK versions kept a copy of the values under this key. It is no longer used.
-        storage.remove(forKey: "attributes_sent_hash")
         setByApp = typedAttributes(storage.json(forKey: attributesKey))
+        // Older versions kept a copy of what they sent. Anything else may still be offline.
+        if !setByApp.isEmpty, storage.data(forKey: changesKey) == nil {
+            unconfirmedChanges = storage.string(forKey: sentKey) == asLastSent(setByApp) ? [:] : setByApp.mapValues(AttributeChange.init)
+            saveToDisk(setByApp)
+            storage.remove(forKey: sentKey)
+            return
+        }
         let savedChanges = storage.json(forKey: changesKey) as? [String: Any] ?? [:]
         unconfirmedChanges = savedChanges.compactMapValues { raw in
             let value = attributeValue(raw)
@@ -46,7 +52,10 @@ final class UserAttributes {
 
     func clear() {
         unconfirmedChanges = [:]
-        saveToDisk([:])
+        setByApp = [:]
+        storage.remove(forKey: changesKey)
+        storage.remove(forKey: attributesKey)
+        storage.remove(forKey: sentKey)
     }
 
     /// The attributes that campaigns and rules see now: the server's values for a verified user, or what the
@@ -87,7 +96,7 @@ final class UserAttributes {
     /// Forgets the changes that the server confirmed in its `reply` to `request`.
     func applyServerReply(_ request: AttributeSyncRequest, reply: [String: Any]) {
         // The server could not save them, or is too old to know them. They stay and go with the next request.
-        guard reply["attributesSaved"] as? Bool == true else { return }
+        guard !request.changes.isEmpty, ruleIsBool(reply["attributesSaved"]), reply["attributesSaved"] as? Bool == true else { return }
         // If the app changed one again while the request was out, the newer change still has to be sent.
         for (name, sent) in request.changes where unconfirmedChanges[name] === sent { unconfirmedChanges[name] = nil }
         // The server refused these for good, for example because the user has too many attributes.
@@ -100,6 +109,13 @@ final class UserAttributes {
         // Changes first: if the app is killed between the two writes, the change is still sent.
         storage.set(json: unconfirmedChanges.mapValues { $0.value ?? NSNull() }, forKey: changesKey)
         storage.set(json: attributes, forKey: attributesKey)
+    }
+
+    private func asLastSent(_ attributes: [String: Any]) -> String {
+        attributes.keys.sorted().map { key in
+            let data = try? JSONSerialization.data(withJSONObject: attributes[key] as Any, options: .fragmentsAllowed)
+            return "\(key)=\(data.flatMap { String(data: $0, encoding: .utf8) } ?? "")"
+        }.joined(separator: "|")
     }
 
     /// 30 and 30.0 are the same: storage and the server return either one.
