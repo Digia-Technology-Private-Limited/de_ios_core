@@ -85,6 +85,7 @@ struct SkinFileCacheTests {
         let second = try await cache.download(bundleUrl: url, skinId: "wheel", version: 3)
 
         #expect(first == second)
+        #expect(client.recordedRequests.first?.sdkHeaders == false)
         // The stored copy carries the CSP meta tag.
         #expect(
             try String(data: Data(contentsOf: first), encoding: .utf8)
@@ -148,7 +149,7 @@ struct SkinFileCacheTests {
             headerProvider: { ["X-Digia-User-Id": "user", "X-Digia-User-Hash": "proof"] })
 
         let response = try await client.executeCapped(
-            request: NetworkRequest(url: URL(string: "https://cdn.example.com/s/wheel/3/index.html")!),
+            request: NetworkRequest(url: URL(string: "https://cdn.example.com/s/wheel/3/index.html")!, sdkHeaders: false),
             maxBytes: cap)
 
         // Fails if: executeCapped buffers the whole body before enforcing the
@@ -159,7 +160,7 @@ struct SkinFileCacheTests {
 
         SkinChunksURLProtocol.serve([Data("hello".utf8)])
         let small = try await client.executeCapped(
-            request: NetworkRequest(url: URL(string: "https://cdn.example.com/s/wheel/3/index.html")!),
+            request: NetworkRequest(url: URL(string: "https://cdn.example.com/s/wheel/3/index.html")!, sdkHeaders: false),
             maxBytes: cap)
         #expect(small.body == Data("hello".utf8))
     }

@@ -91,7 +91,7 @@ final class URLSessionNetworkClient: NetworkClient, @unchecked Sendable {
     /// Android aborting mid-stream. The caller enforces the cap (a body of
     /// `maxBytes + 1` means over); transport errors propagate unchanged.
     func executeCapped(request: NetworkRequest, maxBytes: Int) async throws -> NetworkResponse {
-        let urlRequest = makeURLRequest(request, includeSDKHeaders: false)
+        let urlRequest = makeURLRequest(request)
 
         let (bytes, response): (URLSession.AsyncBytes, URLResponse)
         if request.followRedirects {
@@ -198,7 +198,7 @@ final class URLSessionNetworkClient: NetworkClient, @unchecked Sendable {
             requestHeaders["Cache-Control"] = "no-cache"
         }
 
-        let assembledHeaders = assembleHeaders(for: requestHeaders)
+        let assembledHeaders = request.sdkHeaders ? assembleHeaders(for: requestHeaders) : requestHeaders
         for (key, value) in assembledHeaders {
             urlRequest.setValue(value, forHTTPHeaderField: key)
         }
@@ -289,14 +289,14 @@ final class URLSessionNetworkClient: NetworkClient, @unchecked Sendable {
     /// Builds the `URLRequest` `execute` and `executeCapped` share: method,
     /// timeout, assembled headers, and the JSON body with its default
     /// `Content-Type`.
-    private func makeURLRequest(_ request: NetworkRequest, includeSDKHeaders: Bool = true) -> URLRequest {
+    private func makeURLRequest(_ request: NetworkRequest) -> URLRequest {
         var urlRequest = URLRequest(url: request.url)
         urlRequest.httpMethod = request.method.rawValue
         if let timeout = request.timeoutInterval {
             urlRequest.timeoutInterval = timeout
         }
 
-        let assembledHeaders = includeSDKHeaders ? assembleHeaders(for: request.headers) : request.headers
+        let assembledHeaders = request.sdkHeaders ? assembleHeaders(for: request.headers) : request.headers
         for (key, value) in assembledHeaders {
             urlRequest.setValue(value, forHTTPHeaderField: key)
         }
