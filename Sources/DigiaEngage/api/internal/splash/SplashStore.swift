@@ -63,6 +63,9 @@ final class SplashStore: @unchecked Sendable {
     static let unusedMaxAge: TimeInterval = 30 * 24 * 60 * 60
     /// Above this many bytes of assets in all, the least recently used are swept.
     static let assetsMaxBytes = 200 * 1024 * 1024
+    /// The name Android's and Flutter's downloads give a file while they write it. A stray one is a partial
+    /// download that nothing will finish, so the sweep removes it whatever its age.
+    static let tempSuffix = ".tmp"
 
     private let storage: LocalStorage
     private let root: URL
@@ -226,9 +229,9 @@ final class SplashStore: @unchecked Sendable {
         for url in urls { Self.touch(assetsDir.appendingPathComponent(Self.fileName(for: url))) }
     }
 
-    /// Removes assets unused for 30 days, then the least recently used while the assets are over
-    /// 200 MB. Assets a slot's manifest names are never removed. The assets of `shown` count as used
-    /// now. Blocking disk work: call it off the main thread.
+    /// Removes a stray temp file (`.tmp`) whatever its age, assets unused for 30 days, then the least
+    /// recently used while the assets are over 200 MB. Assets a slot's manifest names are never removed.
+    /// The assets of `shown` count as used now. Blocking disk work: call it off the main thread.
     func sweep(shown: SplashEntry? = nil, now: Date = Date()) {
         lock.lock(); defer { lock.unlock() }
         for name in shown.map({ Array($0.assets.values) }) ?? [] { Self.touch(assetsDir.appendingPathComponent(name), at: now) }
@@ -245,7 +248,9 @@ final class SplashStore: @unchecked Sendable {
         var removable: [(url: URL, used: Date, size: Int)] = []
         for file in files {
             if needed.contains(file.url.lastPathComponent) { continue }
-            if now.timeIntervalSince(file.used) > Self.unusedMaxAge {
+            if file.url.lastPathComponent.hasSuffix(Self.tempSuffix)
+                || now.timeIntervalSince(file.used) > Self.unusedMaxAge
+            {
                 try? FileManager.default.removeItem(at: file.url)
                 total -= file.size
             } else {
