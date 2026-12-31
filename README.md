@@ -1,24 +1,20 @@
-# DigiaEngage iOS
+# Digia Engage SDK for iOS
 
-[![License: BSL 1.1](https://img.shields.io/badge/License-BSL%201.1-blue.svg)](LICENSE)
+[Digia Engage](https://www.digia.tech/) lets you publish in-app campaigns from the dashboard. For example, you can show a guide beside the checkout button or run a survey after a purchase.
 
-Digia Engage is an iOS SDK for rendering server-driven, Digia-managed experiences inside host applications. It provides dynamic page rendering, slots, overlays, dialogs, toasts, action execution, and cached image loading for SwiftUI-based integrations.
+Your app reports screens and events and provides space for inline content. You can then change the design, audience and timing of a campaign without releasing a new app version.
+
+[Developer guides](https://www.digia.tech/docs/developer/) · [Dashboard](https://app.digia.tech/) · [Support](mailto:admin@digia.tech)
 
 ## Requirements
 
-|       | Minimum |
-| ----- | ------- |
-| iOS   | 15.0    |
-| Swift | 6.0     |
-| Xcode | 16.0    |
-
-The SDK builds and links against a deployment target as low as iOS 15.0, but its functionality is active only on iOS 17.0 and above — on iOS 15 and 16 every entry point safely no-ops. Deploy to iOS 17.0+ if you need Digia Engage to render.
+Swift 6 and Xcode 16 or later. The SDK links on iOS 15 and 16. Campaigns appear on iOS 17 or later.
 
 ## Installation
 
-### Swift Package Manager
+**Swift Package Manager**
 
-Add the package to your `Package.swift`:
+Add the package to `Package.swift`.
 
 ```swift
 dependencies: [
@@ -29,7 +25,7 @@ dependencies: [
 ]
 ```
 
-Then add `DigiaEngage` as a target dependency:
+Then add `DigiaEngage` as a target dependency.
 
 ```swift
 .target(
@@ -42,7 +38,7 @@ Then add `DigiaEngage` as a target dependency:
 
 Or add it directly in Xcode via **File → Add Package Dependencies** and enter the repository URL.
 
-### CocoaPods
+**CocoaPods**
 
 Add the [Digia spec repo](https://www.digia.tech/docs/developer/reference/ios-spec-repo/) before the public source at the top of your `Podfile`.
 
@@ -53,35 +49,118 @@ source 'https://cdn.cocoapods.org/'
 
 Inside your app target, add `pod 'DigiaEngage', '~> 4.8.0'`. Run `pod install --repo-update`.
 
-## Usage
+## Quick start
 
 ### Initialize the SDK
+
+Copy the API key for your environment from the Digia dashboard. Initialize the SDK once when the app starts.
+
+Call this from an async startup task and handle any initialization error in your app.
 
 ```swift
 import DigiaEngage
 
-try await Digia.initialize(
-    DigiaConfig(apiKey: "YOUR_API_KEY")
-)
+try await Digia.initialize(DigiaConfig(apiKey: "YOUR_API_KEY"))
 ```
 
-### Launch splash
+### Add the campaign host
 
-A splash you design in the dashboard shows by itself on a normal cold start, before your first screen.
-There is nothing to call: the SDK installs its hook as your app loads, with no code from you. The
-splash is picked for the current user after `Digia.initialize`, saved on the device with its images,
-Lottie files and video, and shown from that copy on the **next** launch. With nothing saved, nothing
-shows. It also shows when the app was started by a deep link or a notification tap, and never when the
-app comes back from the background.
+Wrap your root SwiftUI view in `DigiaHost`. For UIKit, use `DigiaHostViewController` as the window’s root controller.
 
-- It needs iOS 17 or later. On older versions it does nothing.
+```swift
+DigiaHost { ContentView() }
+```
+
+### Report screens and events
+
+Report `Home` when the screen becomes visible. Skip this call if your navigation integration already reports the screen.
+
+```swift
+Digia.setCurrentScreen(name: "Home")
+```
+
+When a shopper adds a product to the cart, send the event with the item ID. Use the same event name in the campaign trigger.
+
+```swift
+Digia.trackEvent(name: "added_to_cart", properties: ["item_id": "sku-123"])
+```
+
+## Identity and rewards
+
+### Identify a user
+
+After login, pass the same user ID your backend uses. If verification is enabled, generate `userHash` on your server. Keep the signing secret out of your app. You can omit the hash when verification is off.
+
+```swift
+Digia.setUserId("user-123", userHash: userHash)
+Digia.setUserAttributes(["plan": "gold"])
+```
+
+The SDK remembers the user across launches. After initialization, calling `setUserId` again for the same ID keeps the saved hash unless you supply a new one.
+
+Clear the user on logout.
+
+```swift
+Digia.clearUserId()
+```
+
+### Open rewards
+
+Call this from your rewards button while the user is signed in.
+
+```swift
+Digia.openRewards()
+```
+
+If your app handles incoming links, pass the link to `Digia.handleDeepLink(url, from: presenter)`. Continue with your own router when the SDK returns `false`.
+
+## Inline content and guides
+
+### Add a slot
+
+Place a slot where a banner should appear on the home screen. Set the campaign’s placement key to `home_top`.
+
+```swift
+DigiaSlot("home_top")
+```
+
+### Anchor a guide
+
+Wrap the checkout button and use `cart_checkout_button` as the guide step’s anchor key.
+
+```swift
+DigiaAnchor(anchorKey: "cart_checkout_button") { CheckoutButton() }
+```
+
+## Campaign actions
+
+Use a custom key-value handler to run app code when someone taps a campaign button. Replace `handleCustomAction` with your own function.
+
+```swift
+Digia.setCustomKVHandler { payload in handleCustomAction(payload) }
+```
+
+For links, use `setDeepLinkHandler` or `setOpenURLHandler`. The app takes over each action you register. Pass `nil` to the setter to restore the default behavior.
+
+## Launch splash
+
+The SDK saves the splash campaign and its assets on the device for a later launch. If nothing is cached, the app opens without a splash.
+
+The splash appears on a cold start on iOS 17 or later. If your app has its own loading screen, use `Digia.splash.beginAppLoading()` and call `finish()` on the returned handle when loading ends.
+
+<details>
+<summary>Launch timing and examples</summary>
+
+The SDK installs the splash hook as the app loads. After `Digia.initialize`, it picks a splash
+for the current user and saves its images, Lottie files and video for the next launch. Opening the
+app from a deep link or notification can show the splash. Returning from the background does not.
+
 - On an iPhone it stays in portrait while it shows, and your app turns to the device after. On iPad it
   follows the window.
-- A video plays muted from the saved file and follows its own loop setting: with loop on it repeats,
-  with loop off it plays once and keeps its last frame. It does not interrupt the user's music.
+- Cached videos play muted. They repeat when looping is enabled and hold their last frame otherwise. Playback leaves the user’s music uninterrupted.
 - An alert from your own app draws below the splash.
 - An app that holds its own launch screen, or loads for a while before its first screen, takes a handle
-  so the splash does not leave before the app is ready:
+  so the splash stays visible until the app is ready.
 
 ```swift
 let loading = Digia.splash.beginAppLoading()           // default wait cap is 10 s, never more
@@ -98,36 +177,89 @@ Digia.splash.onDismissed { askForPermissions() }
 The splash always stays for its own duration (counted from when its content shows), even if
 `finish()` comes sooner or `maxWait` is shorter. Past that, it waits for `finish()`, but never longer
 than `maxWait` after its first frame (`beginAppLoading(maxWait: 4)`, in seconds, default and at most 10). Several calls are fine and the lowest
-`maxWait` wins. Call `beginAppLoading` as early as you can; it works before `Digia.initialize`. A
+`maxWait` wins. Call `beginAppLoading` as early as you can. It works before `Digia.initialize`. A
 handle taken after the splash has left is not showing and its `finish()` does nothing. `onDismissed`
 keeps one handler (a new call replaces it, `nil` clears it) and runs once, on the main thread, after the
-splash phase is over: after the splash leaves, or as soon as the SDK knows none will show (nothing
+splash closes or as soon as the SDK knows none will show (nothing
 saved, iOS below 17). So prompts and onboarding placed there run on every launch. If the phase was
 over before you set a handler, the first handler you set runs once.
 
 Nudges, surveys and campaigns Digia triggers at app open wait until the splash has left, then run in
 the order they arrived. Third-party splash libraries (for example a React Native splash module that
-draws its own window above others) can cover or fight with this splash: hide them once
+draws its own window above others) can cover the Digia splash. Hide them once
 `isSplashShowing` turns true.
 
-### Use the local Test Kit
+</details>
 
-Keep arbitrary hosts out of production configuration. A debug/noop harness can install a mock
-server root before normal initialization; the root excludes `/api/v1`.
+## Messaging integrations
+
+If you use Digia to decide when campaigns appear, you can skip this step. To deliver campaigns through a customer engagement platform, follow its setup guide and install the matching plugin.
+
+- [CleverTap](https://www.digia.tech/docs/developer/clevertap/)
+- [MoEngage](https://www.digia.tech/docs/developer/moengage/)
+- [WebEngage](https://www.digia.tech/docs/developer/webengage/)
+
+After setting up CleverTap, register its plugin with Digia.
+
+```swift
+import DigiaEngageCleverTap
+
+Digia.register(DigiaCleverTapPlugin())
+```
+
+## Test your integration
+
+Create a test campaign for the `Home` screen with `added_to_cart` as its trigger. Open that screen on a test device and add an item. If the campaign does not appear, check the API key, audience and spelling of both names.
+
+[Run the integration checks](https://www.digia.tech/docs/developer/digia-cep/test-your-integration/) · [Troubleshooting](https://www.digia.tech/docs/developer/digia-cep/troubleshooting/)
+
+### Local Test Kit
+
+In a debug build, call this before initialization to use a local mock server. The iOS simulator can use `localhost`.
 
 ```swift
 try DigiaTestKit.overrideBaseUrl("http://localhost:9871")
-try await Digia.initialize(DigiaConfig(apiKey: "local-testkit"))
 ```
 
-The value must be an HTTP(S) origin with no path, credentials, query, or fragment, and it
-cannot change after initialization. A dedicated release-mode test build can pass
-`allowInRelease: true`; ordinary production-distributed builds reject the override.
+Use an HTTP or HTTPS origin without a path, credentials, query or fragment. The SDK adds `/api/v1`. You cannot change the origin after initialization. Reserve `allowInRelease` for dedicated test builds.
 
-### Handle host actions
+## API reference
 
-Register only the actions your app owns. When a handler is present, Digia Engage does not run its
-default behavior for that action.
+### Configuration
+
+| Option | What it controls |
+| --- | --- |
+| `apiKey` | Connects the app to your Digia project. Required. |
+| `environment` | Selects production or sandbox. Use the matching API key. |
+| `logLevel` | Controls how much diagnostic information the SDK logs. |
+| `fontFamily` | Uses a font family registered in your app for campaign text. |
+| `themeMode` | Follows the system theme or selects light or dark mode. |
+| `actionHandlers` | Routes campaign actions to your app. |
+
+### Common methods
+
+| Task | API |
+| --- | --- |
+| Start the SDK | `initialize` |
+| Report activity | `setCurrentScreen`, `trackEvent` |
+| Manage identity | `setUserId`, `setUserAttributes`, `clearUserId` |
+| Open rewards or route a link | `openRewards`, `handleDeepLink` |
+| Pause or resume campaigns | `setCampaignsSuppressed` |
+| Remove inline content | `clearAllInlineContent` |
+| Change the campaign theme | `setThemeMode` |
+| Handle button actions | `setCustomKVHandler`, `setDeepLinkHandler`, `setOpenURLHandler` |
+| Connect a messaging plugin | `register` |
+
+<details>
+<summary>Platform-specific options and examples</summary>
+
+To request a campaign by key, pass the key from the dashboard. Targeting and frequency limits still apply.
+
+```swift
+Digia.triggerCampaign("welcome_tour")
+```
+
+To register handlers at startup, include them in your initial configuration.
 
 ```swift
 try await Digia.initialize(
@@ -150,32 +282,11 @@ Digia.setCustomKVHandler { payload in handleCustomAction(payload) }
 Digia.setCustomKVHandler(nil) // for example, when leaving the owning screen
 ```
 
-### Render an experience
-
-```swift
-import DigiaEngage
-import SwiftUI
-
-struct ContentView: View {
-    var body: some View {
-        DigiaHost {
-            DUIFactory.shared.createInitialPage()
-        }
-    }
-}
-```
-
-### Render a slot
-
-```swift
-DigiaSlot("hero-banner")
-```
-
-### UIKit
+**UIKit**
 
 UIKit apps use views instead of SwiftUI's `DigiaHost` and `DigiaSlot`, with the same names as on Android.
 
-Make `DigiaHostViewController` the window's root, holding your own root controller:
+Pass your root controller to `DigiaHostViewController` and make it the window’s root.
 
 ```swift
 window.rootViewController = DigiaHostViewController(content: navigationController)
@@ -183,7 +294,7 @@ window.rootViewController = DigiaHostViewController(content: navigationControlle
 
 It draws campaigns above every screen you push, every tab and every split column, and lets touches through
 to your views unless one is showing. Your screens keep their status bar style, home indicator and
-orientation choices. `window.rootViewController` is then this controller; reach yours through `content`.
+orientation choices. `window.rootViewController` is then this controller. Reach yours through `content`.
 
 If your app cannot change its window's root, add a `DigiaHostView` as the last, full-screen subview of
 **each** screen's view instead. A host in one screen's view works only while that screen is on screen.
@@ -201,11 +312,11 @@ screens), nor straight to a `UIWindow`. It draws nothing there and logs a warnin
 Without a host, a campaign is accepted but never drawn, and is dropped as `timeout` after 15 seconds.
 
 Show an inline campaign with a `DigiaSlotView`. Pin its position and width and let the content set the
-height; it takes no space while its placement has no campaign.
+height. It takes no space while its placement has no campaign.
 
 ```swift
 let slot = DigiaSlotView()
-slot.placementKey = "hero-banner" // or set it in Interface Builder
+slot.placementKey = "home_top" // or set it in Interface Builder
 stack.addArrangedSubview(slot)
 ```
 
@@ -213,33 +324,9 @@ Report screens so campaigns can target them, either with `DigiaNavigationScreenO
 navigation controller's delegate (keep a strong reference to it) or with `digiaScreen("Home")` from
 `viewDidAppear`.
 
-## Identity and rewards
+**Sample App**
 
-After initialization, [identify the signed-in user](https://www.digia.tech/docs/developer/digia-cep/identify-users/).
-If verification is enabled, obtain `userHash` from your backend.
-
-```swift
-Digia.setUserId("user-123", userHash: userHash)
-```
-
-Call `Digia.openRewards()` when the user selects [Rewards](https://www.digia.tech/docs/developer/digia-cep/gamification/).
-On logout, call `Digia.clearUserId()`.
-
-## Plugins
-
-Digia Engage has a plugin architecture for CEP integrations.
-
-```swift
-Digia.register(YourCEPPlugin())
-```
-
-Available plugins:
-
-- [DigiaEngageCleverTap](https://github.com/Digia-Technology-Private-Limited/digia_engage_clevertap_ios)
-
-## Sample App
-
-A sample app is included in `SampleApp/`. It links the local Swift package (`DigiaEngageSample.xcodeproj` → package at `..`). To run it:
+A sample app is included in `SampleApp/`. It links the local Swift package (`DigiaEngageSample.xcodeproj` → package at `..`). Open it in Xcode.
 
 ```bash
 open SampleApp/DigiaEngageSample.xcodeproj
@@ -247,10 +334,19 @@ open SampleApp/DigiaEngageSample.xcodeproj
 
 Select the **DigiaEngageSample** scheme and run on an iOS 17+ simulator (Xcode resolves package dependencies automatically).
 
+</details>
+
+## Documentation and support
+
+- [Install and initialize the SDK](https://www.digia.tech/docs/developer/digia-cep/install-and-initialize/)
+- [Add hosts, anchors and slots](https://www.digia.tech/docs/developer/digia-cep/add-the-ui-pieces/)
+- [Report screens](https://www.digia.tech/docs/developer/digia-cep/report-screens/)
+- [Track events](https://www.digia.tech/docs/developer/digia-cep/track-events/)
+- [Identify and verify users](https://www.digia.tech/docs/developer/digia-cep/identify-users/)
+- [Set up games and rewards](https://www.digia.tech/docs/developer/digia-cep/gamification/)
+
+For integration help or licensing questions, email [admin@digia.tech](mailto:admin@digia.tech).
+
 ## License
 
-[BSL 1.1](LICENSE) — Business Source License 1.1. Source available; production use requires a license from Digia Technology.
-
----
-
-Built with ❤️ by the [Digia](https://digia.tech) team
+[Business Source License 1.1](LICENSE)
