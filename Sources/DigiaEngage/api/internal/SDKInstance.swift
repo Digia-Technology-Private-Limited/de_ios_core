@@ -198,6 +198,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         case clear
     }
     private var pendingUserChange: PendingUserChange?
+    /// Set before the services exist. A nil value removes.
+    var pendingAttributes: [String: Any?] = [:]
 
     // DMC: the Digia-decided campaign engine and the state its wiring keeps
     // (see SDKInstance+DMC.swift). Stored here because extensions cannot.
@@ -740,6 +742,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             break
         }
         pendingUserChange = nil
+        syncAttributes(pendingAttributes)
+        pendingAttributes = [:]
 
         services.submissionReporter.configure(config: config)
         // Survey submissions a previous run could not deliver (decision D7).
@@ -2322,6 +2326,13 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             // A blank ID is ignored here exactly as `IdentityManager` ignores
             // it after init, so it can't overwrite a buffered clear.
             guard !userId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            // Attributes set for another buffered user are not this one's.
+            if case let .set(previous, _) = pendingUserChange,
+                previous.trimmingCharacters(in: .whitespacesAndNewlines)
+                    != userId.trimmingCharacters(in: .whitespacesAndNewlines)
+            {
+                pendingAttributes = [:]
+            }
             pendingUserChange = .set(userId, userHash: userHash)
             return
         }
@@ -2331,6 +2342,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     func clearUserId() {
         guard let services else {
             pendingUserChange = .clear
+            pendingAttributes = [:]
             return
         }
         applyUserId(services, nil)
@@ -2846,6 +2858,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         coordinator.resetForTesting()
         clearLiveTestState()
         pendingUserChange = nil
+        pendingAttributes = [:]
     }
 
 }

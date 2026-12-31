@@ -295,13 +295,13 @@ extension SDKInstance {
 
     /// A nil in `changes` removes.
     @discardableResult
-    private func syncAttributes(_ changes: [String: Any?]) -> Task<Void, Never>? {
-        guard let manager = services?.userContextManager else {
-            log.e("User attributes ignored — called before initialize()")
-            return nil
-        }
+    func syncAttributes(_ changes: [String: Any?]) -> Task<Void, Never>? {
         guard !changes.isEmpty else { return nil }
         log.i("User attributes changed (\(changes.keys.sorted().joined(separator: ", ")))")
+        guard let manager = services?.userContextManager else {
+            pendingAttributes.merge(changes) { $1 }
+            return nil
+        }
         manager.changeAttributes(changes)
         // The wait opens now, before this returns, so an event sent in the same tick is held.
         manager.holdForRefresh()
