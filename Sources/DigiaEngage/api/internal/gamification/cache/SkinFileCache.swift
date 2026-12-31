@@ -191,7 +191,7 @@ struct SkinFileCache: Sendable {
         else { throw SkinFileCacheError.badURL }
         let response = try await networkClient.executeCapped(
             request: NetworkRequest(
-                url: url, method: .get, connectTimeout: 30, readTimeout: 30),
+                url: url, method: .get, connectTimeout: 30, readTimeout: 30, sdkHeaders: false),
             maxBytes: fileMaxBytes)
         guard response.isSuccessful else {
             throw SkinFileCacheError.badResponse
