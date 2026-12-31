@@ -198,7 +198,7 @@ final class URLSessionNetworkClient: NetworkClient, @unchecked Sendable {
             requestHeaders["Cache-Control"] = "no-cache"
         }
 
-        let assembledHeaders = assembleHeaders(for: requestHeaders)
+        let assembledHeaders = request.sdkHeaders ? assembleHeaders(for: requestHeaders) : requestHeaders
         for (key, value) in assembledHeaders {
             urlRequest.setValue(value, forHTTPHeaderField: key)
         }
@@ -296,7 +296,7 @@ final class URLSessionNetworkClient: NetworkClient, @unchecked Sendable {
             urlRequest.timeoutInterval = timeout
         }
 
-        let assembledHeaders = assembleHeaders(for: request.headers)
+        let assembledHeaders = request.sdkHeaders ? assembleHeaders(for: request.headers) : request.headers
         for (key, value) in assembledHeaders {
             urlRequest.setValue(value, forHTTPHeaderField: key)
         }
