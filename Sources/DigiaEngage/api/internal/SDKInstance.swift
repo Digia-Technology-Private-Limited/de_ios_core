@@ -192,12 +192,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     let liveTestService: LiveTestService
 
     /// A `setUserId` / `clearUserId` that arrived before `services` existed.
-    /// Only the last one matters; it is applied once, when services are built.
-    private enum PendingUserChange {
-        case set(String, userHash: String?)
-        case clear
-    }
-    private var pendingUserChange: PendingUserChange?
+    private var pendingUser: (id: String, hash: String?)?
+    private var pendingClearUserId = false
     /// Attributes the app set before the SDK finished starting. Applied once it has. A nil value removes.
     var pendingAttributesTillSdkInit: [String: Any?] = [:]
 
@@ -733,15 +729,10 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         services.sessionManager.addRotationListener { [weak self] in self?.sessionDidRotate() }
 
         // Apply the user change buffered before services existed.
-        switch pendingUserChange {
-        case let .set(userId, userHash):
-            applyUserId(services, userId, userHash: userHash)
-        case .clear:
-            applyUserId(services, nil)
-        case nil:
-            break
-        }
-        pendingUserChange = nil
+        if pendingClearUserId { applyUserId(services, nil) }
+        if let pendingUser { applyUserId(services, pendingUser.id, userHash: pendingUser.hash) }
+        pendingUser = nil
+        pendingClearUserId = false
         changeUserAttributes(pendingAttributesTillSdkInit)
         pendingAttributesTillSdkInit = [:]
 
@@ -2326,14 +2317,14 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             // A blank ID is ignored here exactly as `IdentityManager` ignores
             // it after init, so it can't overwrite a buffered clear.
             guard !userId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-            // The app named another user first: what it set belongs to that user, not to this one.
-            if case let .set(previous, _) = pendingUserChange,
-                previous.trimmingCharacters(in: .whitespacesAndNewlines)
-                    != userId.trimmingCharacters(in: .whitespacesAndNewlines)
-            {
+            let id = userId.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let pendingUser, pendingUser.id != id {
+                // A switch away and back must not restore a persisted hash.
+                pendingClearUserId = true
+                // What the app set belongs to the user it named before, not to this one.
                 pendingAttributesTillSdkInit = [:]
             }
-            pendingUserChange = .set(userId, userHash: userHash)
+            pendingUser = (id, userHash ?? (pendingUser?.id == id ? pendingUser?.hash : nil))
             return
         }
         applyUserId(services, userId, userHash: userHash)
@@ -2341,7 +2332,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
 
     func clearUserId() {
         guard let services else {
-            pendingUserChange = .clear
+            pendingUser = nil
+            pendingClearUserId = true
             pendingAttributesTillSdkInit = [:]
             return
         }
@@ -2782,10 +2774,13 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         case "Digia Experience Dismissed":
             return GuideEvent.Dismissed(
                 dismissReason: str("dismiss_reason") ?? DismissReason.userClose.value,
-                abandonedAtItem: int("abandoned_at_step") ?? int("step_index"),
-                itemTotal: int("step_total"))
+                abandonedAtItem: str("dismiss_reason") == "completed" ? nil : (int("abandoned_at_step") ?? int("step_index")),
+                itemTotal: int("step_total"),
+                dwellMs: (props["dwell_ms"] as? NSNumber)?.int64Value)
         case "Digia Experience Completed":
-            return GuideEvent.Completed(itemTotal: int("step_total"))
+            return GuideEvent.Completed(
+                itemTotal: int("step_total"),
+                timeToCompleteMs: (props["time_to_complete_ms"] as? NSNumber)?.int64Value)
         default:
             return nil
         }
@@ -2857,7 +2852,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         surveyReporter.resetForTesting()
         coordinator.resetForTesting()
         clearLiveTestState()
-        pendingUserChange = nil
+        pendingUser = nil
+        pendingClearUserId = false
         pendingAttributesTillSdkInit = [:]
     }
 

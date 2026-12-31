@@ -1117,7 +1117,7 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
         beginInFlight()
         var tracked = true
         defer { if tracked { endInFlight() } }
-        let headers = assembleHeaders?(request.headers) ?? request.headers
+        let headers = request.sdkHeaders ? (assembleHeaders?(request.headers) ?? request.headers) : request.headers
         let (endpoint, _, rule) = decide(
             url: request.url, body: request.body, headers: headers)
         if let rule {
@@ -1522,6 +1522,9 @@ enum YamlMatch {
             return !CFNumberIsFloatType(n)
         case "number": return value is NSNumber && !isBool
         case "string": return value is String
+        case "sdkVersion":
+            guard let text = value as? String, text.hasPrefix("s=1|b=") else { return false }
+            return text == buildSdkVersion(binding: "native", platform: "ios", wrapperVersion: nil, core: DigiaSdkVersion.value)
         case "bool": return isBool
         case "list": return value is [Any]
         case "map": return value is [String: Any]
