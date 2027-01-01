@@ -80,8 +80,22 @@ final class GameOpenWatchdog {
     /// Set by `failed`/`closed`: every later arm or signal is a no-op.
     private var terminal = false
 
-    init(bridge: GameBridge) {
+    /// The budgets this watchdog runs with. Production uses the defaults;
+    /// tests pass sub-second ones to cross a boundary without waiting 15 s.
+    private let loadSeconds: TimeInterval
+    private let readySeconds: TimeInterval
+    private let openWallSeconds: TimeInterval
+
+    init(
+        bridge: GameBridge,
+        loadSeconds: TimeInterval = GameBridge.loadTimeoutSeconds,
+        readySeconds: TimeInterval = GameBridge.readyTimeoutSeconds,
+        openWallSeconds: TimeInterval = PresentationCoordinator.defaultAcceptanceTimeout
+    ) {
         self.bridge = bridge
+        self.loadSeconds = loadSeconds
+        self.readySeconds = readySeconds
+        self.openWallSeconds = openWallSeconds
     }
 
     /// The identity one wall arms for.
@@ -153,7 +167,7 @@ final class GameOpenWatchdog {
     private func armOpenWall(request: GameOpenRequest) {
         guard request.entry != GamificationEntryKind.direct.rawValue else { return }
         guard openItem == nil else { return }
-        let seconds = PresentationCoordinator.defaultAcceptanceTimeout
+        let seconds = openWallSeconds
         let item = DispatchWorkItem { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -177,7 +191,7 @@ final class GameOpenWatchdog {
         else { return }
         spendPhaseBudget()
         let seconds = phaseRemaining
-            ?? (committed ? GameBridge.readyTimeoutSeconds : GameBridge.loadTimeoutSeconds)
+            ?? (committed ? readySeconds : loadSeconds)
         phaseRemaining = seconds
         phaseArmedAt = MonotonicClock.nowSeconds()
         lastPhaseReason = committed ? .readyTimeout : .loadTimeout
