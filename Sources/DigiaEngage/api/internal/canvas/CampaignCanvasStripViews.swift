@@ -237,7 +237,7 @@ struct CanvasCarouselRenderer: View {
             let autoPlay, let autoPlayInterval, let animationDuration,
             let infiniteScroll, let cornerRadius,
             let showIndicator, let dotWidth, let dotHeight, let dotSpacing,
-            let dotColor, let activeDotColor, _, let slideAlignment
+            let dotColor, let activeDotColor, let indicatorEffect, let slideAlignment
         ) = widget, !slides.isEmpty else { return AnyView(EmptyView()) }
         // A product rail (#489) has its own stops, dots and analytics; the centred carousel below is untouched.
         if slideAlignment == .start {
@@ -404,17 +404,16 @@ struct CanvasCarouselRenderer: View {
                         }
 
                         if showIndicator {
-                            HStack(spacing: dotSpacing) {
-                                ForEach(Array(slides.enumerated()), id: \.offset) { index, _ in
-                                    Capsule()
-                                        .fill(
-                                            index == activeIndex
-                                                ? canvasColor(activeDotColor, isDark, Color(red: 0.286, green: 0.271, blue: 1))
-                                                : canvasColor(dotColor, isDark, Color(white: 0.8))
-                                        )
-                                        .frame(width: dotWidth, height: dotHeight)
-                                }
-                            }
+                            CanvasCarouselDotsView(
+                                effect: indicatorEffect,
+                                count: slides.count,
+                                active: activeIndex,
+                                dotWidth: dotWidth,
+                                dotHeight: dotHeight,
+                                spacing: dotSpacing,
+                                dotColor: canvasColor(dotColor, isDark, Color(white: 0.8)),
+                                activeColor: canvasColor(activeDotColor, isDark, Color(red: 0.286, green: 0.271, blue: 1))
+                            )
                             .frame(maxWidth: .infinity)
                             .padding(.top, indicatorGap)
                             .padding(.bottom, indicatorBottom)

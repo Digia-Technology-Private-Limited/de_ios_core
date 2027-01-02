@@ -96,7 +96,7 @@ struct CanvasCarouselRailRenderer: View {
             let autoPlay, let autoPlayInterval, let animationDuration,
             let infiniteScroll, let cornerRadius,
             let showIndicator, let dotWidth, let dotHeight, let dotSpacing,
-            let dotColor, let activeDotColor, _, _
+            let dotColor, let activeDotColor, let indicatorEffect, _
         ) = widget, !slides.isEmpty else { return AnyView(EmptyView()) }
 
         return AnyView(
@@ -246,17 +246,16 @@ struct CanvasCarouselRailRenderer: View {
 
                         if showIndicator {
                             let active = layout.activeDot(atStop: stop)
-                            HStack(spacing: dotSpacing) {
-                                ForEach(0 ..< layout.rail.dotCount, id: \.self) { index in
-                                    Capsule()
-                                        .fill(
-                                            index == active
-                                                ? canvasColor(activeDotColor, isDark, Color(red: 0.286, green: 0.271, blue: 1))
-                                                : canvasColor(dotColor, isDark, Color(white: 0.8))
-                                        )
-                                        .frame(width: dotWidth, height: dotHeight)
-                                }
-                            }
+                            CanvasCarouselDotsView(
+                                effect: indicatorEffect,
+                                count: layout.rail.dotCount,
+                                active: active,
+                                dotWidth: dotWidth,
+                                dotHeight: dotHeight,
+                                spacing: dotSpacing,
+                                dotColor: canvasColor(dotColor, isDark, Color(white: 0.8)),
+                                activeColor: canvasColor(activeDotColor, isDark, Color(red: 0.286, green: 0.271, blue: 1))
+                            )
                             .frame(maxWidth: .infinity)
                             .frame(height: dotHeight)
                             .padding(.top, indicatorGap)
