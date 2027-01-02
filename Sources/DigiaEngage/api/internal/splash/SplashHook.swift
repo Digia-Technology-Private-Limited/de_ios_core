@@ -39,7 +39,7 @@ final class SplashHook {
         if Self.appUIVisible() {
             installed = true
             SplashController.shared.arm()
-            SplashController.shared.skip("late_init")
+            SplashController.shared.skip("late_init", consumingTestSlot: true)
             return
         }
         install()
