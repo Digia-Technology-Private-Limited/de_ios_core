@@ -194,8 +194,6 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     /// A `setUserId` / `clearUserId` that arrived before `services` existed.
     private var pendingUser: (id: String, hash: String?)?
     private var pendingClearUserId = false
-    /// Attributes the app set before the SDK finished starting. Applied once it has. A nil value removes.
-    var pendingAttributesTillSdkInit: [String: Any?] = [:]
 
     // DMC: the Digia-decided campaign engine and the state its wiring keeps
     // (see SDKInstance+DMC.swift). Stored here because extensions cannot.
@@ -741,8 +739,6 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         if let pendingUser { applyUserId(services, pendingUser.id, userHash: pendingUser.hash) }
         pendingUser = nil
         pendingClearUserId = false
-        changeUserAttributes(pendingAttributesTillSdkInit)
-        pendingAttributesTillSdkInit = [:]
 
         services.submissionReporter.configure(config: config)
         // Survey submissions a previous run could not deliver (decision D7).
@@ -2330,8 +2326,6 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             if let pendingUser, pendingUser.id != id {
                 // A switch away and back must not restore a persisted hash.
                 pendingClearUserId = true
-                // What the app set belongs to the user it named before, not to this one.
-                pendingAttributesTillSdkInit = [:]
             }
             pendingUser = (id, userHash ?? (pendingUser?.id == id ? pendingUser?.hash : nil))
             return
@@ -2343,7 +2337,6 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         guard let services else {
             pendingUser = nil
             pendingClearUserId = true
-            pendingAttributesTillSdkInit = [:]
             return
         }
         applyUserId(services, nil)
@@ -2863,7 +2856,6 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         clearLiveTestState()
         pendingUser = nil
         pendingClearUserId = false
-        pendingAttributesTillSdkInit = [:]
     }
 
 }

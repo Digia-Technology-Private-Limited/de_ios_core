@@ -74,6 +74,20 @@ struct SDKInstanceInitTests {
         #expect(sdk.services?.identityManager.userId == "u")
     }
 
+    @Test("an over-long user ID signs the previous user out")
+    func overLongUserIdSignsOut() async throws {
+        let sdk = makeInstance(defaults: makeDefaults())
+        try await sdk.initialize(DigiaConfig(apiKey: "test_key"))
+        sdk.setUserId("previous")
+        sdk.setUserAttributes(["plan": "gold"])
+
+        sdk.setUserId(String(repeating: "u", count: IdentityManager.maxIdLength + 1))
+
+        let services = try #require(sdk.services)
+        #expect(services.identityManager.userId == nil)
+        #expect(services.userContextManager.resolvedValues.isEmpty)
+    }
+
     @Test("cold start keeps the persisted device ID and resumes a recent session")
     func coldStartKeepsIdentityAndSession() async throws {
         let defaults = makeDefaults()

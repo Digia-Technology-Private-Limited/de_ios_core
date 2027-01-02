@@ -343,13 +343,14 @@ public enum Digia {
     /// describe an identified user.
     ///
     /// Fire and forget, and safe to call from any thread: it hops to the main
-    /// actor itself. Callable before `initialize`.
+    /// actor itself. Ignored before `initialize`.
     nonisolated public static func setUserAttributes(_ attributes: [String: Any]) {
         let box = UncheckedSendable(attributes)
         onMain { SDKInstance.shared.setUserAttributes(box.value) }
     }
 
     /// Removes the named attributes of the current user. An empty list has no effect.
+    /// Ignored before `initialize`.
     nonisolated public static func removeUserAttributes(_ names: String...) {
         removeUserAttributes(names)
     }

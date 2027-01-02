@@ -3,11 +3,19 @@ import Foundation
 import UIKit
 #endif
 
+private let log = DigiaLogger("user")
+
 final class IdentityManager: @unchecked Sendable {
 
     private static let keyDeviceId = "device_id"
     static let keyUserId = "user_id"
     private static let keyUserHash = "user_hash"
+
+    /// Longest user ID or user hash accepted; both are sent as request headers.
+    static let maxIdLength = 256
+
+    /// Counted as on Android and Flutter.
+    static func fits(_ value: String) -> Bool { value.utf16.count <= maxIdLength }
 
     private let storage: LocalStorage
     private let lock = NSLock()
@@ -35,8 +43,14 @@ final class IdentityManager: @unchecked Sendable {
         }
 
         if let existingUser = storage.string(forKey: Self.keyUserId)?.trimmingCharacters(in: .whitespacesAndNewlines), !existingUser.isEmpty {
-            self.cachedUserId = existingUser
-            self.cachedUserHash = storage.string(forKey: Self.keyUserHash)
+            if Self.fits(existingUser) {
+                self.cachedUserId = existingUser
+                self.cachedUserHash = storage.string(forKey: Self.keyUserHash).flatMap { Self.fits($0) ? $0 : nil }
+            } else {
+                // Saved by an older SDK with no cap: it would break every request on every launch.
+                storage.remove(forKey: Self.keyUserId)
+                storage.remove(forKey: Self.keyUserHash)
+            }
         } else {
             self.cachedUserId = nil
         }
@@ -68,23 +82,30 @@ final class IdentityManager: @unchecked Sendable {
     }
 
     /// Ignores blank IDs. For the current user, only a new non-nil `userHash`
-    /// is stored. A new user replaces the hash, or clears it.
+    /// is stored. A new user replaces the hash, or clears it. A hash that is
+    /// too long is treated as missing.
     func setUserId(_ userId: String, userHash: String? = nil) {
         let trimmed = userId.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        // Both travel in a request header on every call: an oversized value breaks all SDK
+        // network traffic for good, since it is persisted.
+        guard !trimmed.isEmpty, Self.fits(trimmed) else { return }
+        let usableHash = userHash.flatMap { Self.fits($0) ? $0 : nil }
+        if usableHash != userHash {
+            log.e("User hash longer than \(Self.maxIdLength) characters is ignored")
+        }
         let listeners: [() -> Void] = lock.withLock {
             if cachedUserId == trimmed {
-                if let userHash, userHash != cachedUserHash {
-                    cachedUserHash = userHash
-                    storage.set(userHash, forKey: Self.keyUserHash)
+                if let usableHash, usableHash != cachedUserHash {
+                    cachedUserHash = usableHash
+                    storage.set(usableHash, forKey: Self.keyUserHash)
                 }
                 return []
             }
             cachedUserId = trimmed
-            cachedUserHash = userHash
+            cachedUserHash = usableHash
             storage.set(trimmed, forKey: Self.keyUserId)
-            if let userHash {
-                storage.set(userHash, forKey: Self.keyUserHash)
+            if let usableHash {
+                storage.set(usableHash, forKey: Self.keyUserHash)
             } else {
                 storage.remove(forKey: Self.keyUserHash)
             }

@@ -253,8 +253,13 @@ extension SDKInstance {
     /// Identity owns the change and the hash.
     func applyUserId(_ services: SDKServices, _ userId: String?, userHash: String? = nil) {
         let identity = services.identityManager
-        let trimmed = userId?.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed?.isEmpty == true { return }
+        let requested = userId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if requested?.isEmpty == true { return }
+        // An ID too long to send signs out: the app has moved on from the previous user.
+        let trimmed = requested.flatMap { IdentityManager.fits($0) ? $0 : nil }
+        if trimmed != requested {
+            log.e("User ID longer than \(IdentityManager.maxIdLength) characters: nobody is signed in")
+        }
         services.userContextManager.dropPreviousUser(trimmed)
         if trimmed != identity.userId { clearDigiaInlineContent() }
         if let trimmed {
@@ -305,12 +310,12 @@ extension SDKInstance {
     /// The shared path of set and remove. A nil value in `changes` removes that attribute.
     @discardableResult
     func changeUserAttributes(_ changes: [String: Any?]) -> Task<Void, Never>? {
-        guard !changes.isEmpty else { return nil }
-        log.i("User attributes changed (\(changes.keys.sorted().joined(separator: ", ")))")
         guard let manager = services?.userContextManager else {
-            pendingAttributesTillSdkInit.merge(changes) { $1 }
+            log.e("User attributes ignored: called before initialize()")
             return nil
         }
+        guard !changes.isEmpty else { return nil }
+        log.i("User attributes changed (\(changes.keys.sorted().joined(separator: ", ")))")
         manager.changeAttributes(changes)
         // The wait opens now, before this returns, so an event sent in the same tick is held.
         manager.holdForRefresh()
