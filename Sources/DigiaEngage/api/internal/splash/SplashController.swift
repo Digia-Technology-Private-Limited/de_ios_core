@@ -357,8 +357,11 @@ final class SplashController {
         DigiaFont.current = DigiaFont(fontFamily: entry.fontFamily)
     }
 
-    func skip(_ why: String) {
+    /// `consumingTestSlot`: a skip that never reads the cache (`late_init`) still uses up the live-test slot,
+    /// as a shown test does, so the next launch shows the chosen splash.
+    func skip(_ why: String, consumingTestSlot: Bool = false) {
         log.i("Splash skipped (why=\(why))", stage: .render, reason: TimelineReason.splashSkipped, extras: ["why": why])
+        if consumingTestSlot { store.dropPointer(.test) }
         phase = .done
         sweepStore(shown: nil)
         onReleased?()

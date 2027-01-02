@@ -28,6 +28,16 @@ final class RewardsPageViewController: UIViewController, WKNavigationDelegate, W
 
     private static weak var current: RewardsPageViewController?
 
+    /// Test seam: the open page and its web view, for the YAML driver's assertions.
+    static var currentForTesting: RewardsPageViewController? { current }
+    var webViewForTesting: WKWebView { webView }
+
+    /// Test seam: when set, the page's load goes here instead of `webView.load` (the YAML driver serves a stub page
+    /// at the page URL). Nil in production.
+    static var pageLoadForTesting: ((WKWebView, URL) -> Void)?
+    /// Test seam: when set, the ready timeout waits on this sleep instead of the main queue. Nil in production.
+    static var readySleepForTesting: ((UInt64) async throws -> Void)?
+
     /// Presents the page full screen over the top-most view controller. A page
     /// already open stays the only one.
     static func present(resolveURL: @escaping () async -> URL) {
@@ -258,14 +268,26 @@ final class RewardsPageViewController: UIViewController, WKNavigationDelegate, W
             let url = await resolve()
             guard let self, !Task.isCancelled, token == self.loadToken else { return }
             self.pageURL = url
-            self.webView.load(URLRequest(url: url))
+            if let load = Self.pageLoadForTesting {
+                load(self.webView, url)
+            } else {
+                self.webView.load(URLRequest(url: url))
+            }
             let timer = DispatchWorkItem { [weak self] in
                 guard let self, self.state == .loading else { return }
                 log.w("Rewards page sent no ready in time")
                 self.showOffline()
             }
             self.readyTimer = timer
-            DispatchQueue.main.asyncAfter(deadline: .now() + Self.readyTimeoutSeconds, execute: timer)
+            if let sleep = Self.readySleepForTesting {
+                Task { @MainActor in
+                    guard (try? await sleep(UInt64(Self.readyTimeoutSeconds * 1_000_000_000))) != nil,
+                          !timer.isCancelled else { return }
+                    timer.perform()
+                }
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + Self.readyTimeoutSeconds, execute: timer)
+            }
         }
     }
 

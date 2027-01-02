@@ -210,6 +210,29 @@ struct SkinFileCacheTests {
         #expect(maxInFlight == 1)
     }
 
+    @Test("a download that finds the same skin downloading joins it instead of fetching again")
+    func concurrentDownloadsOfOneSkinFetchOnce() async throws {
+        let (cache, client, _) = makeCache()
+        let url = "https://cdn.example.com/s/wheel/3/index.html"
+        // The first fetch stays open until a second one reaches the client, or 0.5 s pass.
+        client.setResponseFactory { _ in
+            let deadline = Date().addingTimeInterval(0.5)
+            while client.requestCount < 2, Date() < deadline { Thread.sleep(forTimeInterval: 0.01) }
+            return NetworkResponse(
+                statusCode: 200, headers: [:],
+                body: Data("<html>DigiaBridge</html>".utf8), isSuccessful: true)
+        }
+
+        // A prefetch and the open that follows it ask for the same skin together.
+        async let prefetched = cache.download(bundleUrl: url, skinId: "wheel", version: 3)
+        async let opened = cache.download(bundleUrl: url, skinId: "wheel", version: 3)
+        let (first, second) = try await (prefetched, opened)
+
+        // Guards the join in download: without it the second caller fetches the skin again.
+        #expect(first == second)
+        #expect(client.requestCount == 1)
+    }
+
     @Test("a failed download is retried at the next prefetch")
     func failedDownloadRetriedAtNextPrefetch() async {
         let (cache, client, _) = makeCache()

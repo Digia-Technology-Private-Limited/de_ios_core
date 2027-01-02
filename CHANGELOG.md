@@ -2,6 +2,12 @@
 
 All notable changes to Digia Engage (iOS) are documented in this file.
 
+## [Unreleased]
+
+### Bug Fixes
+
+- A story floater or floating reels entry that your engagement platform cancels before it appears is no longer counted as viewed after it was dropped.
+
 ## [4.8.0] - 2026-12-22
 
 ### New Features

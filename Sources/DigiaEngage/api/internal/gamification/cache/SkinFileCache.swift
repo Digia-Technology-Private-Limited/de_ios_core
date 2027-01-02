@@ -38,6 +38,11 @@ struct SkinFileCache: Sendable {
     /// main actor for the heavy work (see `download`); the lock keeps
     /// concurrent misses from interleaving a store with an eviction.
     private let lock = CacheLock()
+    /// The downloads running now, one per skin version, so a show-time miss
+    /// joins a running prefetch of the same skin instead of fetching it a
+    /// second time — Android's per-skin lock, Flutter's `_inFlight`. Shared
+    /// by every copy of the cache, like `lock`.
+    private let inFlight = InFlightDownloads()
 
     /// - Parameters:
     ///   - cachesDirectory: The app's `Caches` directory. Tests pass a
@@ -185,10 +190,35 @@ struct SkinFileCache: Sendable {
     /// capped: the body never grows past the per-file cap (`executeCapped`
     /// aborts the stream there, like Android's mid-stream abort), and anything
     /// past it is `invalidFile`.
+    ///
+    /// One download runs per skin version: a caller that arrives while the same
+    /// skin is downloading (a prefetch, then the open that follows it) awaits
+    /// that download and gets its result, instead of fetching the skin again.
+    /// Cancelling any waiter cancels the shared download, so a prefetch
+    /// cancelled on user change still stops fetching.
     func download(bundleUrl: String, skinId: String, version: Int) async throws -> URL {
         if let cached = cachedFile(skinId: skinId, version: version) { return cached }
         guard let url = URL(string: bundleUrl), GameUrlPolicy.allowsBundle(url)
         else { throw SkinFileCacheError.badURL }
+        let key = Self.directoryName(skinId: skinId, version: version)
+        let task = inFlight.task(for: key) {
+            Task {
+                defer { inFlight.finish(key) }
+                return try await fetchAndStore(url: url, skinId: skinId, version: version)
+            }
+        }
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    /// The download itself, run once per skin version by `download`.
+    private func fetchAndStore(url: URL, skinId: String, version: Int) async throws -> URL {
+        // A download that finished between the caller's miss and this task's
+        // start already stored the skin.
+        if let cached = cachedFile(skinId: skinId, version: version) { return cached }
         let response = try await networkClient.executeCapped(
             request: NetworkRequest(
                 url: url, method: .get, connectTimeout: 30, readTimeout: 30, sdkHeaders: false),
@@ -365,5 +395,29 @@ private final class CacheLock: @unchecked Sendable {
         ns.lock()
         defer { ns.unlock() }
         return try work()
+    }
+}
+
+/// The skin downloads in flight, keyed by cache directory name. A box, because
+/// the map must be shared by every copy of the cache struct, like `CacheLock`.
+private final class InFlightDownloads: @unchecked Sendable {
+    private let ns = NSLock()
+    private var tasks: [String: Task<URL, Error>] = [:]
+
+    /// The running download for `key`, or the one `start` makes. `start` runs
+    /// under the lock, so the task is registered before it can `finish`.
+    func task(for key: String, start: () -> Task<URL, Error>) -> Task<URL, Error> {
+        ns.lock()
+        defer { ns.unlock() }
+        if let running = tasks[key] { return running }
+        let task = start()
+        tasks[key] = task
+        return task
+    }
+
+    func finish(_ key: String) {
+        ns.lock()
+        defer { ns.unlock() }
+        tasks[key] = nil
     }
 }

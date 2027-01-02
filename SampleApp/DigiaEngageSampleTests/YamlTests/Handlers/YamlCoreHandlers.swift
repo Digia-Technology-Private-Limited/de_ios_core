@@ -14,7 +14,29 @@ let yamlCoreHandlers: [String: YamlHandler] = [
     "cancelCep": cancelCep,
     "retryInitialize": retryInitialize,
     "seedStorage": seedStorage,
+    "registerCep": registerCep,
 ]
+
+/// A second fake plugin through the public register call while the first is attached, as an app that switches CEP
+/// vendor or registers again after login. `assertCep plugin: <id>` reads it.
+@MainActor private func registerCep(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    let id = args["id"] as? String ?? ""
+    if let faults = args["cepFaults"] as? [Any], !faults.isEmpty {
+        throw YamlTestFailure(
+            "unsupported on ios: registerCep cepFaults: DigiaCEPPlugin callbacks are non-throwing Swift methods",
+            line: world.step.line)
+    }
+    guard id != "first", world.extraCeps[id] == nil else {
+        throw YamlTestFailure(
+            "registerCep: a plugin \"\(id)\" is already registered", expected: "a new id", line: world.step.line)
+    }
+    let plugin = YamlRecordingCep(id: id)
+    plugin.clockMs = world.cep.clockMs
+    world.extraCeps[id] = plugin
+    Digia.register(plugin)
+    try await world.waitUntil("the plugin \"\(id)\" is attached", timeout: 5) { plugin.host != nil }
+}
 
 /// Boots the SDK serving what `mockApi: getCampaigns` set, under a plain
 /// host screen. A second launch without `clearState` is a relaunch over the
@@ -22,10 +44,10 @@ let yamlCoreHandlers: [String: YamlHandler] = [
 @MainActor private func launchApp(_ world: YamlWorld, _ args: [String: Any]) async throws {
     let host = args["host"] as? String ?? "plain"
     let sidewaysPhone = host == "phoneLandscape" && world.isSplashTest
-    if host != "plain" && host != "phone" && host != "tablet" && host != "none" && !sidewaysPhone {
+    if host != "plain" && host != "phone" && host != "tablet" && host != "none" && host != "auto" && !sidewaysPhone {
         throw YamlTestFailure(
             "unknown host \"\(host)\"",
-            expected: "plain, phone, tablet or none (no DigiaHost: nothing draws the SDK)",
+            expected: "plain, phone, tablet, none (no DigiaHost: nothing draws the SDK) or auto (Digia.attach(to:))",
             line: world.step.line)
     }
     let device = args["device"] as? [String: Any]
@@ -43,19 +65,60 @@ let yamlCoreHandlers: [String: YamlHandler] = [
             expected: "fake or real",
             line: world.step.line)
     }
+    if let faults = args["cepFaults"] as? [Any], !faults.isEmpty {
+        // A Swift plugin's callbacks are non-throwing (`DigiaCEPPlugin`): no plugin can throw into the SDK.
+        throw YamlTestFailure(
+            "unsupported on ios: launchApp cepFaults: DigiaCEPPlugin callbacks are non-throwing Swift methods, so a "
+                + "plugin cannot throw from them",
+            line: world.step.line)
+    }
+    // Per launch: a release build only when the test asks (the SDK reads the build type in `initialize`).
+    DigiaDebugDetection.isDebugBuildOverrideForTesting = args["release"] as? Bool == true ? false : nil
+    let config = args["config"] as? [String: Any]
+    let analytics = try analyticsOverride(world, config)
+    // Per launch: plugins `registerCep` added and what `setActionHandler` swapped in.
+    world.extraCeps = [:]
+    world.hostLinks = [:]
     // Splash tests only: the arguments that change this launch's splash.
     try noteSplashLaunchArgs(world, args)
     try await world.bootForTest(
         clearState: args["clearState"] as? Bool ?? false,
         mountPhone: host == "phone" || sidewaysPhone,
         mountTablet: host == "tablet",
-        mountHost: host != "none",
+        // auto: the app's screen draws no DigiaHost; Digia.attach(to:) adds the SDK's own.
+        mountHost: host != "none" && host != "auto",
         background: args["background"] as? Bool ?? false,
         waitForReady: args["waitForReady"] as? Bool ?? true,
         device: device,
         withCep: args["cep"] as? Bool ?? true,
         wrapper: args["wrapper"] as? String,
-        realNetwork: networkMode == "real")
+        realNetwork: networkMode == "real",
+        analytics: analytics,
+        fontFamily: config?["fontFamily"] as? String,
+        attachHost: host == "auto")
+}
+
+/// `launchApp config`: the DigiaConfig keys a test may override (`analytics: { enabled, maxBatchSize,
+/// queueMaxEvents }`, and `fontFamily`, read by `launchApp`), over today's defaults; nil (today's analytics) when absent.
+@MainActor private func analyticsOverride(_ world: YamlWorld, _ config: [String: Any]?) throws -> AnalyticsConfig? {
+    guard let config else { return nil }
+    for key in config.keys where key != "analytics" && key != "fontFamily" {
+        throw YamlTestFailure(
+            "launchApp config: unknown key \"\(key)\"", expected: "analytics, fontFamily", line: world.step.line)
+    }
+    guard let analytics = config["analytics"] as? [String: Any] else { return nil }
+    let known: Set<String> = ["enabled", "maxBatchSize", "queueMaxEvents"]
+    for key in analytics.keys.sorted() where !known.contains(key) {
+        throw YamlTestFailure(
+            "launchApp config.analytics: unknown key \"\(key)\"",
+            expected: known.sorted().joined(separator: ", "),
+            line: world.step.line)
+    }
+    let defaults = AnalyticsConfig()
+    return AnalyticsConfig(
+        enabled: analytics["enabled"] as? Bool ?? defaults.enabled,
+        maxBatchSize: analytics["maxBatchSize"] as? Int ?? defaults.maxBatchSize,
+        queueMaxEvents: analytics["queueMaxEvents"] as? Int ?? defaults.queueMaxEvents)
 }
 
 /// The host calls initialize again in the same process, as after a failed
@@ -83,13 +146,70 @@ let yamlCoreHandlers: [String: YamlHandler] = [
 /// Before `launchApp`: a value a previous run left in storage.
 @MainActor private func seedStorage(_ world: YamlWorld, _ args: [String: Any]) async throws {
     let key = args["key"] as? String ?? ""
+    if key == "raw" {
+        // An exact string at a logical key, mapped to this stack's own storage key (`applySeedsKeepingQueued`).
+        guard let value = args["value"] as? [String: Any], let name = value["name"] as? String,
+              let text = value["text"] as? String
+        else {
+            throw YamlTestFailure(
+                "seedStorage raw: needs a { name, text } value", expected: "value: { name: sdk_config, text: nope }",
+                line: world.step.line)
+        }
+        guard rawStorageKey(name) != nil else {
+            throw YamlTestFailure(
+                "seedStorage raw: unknown name \"\(name)\"",
+                expected: "frequency.<campaignKey>, user_context.attributes or sdk_config",
+                line: world.step.line)
+        }
+        world.seeds["raw:\(name)"] = text
+        return
+    }
+    if key == "legacy_install" {
+        guard let value = args["value"] as? [String: Any] else {
+            throw YamlTestFailure(
+                "seedStorage legacy_install: needs a map", expected: "value: { device_id: OLD-DEVICE }",
+                line: world.step.line)
+        }
+        let known: Set<String> = [
+            "device_id", "user_id", "analytics_queue", "frequency", "debug_bubble_visible", "live_test",
+        ]
+        for field in value.keys.sorted() where !known.contains(field) {
+            throw YamlTestFailure(
+                "seedStorage legacy_install: unknown field \"\(field)\"",
+                expected: known.sorted().joined(separator: ", "), line: world.step.line)
+        }
+        world.seeds[key] = value
+        world.restartsStorage = true
+        return
+    }
+    if key == "analytics_database" {
+        let value = args["value"] as? String ?? ""
+        guard value == "corrupt" || value == "unavailable" else {
+            throw YamlTestFailure(
+                "seedStorage analytics_database: unknown value \"\(value)\"", expected: "corrupt or unavailable",
+                line: world.step.line)
+        }
+        world.seeds[key] = value
+        world.restartsStorage = true
+        return
+    }
     guard key == "app_opens" || key == "device_id" else {
         throw YamlTestFailure(
             "seedStorage: unknown key \"\(key)\"",
-            expected: "app_opens, device_id",
+            expected: "app_opens, device_id, legacy_install, analytics_database, raw",
             line: world.step.line)
     }
     world.seeds[key] = args["value"] ?? NSNull()
+}
+
+/// The UserDefaults key (in the SDK's suite) a `seedStorage raw` logical name is stored under on iOS, or nil.
+func rawStorageKey(_ name: String) -> String? {
+    if name.hasPrefix("frequency."), name.count > "frequency.".count { return name }  // FrequencyManager, scoped "frequency"
+    switch name {
+    case "user_context.attributes": return "user.attributes"  // UserContextManager, scoped "user"
+    case "sdk_config": return "sdk_config.test-api-key"  // SdkConfigStore, scoped "sdk_config", keyed by the API key
+    default: return nil
+    }
 }
 
 /// A reels campaign with a floating entry is a floater too: its window reads the device box from the app's window, which on a
@@ -158,7 +278,7 @@ let yamlCoreHandlers: [String: YamlHandler] = [
     }
 }
 
-@MainActor private func fireTrigger(_ world: YamlWorld, _ args: [String: Any]) throws {
+@MainActor func fireTrigger(_ world: YamlWorld, _ args: [String: Any]) throws {
     let key = args["campaignKey"] as? String ?? ""
     let cepId: String = {
         if let id = args["cepCampaignId"] as? String { return id }

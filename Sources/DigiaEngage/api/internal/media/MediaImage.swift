@@ -44,10 +44,15 @@ struct MediaImage: View {
     ]
 
     /// `loadContext` for `target`. A local file (a cached splash) is read from where it is and
-    /// kept in memory only: a copy in the owned disk cache would count against its cap twice.
+    /// kept in memory only: a copy in the owned disk cache would count against its cap twice. Both
+    /// options are needed: the library stores the downloaded original under its own option
+    /// (`originalStoreCacheType`, disk by default), apart from the decoded picture's (`storeCacheType`).
     static func loadContext(for target: URL) -> [SDWebImageContextOption: Any] {
         guard target.isFileURL else { return loadContext }
-        return loadContext.merging([.storeCacheType: SDImageCacheType.memory.rawValue]) { _, new in new }
+        return loadContext.merging([
+            .storeCacheType: SDImageCacheType.memory.rawValue,
+            .originalStoreCacheType: SDImageCacheType.memory.rawValue,
+        ]) { _, new in new }
     }
 
     let url: String

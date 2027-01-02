@@ -1,5 +1,5 @@
 import AVFoundation
-import DigiaVideoEngine
+@testable import DigiaVideoEngine
 import Foundation
 import UIKit
 @testable import DigiaEngage
@@ -14,6 +14,11 @@ let yamlReelsHandlers: [String: YamlHandler] = [
     "assertReelsPreview": assertReelsPreview,
     "wrapReelVideo": wrapReelVideo,
     "setReelsAudioInterruption": setReelsAudioInterruption,
+    "setOtherAppAudio": setOtherAppAudio,
+    "setOwnAudioListedEarly": setOwnAudioListedEarly,
+    "setReelsVolumeLevel": setReelsVolumeLevel,
+    "scrollToReelsExposure": scrollToReelsExposure,
+    "activateReelsControl": activateReelsControl,
     "dragSeekBar": dragSeekBar,
     "assertVideoRequests": assertVideoRequests,
     "assertImpressions": assertImpressions,
@@ -36,12 +41,50 @@ final class YamlLinkNetwork: SlowNetworkSource, @unchecked Sendable {
 /// other test (their slots keep the process's own network source).
 nonisolated(unsafe) var yamlReelsLinkOverride: (any SlowNetworkSource)?
 
+/// The hardware volume keys of the reels tests (`setReelsVolumeLevel`): the player's own observation boundary (`VolumeObserving`),
+/// driven by the test. The system's observation stays beside it, so a step that sets no level leaves a reels test as it was.
+@MainActor
+final class YamlVolumeSeam: VolumeObserving {
+    private final class Watch {
+        let system: AnyObject
+        let onChange: @MainActor (Float, Float) -> Void
+        init(system: AnyObject, onChange: @escaping @MainActor (Float, Float) -> Void) {
+            self.system = system
+            self.onChange = onChange
+        }
+    }
+
+    private let watches = NSHashTable<Watch>.weakObjects()
+    private var level: Int?
+
+    func observe(_ onChange: @escaping @MainActor (Float, Float) -> Void) -> AnyObject {
+        let watch = Watch(system: SystemVolumeObserver().observe(onChange), onChange: onChange)
+        watches.add(watch)
+        return watch
+    }
+
+    /// The first level only sets where the volume stands; a later, different one is a change the watchers hear.
+    func set(level new: Int) {
+        let old = level
+        level = new
+        guard let old, old != new else { return }
+        for watch in watches.allObjects { watch.onChange(Float(old) / 10, Float(new) / 10) }
+    }
+}
+
+/// The volume seam the plain host's slots are given: nil for every test outside `reels/`.
+nonisolated(unsafe) var yamlReelsVolumeOverride: YamlVolumeSeam?
+
 /// What the reels driver remembers between the steps of one test file.
 @MainActor
 final class YamlReelsDriver {
     static let shared = YamlReelsDriver()
 
     let link = YamlLinkNetwork()
+    var volume = YamlVolumeSeam()
+    /// The phone's audio facts the engine asks about (`setOtherAppAudio`, `setOwnAudioListedEarly`).
+    var otherAppAudio = false
+    var ownAudioListedEarly = false
     /// The pager page the last `assertReelsPlayer` step saw, so a step that sees another one lets the visit's effects land.
     var seenPage: Int?
     /// Where the host's scroll was when the last `assertHostScroll` step passed.
@@ -58,11 +101,17 @@ final class YamlReelsDriver {
         hostOffset = nil
         animationsBeforeWrap = nil
         layerSpeedBeforeWrap = nil
-        yamlReelsLinkOverride = yamlDir.lastPathComponent == "reels" ? link : nil
+        otherAppAudio = false
+        ownAudioListedEarly = false
+        volume = YamlVolumeSeam()
+        let reels = yamlDir.lastPathComponent == "reels"
+        yamlReelsLinkOverride = reels ? link : nil
+        yamlReelsVolumeOverride = reels ? volume : nil
     }
 
     func end() {
         yamlReelsLinkOverride = nil
+        yamlReelsVolumeOverride = nil
         seenPage = nil
         hostOffset = nil
     }
@@ -473,6 +522,119 @@ private func matchesWanted(_ got: Any, _ want: Any?) -> Bool {
     }
     NotificationCenter.default.post(name: AVAudioSession.interruptionNotification, object: nil, userInfo: info)
     await world.settle()
+}
+
+// MARK: - The phone's audio, volume and accessibility
+
+/// What the engine's question "does another app play?" answers for the pool of this launch: the test's `setOtherAppAudio`, and with
+/// `setOwnAudioListedEarly` a paused video's own audio, listed as soon as it plays again. Put on the pool's sound session by the
+/// two commands only; the pool is made again at every launch, so it never outlives the launch it was set on.
+@MainActor private func installAudioFacts() {
+    MediaServices.current.videoPool.soundSession.operations.isOtherAudioPlaying = {
+        let driver = YamlReelsDriver.shared
+        if driver.otherAppAudio { return true }
+        return driver.ownAudioListedEarly && YamlFakePlayer.live.allObjects.contains { $0.playStarts > 1 && $0.playsAudibly }
+    }
+}
+
+@MainActor private func setOtherAppAudio(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    guard let playing = args["playing"] as? Bool else { throw world.reelsFail("setOtherAppAudio needs a playing flag") }
+    YamlReelsDriver.shared.otherAppAudio = playing
+    installAudioFacts()
+}
+
+@MainActor private func setOwnAudioListedEarly(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    guard let on = args["on"] as? Bool else { throw world.reelsFail("setOwnAudioListedEarly needs an on flag") }
+    YamlReelsDriver.shared.ownAudioListedEarly = on
+    installAudioFacts()
+}
+
+/// A simulated music volume, 0 to 10. The first call sets where it stands, later ones are the hardware keys: the player's
+/// observation boundary hears the change (old and new as the 0 to 1 `outputVolume`).
+@MainActor private func setReelsVolumeLevel(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    guard let level = args["level"] as? Int, (0 ... 10).contains(level) else {
+        throw world.reelsFail("music volume level must be between 0 and 10", expected: "0 to 10", actual: "\(args["level"] as Any)")
+    }
+    guard let seam = yamlReelsVolumeOverride else {
+        throw world.reelsFail("setReelsVolumeLevel is for the reels tests", expected: "a test in a reels folder", actual: world.testStem)
+    }
+    seam.set(level: level)
+}
+
+/// Scrolls the host so that `percent` of the below-fold slot's height shows, counted from its top, and waits for the slot to stand
+/// there within one point.
+@MainActor private func scrollToReelsExposure(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    let key = args["key"] as? String ?? ""
+    let percent = args["percent"] as? Int ?? -1
+    guard world.mounts.belowFold.contains(YamlHostMounts.Item(kind: "slot", key: key)) else {
+        throw world.reelsFail("no below-fold slot \"\(key)\" is mounted", expected: "mountSlotBelowFold: \(key) before this step")
+    }
+    guard (0 ... 100).contains(percent) else {
+        throw world.reelsFail("slot exposure must be between 0 and 100 percent", expected: "0 to 100", actual: "\(percent)")
+    }
+    var slot = CGRect.null
+    try await world.reelsPoll {
+        guard let frame = slotFrame(world, key) else {
+            return world.reelsFail("slot \"\(key)\" has no place on screen yet", expected: "a slot with a size", actual: "none")
+        }
+        slot = frame
+        return nil
+    }
+    guard let host = hostScroll(world), let window = world.window else {
+        throw world.reelsFail("no vertically scrolling host for slot \"\(key)\"", expected: "a scrollable host", actual: "none")
+    }
+    let viewport = host.convert(host.bounds, to: window)
+    let exposed = slot.height * CGFloat(percent) / 100
+    let end = host.contentSize.height - host.bounds.height + host.adjustedContentInset.bottom
+    let target = min(max(host.contentOffset.y + slot.minY + exposed - viewport.maxY, -host.adjustedContentInset.top), end)
+    host.setContentOffset(CGPoint(x: host.contentOffset.x, y: target), animated: false)
+    // Exposure is polled, not pushed (as `scrollSlotIntoView` lets it): the slot's new place is judged before the next step reads playback.
+    await world.settle()
+    ExposureMonitor.shared.check()
+    ComponentTestHost.drainRunLoop(for: 0.22)
+    await world.settle()
+    try await world.reelsPoll {
+        guard let frame = slotFrame(world, key) else {
+            return world.reelsFail("slot \"\(key)\" left the screen", expected: "\(exposed) pt exposed", actual: "no frame")
+        }
+        let shown = max(0, min(frame.maxY, viewport.maxY) - max(frame.minY, viewport.minY))
+        return abs(shown - exposed) <= 1
+            ? nil
+            : world.reelsFail(
+                "slot \"\(key)\" exposure differs from the requested position", expected: "\(exposed) pt (\(percent) %)",
+                actual: "\(shown) pt")
+    }
+}
+
+/// Activates the full-screen player's accessibility element with exactly `label`, as a screen reader's double tap does: its default
+/// action, with no coordinate tap. The page on screen is searched first (its own pause and play controls), then the rest of the layer
+/// (the chrome's controls): the layer-wide walk can reach a copy of the page's control that is not wired to the page.
+@MainActor private func activateReelsControl(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    let label = args["label"] as? String ?? ""
+    var found: [NSObject] = []
+    try await world.reelsPoll(timeout: 4) {
+        guard let showing = SDKInstance.shared.reelsSurface.player, let layer = presentedStoryViewer(world) else {
+            return world.reelsFail("no full-screen reels player is open", expected: "an open reels player", actual: "closed")
+        }
+        var page: UIView?
+        if let pager = fullScreenPager(world), case let .at(index) = pageOf(pager, count: showing.config.reels.count) {
+            page = cell(pager, page: index)
+        }
+        let matches: (NSObject) -> Bool = { $0.accessibilityLabel == label }
+        found = (page.map { YamlWorld.findAll(in: $0, where: matches) } ?? []) + YamlWorld.findAll(in: layer.view, where: matches)
+        return found.isEmpty
+            ? world.reelsFail("the player has no control labelled \"\(label)\"", expected: "an element labelled \"\(label)\"", actual: "none")
+            : nil
+    }
+    // The page and its visible Play button can offer the same action: the first one that takes the activation is the one used.
+    guard found.contains(where: { $0.accessibilityActivate() }) else {
+        throw world.reelsFail("the control labelled \"\(label)\" did not take the activation", expected: "its default action to run", actual: "not handled")
+    }
 }
 
 // MARK: - assertReelsPlayer

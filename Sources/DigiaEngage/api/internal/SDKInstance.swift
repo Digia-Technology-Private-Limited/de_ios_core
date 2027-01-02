@@ -171,9 +171,12 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     /// Owns the analytics database file for the life of the process. Lives
     /// here rather than in ``SDKServices`` so a retried `initialize()` reuses
     /// it: a second queue on the same file would interleave with the first.
-    private let analyticsQueue: any AnalyticsQueueProtocol
+    private var analyticsQueue: any AnalyticsQueueProtocol
     /// Host-app events' own durable queue, kept for the same reason.
-    private let appEventQueue: any AnalyticsQueueProtocol
+    private var appEventQueue: any AnalyticsQueueProtocol
+    /// What built the two queues above, kept for `restartStorageForTesting`.
+    private let makeAnalyticsQueue: (_ legacyStorage: LocalStorage) -> any AnalyticsQueueProtocol
+    private let makeAppEventQueue: () -> any AnalyticsQueueProtocol
     /// One per services graph: its analytics service stops it on teardown.
     private let makeNetworkMonitor: () -> any NetworkMonitor
     /// The capture toggles `SDKInstance` itself persists.
@@ -402,10 +405,10 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         legacyDefaults: UserDefaults,
         makeNetworkClient: (CurrentSessionRef) -> any NetworkClient,
         clock: @escaping () -> Int64 = SessionManager.systemClock,
-        makeAnalyticsQueue: (_ legacyStorage: LocalStorage) -> any AnalyticsQueueProtocol = { _ in
+        makeAnalyticsQueue: @escaping (_ legacyStorage: LocalStorage) -> any AnalyticsQueueProtocol = { _ in
             MemoryAnalyticsQueue()
         },
-        makeAppEventQueue: () -> any AnalyticsQueueProtocol = {
+        makeAppEventQueue: @escaping () -> any AnalyticsQueueProtocol = {
             MemoryAnalyticsQueue(limit: appEventQueueMaxEvents)
         },
         makeNetworkMonitor: @escaping () -> any NetworkMonitor = { AlwaysOnlineNetworkMonitor() },
@@ -416,6 +419,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         self.defaults = defaults
         self.legacyDefaults = legacyDefaults
         self.clock = clock
+        self.makeAnalyticsQueue = makeAnalyticsQueue
+        self.makeAppEventQueue = makeAppEventQueue
         LocalStorageMigrator.migrateIfNeeded(targetDefaults: defaults, standardDefaults: legacyDefaults)
         let defaultStorage = UserDefaultsLocalStorage(defaults: defaults)
         // After the migrator, which moves the legacy queue into this suite.
@@ -2851,6 +2856,19 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         clearLiveTestState()
         pendingUser = nil
         pendingClearUserId = false
+    }
+
+    /// Test-only (YAML driver): what a new process reads from storage at start, as `init` does. Closes the
+    /// analytics queues, runs [whileClosed] (the driver may change their files then), runs the migrator, opens new
+    /// queues and re-reads the debug bubble flag. Call after `resetForTesting`, before `initialize`.
+    func restartStorageForTesting(whileClosed: () -> Void = {}) async {
+        await (analyticsQueue as? SQLiteAnalyticsQueue)?.close()
+        await (appEventQueue as? SQLiteAnalyticsQueue)?.close()
+        whileClosed()
+        LocalStorageMigrator.migrateIfNeeded(targetDefaults: defaults, standardDefaults: legacyDefaults)
+        analyticsQueue = makeAnalyticsQueue(UserDefaultsLocalStorage(defaults: defaults).scoped("analytics"))
+        appEventQueue = makeAppEventQueue()
+        debugOverlayController.reloadForTesting()
     }
 
 }

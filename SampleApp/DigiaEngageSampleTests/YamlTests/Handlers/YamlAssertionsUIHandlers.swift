@@ -88,12 +88,16 @@ extension YamlWorld {
     func isDisplaying(campaign key: String) -> Bool {
         // A delivery counts while it is displaying and not yet settled: a
         // dropped delivery never displays, even though its presentation exists.
-        if cep.deliveries.contains(where: {
+        let sdk = SDKInstance.shared
+        // An inline campaign whose slot the app removed keeps its delivery (in38) but draws nothing.
+        let inUnmountedSlot = sdk.inlineController.slotOccupants.contains {
+            $0.payload.campaignKey == key && !mounts.slotMounted($0.slot)
+        }
+        if !inUnmountedSlot, cep.deliveries.contains(where: {
             $0.trigger.campaignKey == key && $0.presentation.state == .displaying && $0.presentation.outcome.settledValue == nil
         }) {
             return true
         }
-        let sdk = SDKInstance.shared
         if sdk.controller.activeNudge?.payload.campaignKey == key { return true }
         // A PiP whose media could not be had is dropped and the orchestrator
         // lets it go, so presence here is the shown/not-shown distinction.

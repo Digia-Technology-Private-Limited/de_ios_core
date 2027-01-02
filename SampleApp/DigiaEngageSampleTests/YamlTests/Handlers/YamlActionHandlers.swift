@@ -11,7 +11,83 @@ let yamlActionHandlers: [String: YamlHandler] = [
     "assertCustomKV": assertCustomKV,
     "assertShare": assertShare,
     "assertReview": assertReview,
+    "setActionHandler": setActionHandler,
+    "assertHostHandled": assertHostHandled,
 ]
+
+private struct YamlHostHandlerThrew: Error {}
+
+/// Swaps a host action handler while the SDK runs: `record` (what launch gives the host), `throws` or `clear` (no
+/// handler: the SDK's own fallback runs). Launch installs the recording deep-link and open-URL handlers because the
+/// file uses this command (`YamlWorld.recordsHostHandlers`); the next launch installs them again.
+@MainActor private func setActionHandler(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    let kind = args["kind"] as? String ?? ""
+    let handler = args["handler"] as? String ?? ""
+    guard ["record", "throws", "clear"].contains(handler) else {
+        throw YamlTestFailure(
+            "setActionHandler: unknown handler \"\(handler)\"", expected: "record, throws or clear",
+            line: world.step.line)
+    }
+    switch kind {
+    case "customKV":
+        switch handler {
+        case "record":
+            Digia.setCustomKVHandler { [weak world] payload in
+                world?.customKVReceived.append(payload.mapValues { $0 as Any })
+            }
+        case "throws": Digia.setCustomKVHandler { _ in throw YamlHostHandlerThrew() }
+        default: Digia.setCustomKVHandler(nil)
+        }
+    case "deepLink", "openURL":
+        let record: (@MainActor @Sendable (String) throws -> Void)? = switch handler {
+        case "record": { [weak world] link in world?.recordHostLink(kind, link) }
+        case "throws": { _ in throw YamlHostHandlerThrew() }
+        default: nil
+        }
+        if kind == "deepLink" { Digia.setDeepLinkHandler(record) } else { Digia.setOpenURLHandler(record) }
+    default:
+        throw YamlTestFailure(
+            "setActionHandler: unknown kind \"\(kind)\"", expected: "deepLink, openURL or customKV",
+            line: world.step.line)
+    }
+}
+
+/// What the host handler of `kind` received since the latest launchApp, in order: link strings for deepLink and
+/// openURL, `{ key, value }` maps for customKV. A Swift payload is a dictionary with no order, so each payload's pairs
+/// come in key order; payloads keep the order they arrived in.
+@MainActor private func assertHostHandled(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    let kind = args["kind"] as? String ?? ""
+    guard args["contains"] != nil || args["exactly"] != nil else {
+        throw YamlTestFailure("assertHostHandled checks nothing", expected: "contains or exactly", line: world.step.line)
+    }
+    await world.settle()
+    let got: [Any]
+    switch kind {
+    case "customKV":
+        got = world.customKVReceived.dropFirst(world.customKVLaunchMark).flatMap { payload -> [[String: Any]] in
+            payload.sorted { $0.key < $1.key }.map { ["key": $0.key, "value": $0.value] }
+        }
+    case "deepLink", "openURL":
+        got = world.hostLinks[kind] ?? []
+    default:
+        throw YamlTestFailure(
+            "assertHostHandled: unknown kind \"\(kind)\"", expected: "deepLink, openURL or customKV",
+            line: world.step.line)
+    }
+    var problems: [String] = []
+    for want in args["contains"] as? [Any] ?? [] where !got.contains(where: { YamlMatch.matches($0, want) }) {
+        problems.append("contains: nothing matches \(YamlMatch.json(want))")
+    }
+    if let want = args["exactly"] as? [Any] {
+        let same = want.count == got.count && zip(want, got).allSatisfy { YamlMatch.matches($1, $0) }
+        if !same { problems.append("exactly: expected \(YamlMatch.json(want))") }
+    }
+    if problems.isEmpty { return }
+    throw YamlTestFailure(problems.joined(separator: "\n           "),
+                          expected: "what the \(kind) host handler received to match",
+                          actual: "\(got.count) received: \(YamlMatch.json(got))", line: world.step.line)
+}
 
 /// The system pasteboard holds the authored text.
 @MainActor private func assertClipboard(_ world: YamlWorld, _ args: [String: Any]) async throws {

@@ -15,7 +15,7 @@ enum GameSettle {
 /// The one open path for every game: direct, entry and rewards games.
 ///
 /// It owns, in this order, for every open: the busy check, the rewards-only
-/// SDK recheck, the skin cache-or-download, the user id check, the single
+/// SDK recheck, the bundle URL check, the skin cache-or-download, the user id check, the single
 /// `GameOpenRequest` build, and the policy-wired handoff to
 /// `GamePresenter.open`. Mirrors Android's `GameSurface`.
 @MainActor
@@ -89,7 +89,20 @@ final class GameSurface {
                 timing: timing)
             return
         }
-        // 3. Skin cache hit opens at once, else download-then-show.
+        // 3. An unusable `bundleUrl` (not https, nor http from the API base
+        // origin) is refused before the cache or the network is touched, as
+        // `bundle_load_failed`, like Android's `GameLauncher.open`. The skin runs
+        // in a web view wired to the SDK bridge, so it must come from a
+        // trusted origin.
+        guard let bundle = URL(string: config.bundleUrl), GameUrlPolicy.allowsBundle(bundle) else {
+            log.w("Game not opened — bundleUrl is not usable", campaign: campaignKey)
+            timing.stage = GameOpenTiming.stageLoad
+            fail(
+                settle: settle, campaign: campaign, config: config,
+                reason: GameFailureReason.bundleLoadFailed.wireValue, chanceId: chanceId, timing: timing)
+            return
+        }
+        // Skin cache hit opens at once, else download-then-show.
         if let file = sdk.gamification.skinFileCache.cachedFile(
             skinId: config.skinId, version: config.skinVersion)
         {

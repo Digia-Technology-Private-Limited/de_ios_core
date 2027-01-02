@@ -91,6 +91,7 @@ final class URLSessionNetworkClient: NetworkClient, @unchecked Sendable {
     /// Android aborting mid-stream. The caller enforces the cap (a body of
     /// `maxBytes + 1` means over); transport errors propagate unchanged.
     func executeCapped(request: NetworkRequest, maxBytes: Int) async throws -> NetworkResponse {
+        if let override = overrideForTesting { return try await override.executeCapped(request: request, maxBytes: maxBytes) }
         let urlRequest = makeURLRequest(request)
 
         let (bytes, response): (URLSession.AsyncBytes, URLResponse)

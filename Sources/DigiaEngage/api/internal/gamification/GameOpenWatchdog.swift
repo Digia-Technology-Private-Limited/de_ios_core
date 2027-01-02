@@ -179,13 +179,13 @@ final class GameOpenWatchdog {
         let seconds = phaseRemaining
             ?? (committed ? GameBridge.readyTimeoutSeconds : GameBridge.loadTimeoutSeconds)
         phaseRemaining = seconds
-        phaseArmedAt = MonotonicClock.nowSeconds()
+        phaseArmedAt = GameTimerSleep.nowSeconds()
         lastPhaseReason = committed ? .readyTimeout : .loadTimeout
         let reason = lastPhaseReason
         let generation = bridge.beginLoading()
         phaseTask?.cancel()
         phaseTask = Task { @MainActor [weak self, weak bridge] in
-            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            await GameTimerSleep.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
             guard !Task.isCancelled else { return }
             guard let self, let bridge else { return }
             self.phaseTask = nil
@@ -200,7 +200,7 @@ final class GameOpenWatchdog {
     /// Charges the running timer's foreground time to the phase budget.
     private func spendPhaseBudget() {
         guard let armedAt = phaseArmedAt, let remaining = phaseRemaining else { return }
-        phaseRemaining = max(0, remaining - (MonotonicClock.nowSeconds() - armedAt))
+        phaseRemaining = max(0, remaining - (GameTimerSleep.nowSeconds() - armedAt))
         phaseArmedAt = nil
     }
 
@@ -213,5 +213,28 @@ final class GameOpenWatchdog {
         phaseTask = nil
         phaseRemaining = nil
         phaseArmedAt = nil
+    }
+}
+
+/// Test seam: the game's load/ready phase timer, skin `http` watchdog and device-facts poll wait through
+/// `forTesting` when it is set (the YAML driver's fake clock, so `advanceTime` fires them). Nil in production,
+/// where each waits on `Task.sleep` as before.
+enum GameTimerSleep {
+    nonisolated(unsafe) static var forTesting: ((UInt64) async throws -> Void)?
+    /// Test seam: the fake clock's reading, so the phase budget is charged in the same time the timer waits on.
+    /// Nil in production, where `nowSeconds` reads `MonotonicClock`.
+    nonisolated(unsafe) static var nowForTesting: (@MainActor () -> TimeInterval)?
+
+    @MainActor
+    static func nowSeconds() -> TimeInterval {
+        nowForTesting?() ?? MonotonicClock.nowSeconds()
+    }
+
+    static func sleep(nanoseconds: UInt64) async {
+        if let sleep = forTesting {
+            try? await sleep(nanoseconds)
+        } else {
+            try? await Task.sleep(nanoseconds: nanoseconds)
+        }
     }
 }

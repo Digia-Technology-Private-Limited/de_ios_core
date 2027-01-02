@@ -127,14 +127,12 @@ enum GamePrewarmer {
         hiddenSince = nil
         game.preload(held: true)
         log.d("prewarm game started source=\(source) campaign=\(request.campaignKey)")
-        let warmedAt = Date()
-        DispatchQueue.main.asyncAfter(deadline: .now() + GamePrewarmPolicy.idleSeconds + 0.1) {
-            Task { @MainActor in
-                guard warm === game,
-                      GamePrewarmPolicy.isIdle(warmedAt: warmedAt, now: Date())
-                else { return }
-                discard(reason: "idle")
-            }
+        let warmedAt = now()
+        after(GamePrewarmPolicy.idleSeconds + 0.1) {
+            guard warm === game,
+                  GamePrewarmPolicy.isIdle(warmedAt: warmedAt, now: now())
+            else { return }
+            discard(reason: "idle")
         }
     }
 
@@ -178,14 +176,32 @@ enum GamePrewarmer {
             return
         }
         guard hiddenSince == nil else { return }
-        hiddenSince = Date()
-        DispatchQueue.main.asyncAfter(deadline: .now() + GamePrewarmPolicy.offscreenGraceSeconds + 0.1) {
-            Task { @MainActor in
-                guard warm === game,
-                      GamePrewarmPolicy.shouldDiscardOffscreen(hiddenSince: hiddenSince, now: Date())
-                else { return }
-                discard(reason: "offscreen")
+        hiddenSince = now()
+        after(GamePrewarmPolicy.offscreenGraceSeconds + 0.1) {
+            guard warm === game,
+                  GamePrewarmPolicy.shouldDiscardOffscreen(hiddenSince: hiddenSince, now: now())
+            else { return }
+            discard(reason: "offscreen")
+        }
+    }
+
+    /// Test seams: when set, the discard timers wait on and read the test's clock. Nil in production.
+    static var sleepForTesting: ((UInt64) async throws -> Void)?
+    static var nowForTesting: (() -> Date)?
+
+    private static func now() -> Date { nowForTesting?() ?? Date() }
+
+    /// Runs [body] on the main actor [seconds] from now.
+    private static func after(_ seconds: TimeInterval, _ body: @escaping @MainActor () -> Void) {
+        guard let sleep = sleepForTesting else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
+                Task { @MainActor in body() }
             }
+            return
+        }
+        Task { @MainActor in
+            guard (try? await sleep(UInt64(seconds * 1_000_000_000))) != nil else { return }
+            body()
         }
     }
 

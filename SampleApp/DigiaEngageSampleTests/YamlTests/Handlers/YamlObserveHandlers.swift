@@ -4,8 +4,16 @@ import Foundation
 /// What the SDK sent and decided: analytics events, calls on the CEP plugin
 /// and structured diagnostic records. Mirrors `handlers/observe.dart`.
 let yamlObserveHandlers: [String: YamlHandler] = [
-    "assertEvents": { try await check($0, "events", events($0), $1) },
-    "assertCep": { try await check($0, "CEP calls", cepCalls($0), $1) },
+    "assertEvents": { world, args in
+        let all = await events(world)
+        try await check(world, "events", all, args)
+        try countCheck(world, "events", all, args)
+    },
+    "assertCep": { world, args in
+        var rest = args
+        let plugin = rest.removeValue(forKey: "plugin") as? String
+        try await check(world, "CEP calls", cepCalls(world, try cepPlugin(world, plugin)), rest)
+    },
     "assertLog": assertLog,
     "assertAppEvents": { try await check($0, "app events", appEvents($0), $1) },
     "assertHealth": { try await check($0, "health rows", healthRows($0), $1) },
@@ -15,14 +23,15 @@ let yamlObserveHandlers: [String: YamlHandler] = [
 
 /// The links the SDK opened since the first launchApp, in order: what went
 /// through the action platform the driver records (CTA links, survey
-/// redirects). Mirrors `assertOpenedLinks` in the Flutter driver.
+/// redirects) and what the host's recording deep-link and open-URL handlers
+/// took. Mirrors `assertOpenedLinks` in the Flutter driver.
 @MainActor private func assertOpenedLinks(_ world: YamlWorld, _ args: [String: Any]) async throws {
     if args.isEmpty {
         throw YamlTestFailure("assertOpenedLinks checks nothing",
                               expected: "contains, notContains or exactly", line: world.step.line)
     }
     await world.settle()
-    let opened = world.platform.opened
+    let opened = world.openedLinks
     var problems: [String] = []
     for want in args["contains"] as? [Any] ?? [] where !opened.contains("\(want)") {
         problems.append("contains: \(want) not opened")
@@ -79,19 +88,24 @@ let yamlObserveHandlers: [String: YamlHandler] = [
 @MainActor private func assertLog(_ world: YamlWorld, _ args: [String: Any]) async throws {
     let records = logRecords(world)
     try await check(world, "log records", records, args)
+    try countCheck(world, "records", records, args)
+}
+
+/// `count: { match, equals }`: exactly `equals` of [items] match `match`. Shared by assertLog and assertEvents.
+@MainActor private func countCheck(_ world: YamlWorld, _ what: String, _ items: [[String: Any]], _ args: [String: Any]) throws {
     guard let count = args["count"] as? [String: Any] else { return }
     guard let want = count["equals"] as? Int, let match = count["match"] as? [String: Any] else {
         throw YamlTestFailure(
-            "assertLog count needs match and equals",
+            "count needs match and equals",
             expected: "count: { match: {...}, equals: 1 }",
             line: world.step.line)
     }
-    let got = records.filter { YamlMatch.matches($0, match) }.count
+    let got = items.filter { YamlMatch.matches($0, match) }.count
     if got != want {
         throw YamlTestFailure(
-            "count: \(YamlMatch.json(match)) matched \(got) records",
+            "count: \(YamlMatch.json(match)) matched \(got) \(what)",
             expected: "\(want)",
-            actual: "\(got) of \(records.count) records:\n\(numbered(records))",
+            actual: "\(got) of \(items.count) \(what):\n\(numbered(items))",
             line: world.step.line)
     }
 }
@@ -239,9 +253,24 @@ private func verdict(_ window: [TimelineRecord], _ key: String) -> (verdict: Str
 /// `{ call: trigger, campaignKey, cepCampaignId, accepted, state, outcome,
 /// reason }` for every delivery (`outcome`/`reason` once it settled), plus
 /// `{ call: setup|teardown|onScreenChanged|trackEvent, ... }` in call order.
-@MainActor private func cepCalls(_ world: YamlWorld) -> [[String: Any]] {
-    world.cep.calls + world.cep.deliveries.map {
-        trigger($0.trigger, $0.presentation, signals: world.cep.signals[ObjectIdentifier($0.presentation)] ?? [])
+/// The fake plugin `assertCep plugin` names: `first` (or none) is the one launchApp attached.
+@MainActor private func cepPlugin(_ world: YamlWorld, _ id: String?) throws -> YamlRecordingCep {
+    guard let id, id != "first" else { return world.cep }
+    guard let plugin = world.extraCeps[id] else {
+        throw YamlTestFailure(
+            "no CEP plugin \"\(id)\"", expected: "first, or a registerCep id: \(world.extraCeps.keys.sorted())",
+            line: world.step.line)
+    }
+    return plugin
+}
+
+/// The plugin's calls and one `{ call: trigger, ... }` per delivery, in the order they happened.
+@MainActor private func cepCalls(_ world: YamlWorld, _ cep: YamlRecordingCep) -> [[String: Any]] {
+    cep.order.map { index in
+        if index >= 0 { return cep.calls[index] }
+        let delivery = cep.deliveries[-1 - index]
+        return trigger(delivery.trigger, delivery.presentation,
+                       signals: cep.signals[ObjectIdentifier(delivery.presentation)] ?? [])
     }
 }
 
@@ -296,6 +325,13 @@ private func record(_ record: TimelineRecord) -> [String: Any] {
     out["severity"] = "\(record.severity)"
     out["extras"] = record.extras
     return out
+}
+
+/// The list checks below, for other handler files (`assertSkin`, `assertRewardsPage received`).
+@MainActor func checkYamlList(
+    _ world: YamlWorld, _ what: String, _ actual: [[String: Any]], _ args: [String: Any]
+) async throws {
+    try await check(world, what, actual, args)
 }
 
 /// `contains`, `notContains`, `inOrder` (a subsequence) and `exactly`, over
