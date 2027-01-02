@@ -440,4 +440,68 @@ struct PresentationCoordinatorTests {
         #expect(controller.presentation.outcome.settledValue
             == .dropped(reason: .anchorNotRegistered, detail: "no anchor"))
     }
+
+    // MARK: - Plugin detach (G6)
+
+    /// G4 and G6 together: the plugin's experience leaves the screen first, and only then does
+    /// its outcome resolve. The surface is told why it is going, so a nudge can report the same
+    /// reason to Digia that the CEP gets.
+    @Test("detach takes a shown presentation off the screen before it settles dismissed")
+    func detachTearsDownBeforeSettling() {
+        var coordinator: PresentationCoordinator!
+        var settledAtTeardown: Bool?
+        var reasonAtTeardown: DismissReason?
+        var cancelled: [String] = []
+        coordinator = makeCoordinator(onCancelSurface: { payload in
+            cancelled.append(payload.cepCampaignId)
+            settledAtTeardown = coordinator.ownerOf(payload)?.isSettled
+            reasonAtTeardown = coordinator.endReason(of: payload)
+            // The surface closes the way a cancelled nudge does, and reports what it was told.
+            coordinator.handle(
+                .dismissed(reason: reasonAtTeardown ?? .cancelled), payload: payload)
+        })
+        let controller = coordinator.open(payload("a"), owner: "clevertap")
+        coordinator.accept(controller, kind: .modal)
+        coordinator.handle(.impressed, payload: controller.trigger)
+
+        coordinator.detach(owner: "clevertap")
+
+        #expect(cancelled == ["a"])
+        #expect(settledAtTeardown == false)
+        #expect(reasonAtTeardown == .pluginDetached)
+        #expect(controller.presentation.outcome.settledValue
+            == .dismissed(reason: .pluginDetached, completed: false))
+    }
+
+    /// A presentation that never displayed is a drop, whatever the teardown says it ended as.
+    @Test("detach drops a presentation that never displayed even if its teardown reports a dismissal")
+    func detachDropsAnUndisplayedPresentation() {
+        var coordinator: PresentationCoordinator!
+        coordinator = makeCoordinator(onCancelSurface: { payload in
+            coordinator.handle(.dismissed(reason: .cancelled), payload: payload)
+        })
+        let controller = coordinator.open(payload("a"), owner: "clevertap")
+        coordinator.accept(controller, kind: .modal)
+
+        coordinator.detach(owner: "clevertap")
+
+        #expect(controller.presentation.outcome.settledValue
+            == .dropped(reason: .pluginDetached, detail: nil))
+    }
+
+    @Test("detach leaves another owner's presentation alone")
+    func detachLeavesOtherOwnersAlone() {
+        var cancelled: [String] = []
+        let coordinator = makeCoordinator(onCancelSurface: { cancelled.append($0.cepCampaignId) })
+        let mine = coordinator.open(payload("mine"), owner: "clevertap")
+        let other = coordinator.open(payload("other"), owner: "digia")
+        coordinator.accept(mine, kind: .modal)
+        coordinator.accept(other, kind: .modal)
+
+        coordinator.detach(owner: "clevertap")
+
+        #expect(cancelled == ["mine"])
+        #expect(mine.isSettled)
+        #expect(!other.isSettled)
+    }
 }

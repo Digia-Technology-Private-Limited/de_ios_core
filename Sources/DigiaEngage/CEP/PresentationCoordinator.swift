@@ -46,7 +46,7 @@ final class PresentationCoordinator {
     /// production needs it UUID-grade.
     ///
     /// `onCancelSurface` runs the SDK's ordered teardown for a campaign the
-    /// plugin cancelled or a watchdog gave up on — it must take that delivery
+    /// plugin cancelled, a watchdog gave up on, or whose plugin is detaching — it must take that delivery
     /// (the stamped payload) off the screen. The controller settles first
     /// whatever it does, so a teardown can never be the thing that wedges a CEP
     /// slot.
@@ -353,6 +353,12 @@ final class PresentationCoordinator {
             controller.markDisplaying()
             controller.emitClicked(elementId: elementID)
         case .dismissed(let reason, let completed):
+            // The SDK decided how this ends before it tore the surface down; the
+            // surface's own account of the ending does not outrank it.
+            if let decided = entry.terminalOverride {
+                controller.settle(decided)
+                return
+            }
             if controller.state != .displaying, reason != .superseded {
                 controller.noteDropDetail("cancel_cause", reason.value)
             }
@@ -387,17 +393,38 @@ final class PresentationCoordinator {
         entry.controller.settle(.dropped(reason: reason, detail: detail))
     }
 
-    /// G6 — settles every presentation `owner` holds. Runs *before* the plugin's
+    /// G6 — ends every presentation `owner` holds. Runs *before* the plugin's
     /// `detach()`, so the plugin's outcome handlers still fire and release its
     /// slot while its bridge is alive.
+    ///
+    /// Each one is taken off the screen first, through the same teardown a
+    /// plugin's own cancel runs, and settles after it. The verdict is recorded
+    /// before that teardown: a surface reports its own ending, and without it the
+    /// outcome would be whatever the surface called it. A nudge on screen reads
+    /// it through ``endReason(of:)`` and tells Digia `plugin_detached` too.
     func detach(owner: String) {
-        for controller in live.values.filter({ $0.owner == owner }).map(\.controller) {
-            controller.settle(
+        for entry in live.values.filter({ $0.owner == owner }) {
+            let controller = entry.controller
+            let verdict: PresentationOutcome =
                 controller.state == .displaying
-                    ? .dismissed(reason: .pluginDetached, completed: false)
-                    : .dropped(reason: .pluginDetached, detail: nil)
-            )
+                ? .dismissed(reason: .pluginDetached, completed: false)
+                : .dropped(reason: .pluginDetached, detail: nil)
+            entry.terminalOverride = verdict
+            onCancelSurface(controller.trigger)
+            // Backstop, for a teardown that never reached this presentation.
+            controller.settle(verdict)
         }
+    }
+
+    /// Why the SDK itself is ending the presentation owning `payload`, when it has
+    /// decided to and the surface is about to report the ending: the reason of a
+    /// `dismissed` verdict recorded ahead of the teardown, else nil (the surface
+    /// names the ending itself).
+    func endReason(of payload: CEPTriggerPayload) -> DismissReason? {
+        guard let id = payload.presentationId,
+            case .dismissed(let reason, _)? = live[id]?.terminalOverride
+        else { return nil }
+        return reason
     }
 
     /// Settles every live presentation and clears the registry. Test teardown
@@ -441,6 +468,15 @@ private final class LiveEntry {
     var kind: PresentationKind = .modal
 
     var acceptance: Task<Void, Never>?
+
+    /// The terminal outcome the SDK decided on, set before it tears the surface down.
+    ///
+    /// Tearing a surface down is what makes it report its own ending, and that report
+    /// would otherwise settle first and win — filing a plugin detaching as whatever the
+    /// surface calls a removal. G4 says the outcome resolves only after the overlay has
+    /// left the screen; the reason is still ours. So the verdict is recorded here,
+    /// *then* the teardown runs, and whichever path settles first uses it.
+    var terminalOverride: PresentationOutcome?
 
     /// The `timeout` drop's `surface_kind` for the acceptance window, kept for a restart.
     var surfaceKind: String?

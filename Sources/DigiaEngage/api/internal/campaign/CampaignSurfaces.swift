@@ -68,11 +68,12 @@ final class NudgeCampaignSurface: CampaignSurface {
 
     func dismiss(_ payload: CEPTriggerPayload) {
         guard surfaceOwns(sdk.controller.activeNudge?.payload, payload: payload) else { return }
-        // A CEP cancel of a nudge on screen ends it like any close: Digia gets its Dismissed(cancelled),
-        // and the CEP the same outcome. A watchdog's teardown reaches here already settled, unseen, and
-        // stays silent.
+        // A CEP cancel of a nudge on screen ends it like any close: Digia gets its Dismissed(cancelled,
+        // or the reason the SDK ended it for), and the CEP the same outcome. A watchdog's teardown
+        // reaches here already settled, unseen, and stays silent.
         if sdk.coordinator.ownerOf(payload)?.state == .displaying {
-            sdk.nudgeOrchestrator.markNudgeDismissed(reason: .cancelled)
+            sdk.nudgeOrchestrator.markNudgeDismissed(
+                reason: sdk.coordinator.endReason(of: payload) ?? .cancelled)
         } else {
             sdk.controller.dismissNudge()
         }
