@@ -23,7 +23,9 @@ struct ActiveFloaterStoryState: Equatable {
     /// was ever set, and is therefore not screen-scoped.
     let screenName: String?
 
-    var config: FloaterStoryConfig { campaign.floaterStoryConfig! }
+    /// Captured from `campaign` at `start()`, which returns `false` unless the
+    /// config is present — see `ActiveFloaterState.config`.
+    let config: FloaterStoryConfig
 
     /// Dashboard defaults layered with the CEP trigger's values, resolved once at start.
     /// Every `{{ token }}` in the window and in the stories reads through this.
@@ -83,7 +85,7 @@ final class FloaterStoryOrchestrator: ObservableObject {
     /// `true` when the last start failed only because a floater already shows.
     private(set) var lastStartFailedBusy = false
 
-    var now: () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
+    var now: () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }  // trap-safe: wall clock, far inside the integer range
 
     private let onDismissed: (ActiveFloaterStoryState, FloaterDismissReason, FloaterMetrics, Bool) -> Void
     private let onCompleted: (ActiveFloaterStoryState) -> Void
@@ -115,7 +117,7 @@ final class FloaterStoryOrchestrator: ObservableObject {
     func start(_ campaign: CampaignModel, payload: CEPTriggerPayload, screenName: String?) -> Bool {
         lastStartFailureReason = nil
         lastStartFailedBusy = false
-        guard campaign.campaignType == "floater", campaign.floaterStoryConfig != nil else {
+        guard campaign.campaignType == "floater", let storyConfig = campaign.floaterStoryConfig else {
             lastStartFailureReason = "campaign is not a parsed story floater"
             return false
         }
@@ -129,14 +131,15 @@ final class FloaterStoryOrchestrator: ObservableObject {
             return false
         }
 
-        reportMissingVariables(campaign.floaterStoryConfig?.variableSchemas ?? [], payload: payload)
+        reportMissingVariables(storyConfig.variableSchemas, payload: payload)
         tokenCounter += 1
         let active = ActiveFloaterStoryState(
             campaign: campaign,
             payload: payload,
             token: tokenCounter,
             startedAtMs: now(),
-            screenName: screenName
+            screenName: screenName,
+            config: storyConfig
         )
         state = active
         dragFraction = nil
@@ -191,7 +194,8 @@ final class FloaterStoryOrchestrator: ObservableObject {
     func openStory(initialIndex: Int = 0) {
         guard let active = state, !closing, !storyOpen, !isCoveredByBlockingCampaign(),
               // A story-less window (a gamification entry) has nothing to open.
-              active.config.story != nil
+              active.config.story != nil,
+              ShieldPoint.pass(.floaterStory, .callback, active.payload)
         else { return }
         if case .story(_, let pages, _, _, _, _, _, _, _) = active.config.story {
             storyInitialIndex = min(max(0, initialIndex), pages.count - 1)
@@ -295,7 +299,8 @@ final class FloaterStoryOrchestrator: ObservableObject {
         }
         closing = true
         exitTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(exit.durationMs) * 1_000_000)
+            // Audit P1-05/C-3: saturating — negatives clamp to 0, overflow to .max.
+            try? await Task.sleep(nanoseconds: DigiaSafe.nanoseconds(ms: exit.durationMs))
             guard !Task.isCancelled else { return }
             self?.finishDismiss()
         }
@@ -373,7 +378,7 @@ final class FloaterStoryOrchestrator: ObservableObject {
             self?.artReady(token: token)
         }
         artTimeoutTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(Self.artWait * 1_000_000_000))
+            try? await Task.sleep(nanoseconds: UInt64(Self.artWait * 1_000_000_000))  // trap-safe: a constant
             guard !Task.isCancelled else { return }
             self?.artReady(token: token)
         }
@@ -445,14 +450,15 @@ final class FloaterStoryOrchestrator: ObservableObject {
               let afterMs = state?.config.behavior.autoDismissAfterMs
         else { return }
         autoDismissTask = Task { [weak self] in
+            // Audit P0-08/C-3: saturating — never UInt64(x) * 1e6 by hand.
             do {
                 if let sleep = Self.autoDismissSleepForTesting {
-                    try await sleep(UInt64(afterMs) * 1_000_000)
+                    try await sleep(DigiaSafe.nanoseconds(ms: afterMs))
                 } else {
-                    try await Task.sleep(nanoseconds: UInt64(afterMs) * 1_000_000)
+                    try await Task.sleep(nanoseconds: DigiaSafe.nanoseconds(ms: afterMs))
                 }
             } catch { return }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, ShieldPoint.pass(.floaterStory, .timer, self?.state?.payload) else { return }
             self?.dismiss(.autoTimeout)
         }
     }

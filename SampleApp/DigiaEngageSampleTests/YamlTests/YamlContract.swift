@@ -12,13 +12,14 @@ struct YamlDuration {
 struct YamlContract {
     let commands: [String: YamlCommandSpec]
 
-    /// Loads `file` and, when they sit next to it, `commands-reels.yaml` and `commands-gamification.yaml`: those
+    /// Loads `file` and, when they sit next to it, `commands-reels.yaml`, `commands-gamification.yaml` and `commands-shield.yaml`: those
     /// commands stay in their fragments (they are not folded into `commands.yaml`). Mirrors the Android `Contract.load`.
     static func load(from file: URL) throws -> YamlContract {
         let fragment = file.deletingLastPathComponent().appendingPathComponent("commands-reels.yaml")
         let gamification = file.deletingLastPathComponent().appendingPathComponent("commands-gamification.yaml")
+        let shield = file.deletingLastPathComponent().appendingPathComponent("commands-shield.yaml")
         var commands: [String: YamlCommandSpec] = [:]
-        for source in [file] + [fragment, gamification].filter({ FileManager.default.fileExists(atPath: $0.path) }) {
+        for source in [file] + [fragment, gamification, shield].filter({ FileManager.default.fileExists(atPath: $0.path) }) {
             try readEntries(from: source, into: &commands)
         }
         // D25: the reels drivers read the map form of `mountSlot` (`hostHeight`, points); `commands.yaml` is Flutter's contract

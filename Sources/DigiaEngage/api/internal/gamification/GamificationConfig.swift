@@ -244,6 +244,7 @@ struct GamificationConfig: Equatable {
         var numbers: [Int] = []
         for part in parts {
             let digits = part.prefix(while: \.isNumber)
+            // trap-safe: failable parse of a string
             guard !digits.isEmpty, digits.count == part.count, let value = Int(digits) else { return nil }
             numbers.append(value)
         }

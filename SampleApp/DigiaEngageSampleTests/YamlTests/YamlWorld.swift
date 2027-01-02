@@ -1987,6 +1987,10 @@ final class YamlHostMounts: ObservableObject {
     /// counted by the box's tap handler. Reset when the anchor is mounted.
     var anchorTaps: [String: Int] = [:]
 
+    /// Set for a crash-shield test: each mounted slot records its height here (`assertSlotCollapsed`).
+    var probesSlotHeights = false
+    var slotHeights: [String: CGFloat] = [:]
+
     /// Where a slot or anchor mounted with `align` sits in the host column
     /// (`left`, `center`, `right`). One without keeps the stretched layout exactly.
     @Published var aligns: [Item: String] = [:]
@@ -2080,6 +2084,7 @@ struct YamlHostHome: View {
             // accessibility walk, which tapOn/tapSlot by id need.
             DigiaSlot(item.key) { EmptyView() }
                 .modifier(YamlSlotHostHeight(key: item.key))
+                .modifier(YamlSlotHeightProbe(key: item.key, mounts: mounts))
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("slot:\(item.key)")
                 // The reels tests boot on an unmetered link and change it with `setLinkMetered`; nil for every other test.

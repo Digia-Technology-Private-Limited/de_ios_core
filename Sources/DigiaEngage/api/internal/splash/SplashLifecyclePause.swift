@@ -29,10 +29,10 @@ final class SplashLifecyclePause {
         self.player = player
         self.center = center
         tokens.append(center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.resignActive() }
+            MainActor.assumeIsolated { self?.resignActive() }  // trap-safe: observer on queue .main
         })
         tokens.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.becomeActive() }
+            MainActor.assumeIsolated { self?.becomeActive() }  // trap-safe: observer on queue .main
         })
     }
 

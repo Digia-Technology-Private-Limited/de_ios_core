@@ -75,6 +75,7 @@ final class SplashController {
     }
 
     nonisolated static func afterDelayOnMainQueue(_ ms: Int, _ run: @escaping @MainActor () -> Void) {
+        // trap-safe: DispatchQueue.main or queue .main
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(ms)) { MainActor.assumeIsolated(run) }
     }
 
@@ -401,7 +402,7 @@ final class SplashController {
 
     /// Runs host code after the current main-queue work, never inside the caller.
     nonisolated static func onNextMainTurn(_ run: @escaping @MainActor @Sendable () -> Void) {
-        DispatchQueue.main.async { MainActor.assumeIsolated(run) }
+        DispatchQueue.main.async { MainActor.assumeIsolated(run) }  // trap-safe: DispatchQueue.main or queue .main
     }
 
     // MARK: Timing
@@ -440,7 +441,7 @@ final class SplashController {
         guard phase == .showing, let ctx = current else { return }
         phase = .leaving
         timerToken &+= 1
-        let dwell = Int64(max(0, clock() - (firstDrawClockMs ?? clock())))
+        let dwell = Int64(max(0, clock() - (firstDrawClockMs ?? clock())))  // trap-safe: difference of the splash's Int clock
         log.i(
             "Splash dismissed (reason=\(reason.rawValue), dwellMs=\(dwell))",
             campaign: ctx.key, stage: .render, reason: TimelineReason.splashDismissed, presentationId: ctx.impressionId,
@@ -517,7 +518,7 @@ final class SplashController {
         sceneObserver = NotificationCenter.default.addObserver(
             forName: UIScene.didDisconnectNotification, object: scene, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.abandon(why: "hosts_gone") }
+            MainActor.assumeIsolated { self?.abandon(why: "hosts_gone") }  // trap-safe: DispatchQueue.main or queue .main
         }
     }
 

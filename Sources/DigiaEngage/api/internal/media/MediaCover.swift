@@ -132,7 +132,7 @@ final class MediaHostCoverProbeView: UIView {
                     timer.invalidate()
                     return
                 }
-                MainActor.assumeIsolated { self.update() }
+                MainActor.assumeIsolated { self.update() }  // trap-safe: a timer scheduled from the main actor
             }
         }
         update()

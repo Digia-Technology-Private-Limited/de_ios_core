@@ -24,7 +24,7 @@ func surfaceOwns(_ other: CEPTriggerPayload?, payload: CEPTriggerPayload) -> Boo
 final class NudgeCampaignSurface: CampaignSurface {
     init(_ sdk: SDKInstance) { self.sdk = sdk }
 
-    private unowned let sdk: SDKInstance
+    private unowned let sdk: SDKInstance  // trap-safe: the only SDKInstance is `static let shared`; it is never released in an app
 
     func start(_ request: CampaignRequest, _ nudgeConfig: NudgeConfig) -> RoutingVerdict {
         // Resolve variable context: dashboard schemas define type + fallback;
@@ -77,12 +77,23 @@ final class NudgeCampaignSurface: CampaignSurface {
             sdk.controller.dismissNudge()
         }
     }
+
+    /// The crash-shield path: the same close a CEP cancel runs, matched by
+    /// campaign (the shield attributes a campaign, not a delivery). A
+    /// displayed nudge reports Dismissed(`cancelled`) — a system reason, never
+    /// a user close — and settles the presentation; a routed-but-unseen one
+    /// leaves silently and settles as a cancelled drop.
+    func dismissForFailure(cepCampaignId: String) {
+        for occupant in occupants where occupant.cepCampaignId == cepCampaignId {
+            end(occupant, reason: .cancelled)
+        }
+    }
 }
 
 final class SurveySurface: CampaignSurface {
     init(_ sdk: SDKInstance) { self.sdk = sdk }
 
-    private unowned let sdk: SDKInstance
+    private unowned let sdk: SDKInstance  // trap-safe: the only SDKInstance is `static let shared`; it is never released in an app
 
     func start(_ request: CampaignRequest, _ config: SurveyConfigModel) -> RoutingVerdict {
         guard sdk.surveyOrchestrator.start(
@@ -125,12 +136,26 @@ final class SurveySurface: CampaignSurface {
         guard surfaceOwns(sdk.surveyOrchestrator.state?.payload, payload: payload) else { return }
         sdk.surveyOrchestrator.dismiss()
     }
+
+    /// The crash-shield path: a crashed survey ends through its own close
+    /// path, not the silent `dismiss` above (which only clears state). A
+    /// displayed survey reports Dismissed(`cancelled`) with the renderer's
+    /// progress fields and settles the presentation; a routed-but-unseen one
+    /// settles as a cancelled drop. Mirrors Android's `dismissCampaignsForCrash`
+    /// survey special-case (`SurveySurface.dismissCampaign` is a deliberate
+    /// no-op there); here the end path lives on the surface itself, so the
+    /// SDK-level dismissal needs no extra branch.
+    func dismissForFailure(cepCampaignId: String) {
+        for occupant in occupants where occupant.cepCampaignId == cepCampaignId {
+            end(occupant, reason: .cancelled)
+        }
+    }
 }
 
 final class GuideSurface: CampaignSurface {
     init(_ sdk: SDKInstance) { self.sdk = sdk }
 
-    private unowned let sdk: SDKInstance
+    private unowned let sdk: SDKInstance  // trap-safe: the only SDKInstance is `static let shared`; it is never released in an app
 
     func start(_ request: CampaignRequest, _ guideConfig: GuideConfigModel) -> RoutingVerdict {
         let campaign = request.campaign
@@ -224,12 +249,23 @@ final class GuideSurface: CampaignSurface {
             _ = sdk.dwellTracker.consumeDwellMs(payload.cepCampaignId)
         }
     }
+
+    /// The crash-shield path: the same close a CEP cancel runs, matched by
+    /// campaign. A displayed guide reports Dismissed(`cancelled`) and settles
+    /// the presentation; an externally-rendered (RN) guide is dropped with a
+    /// `cancelled` CEP outcome; a routed-but-unseen one settles as a
+    /// cancelled drop.
+    func dismissForFailure(cepCampaignId: String) {
+        for occupant in occupants where occupant.cepCampaignId == cepCampaignId {
+            end(occupant, reason: .cancelled)
+        }
+    }
 }
 
 final class PipSurface: CampaignSurface {
     init(_ sdk: SDKInstance) { self.sdk = sdk }
 
-    private unowned let sdk: SDKInstance
+    private unowned let sdk: SDKInstance  // trap-safe: the only SDKInstance is `static let shared`; it is never released in an app
 
     func start(_ request: CampaignRequest) -> RoutingVerdict {
         let campaign = request.campaign
@@ -300,12 +336,22 @@ final class PipSurface: CampaignSurface {
         guard surfaceOwns(sdk.floaterOrchestrator.state?.payload, payload: payload) else { return }
         sdk.floaterOrchestrator.dismiss(.invalidated)
     }
+
+    /// The crash-shield path: closes the crashed campaign's floater as
+    /// `invalidated` (the existing invalidation vocabulary, `cancelled` to the
+    /// CEP — never a user close), matched by campaign rather than delivery.
+    func dismissForFailure(cepCampaignId: String) {
+        guard let floater = sdk.floaterOrchestrator.state,
+            floater.payload.cepCampaignId == cepCampaignId
+        else { return }
+        sdk.floaterOrchestrator.dismiss(.invalidated)
+    }
 }
 
 final class FloaterStorySurface: CampaignSurface {
     init(_ sdk: SDKInstance) { self.sdk = sdk }
 
-    private unowned let sdk: SDKInstance
+    private unowned let sdk: SDKInstance  // trap-safe: the only SDKInstance is `static let shared`; it is never released in an app
 
     func start(_ request: CampaignRequest) -> RoutingVerdict {
         let campaign = request.campaign
@@ -357,12 +403,22 @@ final class FloaterStorySurface: CampaignSurface {
         guard surfaceOwns(sdk.floaterStoryOrchestrator.state?.payload, payload: payload) else { return }
         sdk.floaterStoryOrchestrator.dismiss(.invalidated)
     }
+
+    /// The crash-shield path: closes the crashed campaign's story floater as
+    /// `invalidated` (`cancelled` to the CEP — never a user close), matched by
+    /// campaign rather than delivery.
+    func dismissForFailure(cepCampaignId: String) {
+        guard let story = sdk.floaterStoryOrchestrator.state,
+            story.payload.cepCampaignId == cepCampaignId
+        else { return }
+        sdk.floaterStoryOrchestrator.dismiss(.invalidated)
+    }
 }
 
 final class InlineSurface: CampaignSurface {
     init(_ sdk: SDKInstance) { self.sdk = sdk }
 
-    private unowned let sdk: SDKInstance
+    private unowned let sdk: SDKInstance  // trap-safe: the only SDKInstance is `static let shared`; it is never released in an app
 
     func startCarousel(_ request: CampaignRequest, _ config: InlineCarouselConfig) -> RoutingVerdict {
         sdk.inlineController.setCarouselConfig(config.slotKey, config: config)
@@ -426,6 +482,17 @@ final class InlineSurface: CampaignSurface {
             sdk.inlineController.removeCampaign(payload.cepCampaignId)
             // Forget the impression mark so a re-trigger impresses to Digia afresh.
             sdk.events.resetImpression(payload.cepCampaignId)
+        }
+    }
+
+    /// The crash-shield path: removes the crashed campaign from every slot
+    /// holding it (a campaign can sit in several slots at once) and forgets
+    /// its impression mark so a re-trigger impresses afresh. Removal notifies
+    /// with `cancelled` — never a user close — and settles the presentation.
+    func dismissForFailure(cepCampaignId: String) {
+        if sdk.inlineController.slotOccupants.contains(where: { $0.payload.cepCampaignId == cepCampaignId }) {
+            sdk.inlineController.removeCampaign(cepCampaignId)
+            sdk.events.resetImpression(cepCampaignId)
         }
     }
 }

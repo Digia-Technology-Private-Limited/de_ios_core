@@ -281,7 +281,7 @@ final class RewardsPageViewController: UIViewController, WKNavigationDelegate, W
             self.readyTimer = timer
             if let sleep = Self.readySleepForTesting {
                 Task { @MainActor in
-                    guard (try? await sleep(UInt64(Self.readyTimeoutSeconds * 1_000_000_000))) != nil,
+                    guard (try? await sleep(DigiaSafe.nanoseconds(seconds: Self.readyTimeoutSeconds))) != nil,
                           !timer.isCancelled else { return }
                     timer.perform()
                 }

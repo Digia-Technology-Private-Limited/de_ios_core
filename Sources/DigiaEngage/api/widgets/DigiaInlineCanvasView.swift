@@ -73,9 +73,10 @@ struct DigiaInlineCanvasView: View {
         .task(id: "\(applicationActive)-\(payload.cepCampaignId)") {
             guard let runtime = config.statefulTimer, applicationActive else { return }
             while !Task.isCancelled {
+                guard ShieldPoint.pass(.inline, .timer, payload) else { return }
                 tick &+= 1
                 let now = runtime.timeAnchor.nowMs()
-                let wait = UInt64(max(1, min(1_000, 1_000 - (now % 1_000))))
+                let wait = UInt64(max(1, min(1_000, 1_000 - (now % 1_000)))) // trap-safe: clamped to 1...1000; `%` divisor is the literal 1000.
                 if let sleep = Self.tickSleepForTesting {
                     try? await sleep(wait * 1_000_000)
                 } else {
@@ -98,6 +99,7 @@ struct DigiaInlineCanvasView: View {
             cornerRadius: CGFloat(timerState?.cornerRadius ?? config.cornerRadius),
             margin: timerState?.margin ?? config.margin,
             onAction: { request in
+                guard ShieldPoint.pass(.inline, .callback, payload) else { return }
                 if let timerState {
                     SDKInstance.shared.inlineReporter.reportInlineTimerStateRender(
                         payload: payload, config: config, resolved: timerState

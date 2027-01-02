@@ -63,8 +63,9 @@ enum YamlDiscovery {
         // `TEST_RUNNER_YAML_IGNORE_SKIP=1` (forwarded as `YAML_IGNORE_SKIP`) also runs the files `skip.ios` takes
         // out, to check that the bug a skip names is fixed. Unset, a skipped file stays skipped.
         let ignoreSkip = env["YAML_IGNORE_SKIP"] == "1"
+        let hasShield = shieldPresent(file: file)
         let filtered = cases(file: file).filter { test in
-            (ignoreSkip || test.skipIos == nil) && (parts.isEmpty || parts.contains { test.path.contains($0) })
+            (hasShield || !test.path.hasPrefix(shieldPrefix)) && (ignoreSkip || test.skipIos == nil) && (parts.isEmpty || parts.contains { test.path.contains($0) })
         }
         guard let shardSpec = env["YAML_SHARD"],
               case let pieces = shardSpec.split(separator: "/"),
@@ -95,6 +96,18 @@ enum YamlDiscovery {
             loads[target] += weight(test)
         }
         return buckets[shardIndex].sorted { $0.path < $1.path }
+    }
+
+    private static let shieldPrefix = "tests/crash-shield/"
+
+    static func shieldPresent(file: StaticString = #filePath) -> Bool {
+        guard let root = root(file: file) else { return false }
+        return FileManager.default.fileExists(atPath: root.appendingPathComponent("commands-shield.yaml").path)
+    }
+
+    /// The crash-shield files of a Test Kit that lacks their commands fragment: they cannot run.
+    static func shieldWithoutCommands(file: StaticString = #filePath) -> [YamlCase] {
+        shieldPresent(file: file) ? [] : cases(file: file).filter { $0.path.hasPrefix(shieldPrefix) }
     }
 
     /// Files `skip.ios` marks as skipped, each with its reason in the header.
@@ -129,7 +142,9 @@ struct YamlSdkTests {
         let handlerNames = Set(yamlAllHandlers.keys)
         let contractNames = Set(contract.commands.keys)
         let missing = contractNames.subtracting(handlerNames).sorted()
-        let extra = handlerNames.subtracting(contractNames).sorted()
+        // Without its fragment the contract has no crash-shield commands, and their handlers are not extra.
+        let ungated = YamlDiscovery.shieldPresent() ? [] : Set(yamlShieldHandlers.keys)
+        let extra = handlerNames.subtracting(contractNames).subtracting(ungated).sorted()
         if !missing.isEmpty || !extra.isEmpty {
             Issue.record(Comment(rawValue:
                 "in commands.yaml but no handler: \(missing); " +
@@ -173,4 +188,10 @@ struct YamlSdkTests {
         .disabled("this file sets skip.ios; the reason is in its header"),
         arguments: YamlDiscovery.skipped())
     func yamlFileSkipped(_ file: YamlCase) async {}
+
+    @Test(
+        "is skipped: this Test Kit has no commands-shield.yaml",
+        .disabled("tests/crash-shield/ needs testkit/sdk-tests/commands-shield.yaml"),
+        arguments: YamlDiscovery.shieldWithoutCommands())
+    func yamlShieldSkipped(_ file: YamlCase) async {}
 }

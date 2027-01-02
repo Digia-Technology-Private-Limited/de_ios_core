@@ -185,9 +185,13 @@ final class GameOpenWatchdog {
         let generation = bridge.beginLoading()
         phaseTask?.cancel()
         phaseTask = Task { @MainActor [weak self, weak bridge] in
-            await GameTimerSleep.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            await GameTimerSleep.sleep(nanoseconds: DigiaSafe.nanoseconds(seconds: seconds))
             guard !Task.isCancelled else { return }
-            guard let self, let bridge else { return }
+            guard let self, let bridge,
+                ShieldPoint.pass(
+                    .gamification, .timer,
+                    (SDKInstance.shared.controller.activeGame ?? GamePresenter.loading)?.request.payload)
+            else { return }
             self.phaseTask = nil
             if reason == .readyTimeout {
                 bridge.readyTimeoutFired(generation: generation)

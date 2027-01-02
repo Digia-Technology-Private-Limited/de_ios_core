@@ -44,6 +44,7 @@ final class AppEventUploadLimiter {
     private var tokens = 0.0
     private var lastRefillMs: Int64 = 0
 
+    // trap-safe: wall clock, far inside the integer range
     init(nowMs: @escaping () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }) {
         self.nowMs = nowMs
     }

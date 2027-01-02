@@ -21,7 +21,8 @@ final class AppOpensCounter {
     func countOpen() {
         guard !opened else { return }
         opened = true
-        if let value { save(value + 1) }
+        // Audit P2-04: total — a forged Int.max count traps value + 1.
+        if let value { save(min(value, Int.max - 1) + 1) }
     }
 
     /// Loads the stored count once, adding an open counted before it loaded.
@@ -31,13 +32,13 @@ final class AppOpensCounter {
         // A stored value of another type is left alone: restarting from 0
         // would show a first-open campaign again. `integer(forKey:)` reads
         // text that is not a number as 0, so the text form is checked first.
-        if let text = storage.string(forKey: Self.storageKey), Int(text) == nil {
+        if let text = storage.string(forKey: Self.storageKey), Int(text) == nil {  // trap-safe: failable parse of a string
             log.e("App opens count unreadable — app_opens conditions will fail")
             return
         }
         let stored = storage.integer(forKey: Self.storageKey)
         value = stored
-        if opened { save(stored + 1) }
+        if opened { save(min(stored, Int.max - 1) + 1) }
     }
 
     private func save(_ count: Int) {

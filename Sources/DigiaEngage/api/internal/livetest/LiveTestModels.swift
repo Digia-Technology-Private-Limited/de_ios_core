@@ -130,12 +130,14 @@ final class LiveTestContext {
     private func armWatchdog(after window: TimeInterval? = nil) {
         let timeout = window ?? self.timeout
         watchdogTask = Task { [weak self] in
+            // trap-safe: watchdog window: a constant plus a parse-clamped delay
             try? await Task.sleep(nanoseconds: UInt64(max(timeout, 0) * 1_000_000_000))
             guard let self, !Task.isCancelled else { return }
             let code = self.watchdogCode
             let message = self.expectsSlot
+                // trap-safe: watchdog window: a constant plus a parse-clamped delay
                 ? "no matching slot for this campaign mounted within \(Int(timeout))s"
-                : "nothing rendered within \(Int(timeout))s"
+                : "nothing rendered within \(Int(timeout))s"  // trap-safe: watchdog window: a constant plus a parse-clamped delay
             self.reportFailed(code, message: message)
             self.onWatchdogFired?()
         }

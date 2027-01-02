@@ -34,6 +34,7 @@ struct FloaterOverlayView: View {
     var body: some View {
         if let state = orchestrator.state, !orchestrator.awaitingMedia {
             FloaterSessionView(state: state, orchestrator: orchestrator)
+                .shieldRenderPoint(.floater, state.payload)
                 // The media's health reports carry this key; the expanded content sets it again
                 // for itself below.
                 .environment(\.digiaCampaignKey, state.payload.campaignKey)
@@ -835,10 +836,14 @@ enum FloaterIconGlyph {
     /// avoidable work sitting on the hot path and showed up as the drag no longer
     /// tracking the finger smoothly (confirmed live).
     var parsedPath: Path {
-        FloaterIconGlyph.parsedPathCache[self]!
+        // The cache is built exhaustively from every case below, so the lookup
+        // only misses if a case is added without updating it — and then an
+        // empty path (no icon) degrades instead of trapping on a render hot path.
+        FloaterIconGlyph.parsedPathCache[self] ?? Path()
     }
 
     private static let parsedPathCache: [FloaterIconGlyph: Path] = Dictionary(
+        // trap-safe: one entry per enum case, unique keys by construction.
         uniqueKeysWithValues: [
             FloaterIconGlyph.close, .fullscreen, .fullscreenExit, .volumeUp, .volumeOff, .play,
             .pause,
@@ -874,6 +879,8 @@ private func svgPath(_ data: String) -> Path {
     let chars = Array(data)
     var i = 0
     let commandLetters = Set("MmLlHhVvCcSsZz")
+    // trap-safe: every `chars[i]`/`chars[j]` below is short-circuit-guarded by
+    // `i < chars.count` / `j < chars.count` on the same line.
 
     func skipSeparators() {
         while i < chars.count,

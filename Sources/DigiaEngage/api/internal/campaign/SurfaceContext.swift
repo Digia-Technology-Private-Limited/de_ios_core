@@ -16,7 +16,7 @@ final class SurfaceContext {
 
     /// The SDK. Reporters reach through it for store, live-test and logging
     /// lookups; the hot paths above stay direct.
-    unowned let sdk: SDKInstance
+    unowned let sdk: SDKInstance  // trap-safe: the only SDKInstance is `static let shared`; it is never released in an app
 
     var events: EngageEventEmitter { sdk.events }
     var dwell: DwellTracker { sdk.dwellTracker }

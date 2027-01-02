@@ -79,7 +79,7 @@ struct ReelsSeekBar: View {
         if let scrub = progress.scrubFraction { return scrub }
         let shown = displayPositionMs(
             lastPollMs: progress.positionMs, lastPollAtMs: progress.sampledAtMs, nowMs: nowMs, durationMs: durationMs,
-            playing: progress.advancing, pollIntervalMs: Int64(reelsProgressPollMs))
+            playing: progress.advancing, pollIntervalMs: Int64(reelsProgressPollMs))  // trap-safe: a constant
         return playedFraction(positionMs: shown, durationMs: durationMs)
     }
 
@@ -160,7 +160,7 @@ struct ReelsSeekBar: View {
         .accessibilityElement(children: .ignore)
         .accessibilityIdentifier("ReelSeekBar")
         .accessibilityLabel("Video progress")
-        .accessibilityValue("\(Int((fraction * 100).rounded())) percent")
+        .accessibilityValue("\(Int((fraction * 100).rounded())) percent")  // trap-safe: fraction is clamped to 0...1
         .accessibilityAdjustableAction { direction in
             switch direction {
             case .increment: onAdjust(min(fraction + 0.1, 1))
@@ -275,7 +275,7 @@ final class ReelsSeekTouchView: UIView {
     }
 
     private static func millis(_ timestamp: TimeInterval) -> Int64 {
-        timestamp.isFinite ? Int64(timestamp * 1000) : 0
+        timestamp.isFinite ? Int64(timestamp * 1000) : 0  // trap-safe: UITouch timestamp is system uptime
     }
 }
 

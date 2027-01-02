@@ -325,7 +325,7 @@ private struct StoryThumbnailVideo: View {
         failureWait?.cancel()
         failureWait = Task { @MainActor in
             // The story timers' clock: the YAML driver's fake one in tests.
-            let nanoseconds = UInt64(max(waitMs, 0)) * 1_000_000
+            let nanoseconds = DigiaSafe.nanoseconds(ms: waitMs)
             if let sleep = StoryPageTimer.tickSleepForTesting {
                 try? await sleep(nanoseconds)
             } else {
@@ -438,14 +438,14 @@ private struct StoryThumbnailVideo: View {
     }
 
     private func milliseconds(_ time: CMTime) -> Int64 {
-        guard time.isNumeric, time.seconds.isFinite else { return 0 }
-        return Int64(time.seconds * 1_000)
+        guard time.isNumeric else { return 0 }
+        return DigiaSafe.int64(time.seconds * 1_000) ?? 0
     }
 }
 
 /// A failed card's wait under the owner rule: its fixed thumbnail window, else the story default.
 func storyThumbnailFailureWaitMs(_ item: StoryItemConfig, fallbackDurationMs: Int) -> Int {
     let playback = item.thumbnailPlayback
-    if playback.durationMode == .fixed, let fixed = playback.durationMs { return Int(fixed) }
+    if playback.durationMode == .fixed, let fixed = playback.durationMs { return Int(fixed) }  // trap-safe: Int64 to 64-bit Int
     return fallbackDurationMs
 }

@@ -73,8 +73,8 @@ func formatCopyNumber(_ value: Double) -> String {
     if rounded == 0 { return "0" }
     var result = String(format: "%.4f", rounded)
     if result.contains(".") {
-        while result.hasSuffix("0") { result.removeLast() }
-        if result.hasSuffix(".") { result.removeLast() }
+        while result.hasSuffix("0") { result.removeLast() } // trap-safe: non-empty under the condition.
+        if result.hasSuffix(".") { result.removeLast() } // trap-safe: non-empty under the condition.
     }
     return result
 }

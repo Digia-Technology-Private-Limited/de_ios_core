@@ -40,7 +40,10 @@ struct GuideOverlayView: View {
                         nextImageURL: state.steps.indices.contains(state.stepIndex + 1)
                             ? state.steps[state.stepIndex + 1].target.anchorlessTarget?.imageURL
                             : nil,
-                        onAdvance: { SDKInstance.shared.advanceGuide() },
+                        onAdvance: {
+                            guard ShieldPoint.pass(.guide, .callback, state.payload) else { return }
+                            SDKInstance.shared.advanceGuide()
+                        },
                         onInsideTap: { SDKInstance.shared.advanceGuideFromCutoutTap() },
                         onOutsideTap: { SDKInstance.shared.advanceGuide(completesOnLast: false) },
                         onDismiss: { SDKInstance.shared.guideOrchestrator.dismissGuide() }
@@ -48,6 +51,7 @@ struct GuideOverlayView: View {
                     .environment(\.digiaVariables, state.variableContext)
                     .environment(\.digiaCampaignKey, state.payload.campaignKey)
                     .environment(\.digiaVideoPosters, state.campaign.guideConfig?.videoPosters ?? .empty)
+                    .shieldRenderPoint(.guide, state.payload)
                     .id("\(state.token):\(state.stepIndex)")
                 case .notReady:
                     EmptyView()
@@ -354,7 +358,7 @@ private struct GuideStepOverlay: View {
         .task(id: imageURL) {
             guard imageURL != nil else { return }
             prefetchAnchorlessImage(nextImageURL)
-            try? await Task.sleep(nanoseconds: UInt64(anchorlessImageLoadTimeout * 1_000_000_000))
+            try? await Task.sleep(nanoseconds: UInt64(anchorlessImageLoadTimeout * 1_000_000_000))  // trap-safe: a constant
             guard !Task.isCancelled, !imageLoaded else { return }
             reportImageFailure()
         }
@@ -375,7 +379,9 @@ private struct GuideStepOverlay: View {
             if imageURL != nil { return }
             guard step.advanceTrigger == "auto", let delayMs = step.autoDelayMs, delayMs > 0 else { return }
             try? await Task.sleep(nanoseconds: guideDelayNanoseconds(delayMs))
-            if !Task.isCancelled {
+            if !Task.isCancelled,
+                ShieldPoint.pass(.guide, .timer, SDKInstance.shared.guideOrchestrator.state?.payload)
+            {
                 onOutsideTap()
             }
         }
@@ -870,10 +876,8 @@ private struct GuideCutoutShape: Shape {
 }
 
 private func guideDelayNanoseconds(_ milliseconds: Int) -> UInt64 {
-    let value = UInt64(milliseconds)
-    return value > UInt64.max / 1_000_000
-        ? UInt64.max
-        : value * 1_000_000
+    // Audit C-3: total — UInt64(negative) traps, so clamp first.
+    DigiaSafe.nanoseconds(ms: milliseconds)
 }
 
 private func guideColor(_ hex: String, fallback: Color) -> Color {

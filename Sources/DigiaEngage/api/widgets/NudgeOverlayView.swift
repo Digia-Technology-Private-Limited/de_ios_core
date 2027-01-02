@@ -12,6 +12,7 @@ func performCanvasAction(
     variables: VariableContext?,
     dismiss: @escaping () -> Void
 ) {
+    guard ShieldPoint.pass(.nudge, .callback, SDKInstance.shared.controller.activeNudge?.payload) else { return }
     // Once a CTA tap has started closing the nudge, a later tap on it does nothing.
     guard SDKInstance.shared.controller.takeNudgeCtaTap(request.actions) else { return }
     defer {
@@ -54,6 +55,7 @@ struct NudgeOverlayView: View {
                         viewportSize: geometry.size,
                         safeAreaInsets: activeWindowSafeAreaInsets
                     )
+                    .shieldRenderPoint(.nudge, nudge.payload)
                     .id(nudge.id)
                     .transition(.opacity)
                 }
@@ -155,6 +157,7 @@ private struct NudgeCoverContent: View {
                 NudgeSheetView(presentation: nudge)
             }
         }
+        .shieldRenderPoint(.nudge, nudge.payload)
         // A presentation may not inherit the host's environment: its videos are inside the nudge.
         .mediaCoverExempt(.nudge)
     }
@@ -165,7 +168,9 @@ struct GameLayerView: View {
     let game: GamePresentation
 
     var body: some View {
-        GameContainer(game: game, safeAreaInsets: activeWindowSafeAreaInsets).id(game.id)
+        GameContainer(game: game, safeAreaInsets: activeWindowSafeAreaInsets)
+            .shieldRenderPoint(.gamification, game.request.payload)
+            .id(game.id)
     }
 }
 
@@ -280,6 +285,9 @@ struct NudgeFullScreenView: View {
                         .frame(width: safeSize.width, height: safeSize.height, alignment: .topTrailing)
                         .padding(safeInsets)
                     }
+                } else {
+                    // A full-screen nudge is its canvas: without one there is only a scrim.
+                    ShieldRenderFailureView(surface: .nudge, payload: presentation.payload)
                 }
             }
             .frame(width: geometry.size.width, height: geometry.size.height)

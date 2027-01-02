@@ -20,6 +20,11 @@ final class InlineCampaignController: ObservableObject {
         campaigns[placementKey]
     }
 
+    /// The inline campaign a view inside a slot draws, from the campaign key in its environment.
+    func getCampaign(campaignKey: String?) -> CEPTriggerPayload? {
+        campaigns.values.first { $0.campaignKey == campaignKey }
+    }
+
     func getCarouselConfig(_ placementKey: String) -> InlineCarouselConfig? {
         carouselConfigs[placementKey]
     }

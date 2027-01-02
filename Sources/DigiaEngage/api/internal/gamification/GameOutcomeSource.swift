@@ -261,6 +261,12 @@ final class HttpGameOutcomeSource: GameOutcomeSource, Sendable {
             return .failure(.invalidResponse("bad endpoint"))
         }
         let payload: Data
+        // `body` carries skin-authored values; a non-finite number would raise
+        // (uncatchable) instead of throwing — fail like invalid JSON, which is
+        // what this is.
+        guard JSONSerialization.isValidJSONObject(body) else {
+            return .failure(.invalidResponse("request body not JSON"))
+        }
         do {
             payload = try JSONSerialization.data(withJSONObject: body)
         } catch {

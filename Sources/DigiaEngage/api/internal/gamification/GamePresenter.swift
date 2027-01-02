@@ -174,7 +174,7 @@ final class GamePresentation: Identifiable, ObservableObject {
             // theirs. A game that is ready, finished or held is left alone.
             guard let self, !self.didFinish, !self.isReady, !self.isHeld else { return }
             let seconds = PresentationCoordinator.defaultAcceptanceTimeout
-            log.w("Game not shown within \(Int(seconds)) s — cancelled",
+            log.w("Game not shown within \(Int(seconds)) s — cancelled",  // trap-safe: a constant
                   campaign: self.request.campaignKey)
             self.finish(report: { [request = self.request] in request.onFailure?(.openTimeout) })
             self.bridge.close()
@@ -480,7 +480,7 @@ final class GamePresentation: Identifiable, ObservableObject {
                 GameHttpFailedEvent(
                     health: self.health, method: failed.method, path: failed.path,
                     code: failed.code.rawValue, status: failed.status,
-                    durationMs: Int(Date().timeIntervalSince(start) * 1000)),
+                    durationMs: Int(Date().timeIntervalSince(start) * 1000)),  // trap-safe: time since a date this process made
                 payload: self.request.payload)
         }
         guard !method.isEmpty, !path.isEmpty else {
@@ -550,7 +550,7 @@ final class GamePresentation: Identifiable, ObservableObject {
             case .failure(let failure):
                 self.bridge.fail(id: id, code: failure.code, message: self.httpErrorMessage(failure.code))
                 let failed = GameHttpBridge.failedCall(method: method, path: validated, failure: failure)
-                let durationMs = Int(Date().timeIntervalSince(start) * 1000)
+                let durationMs = Int(Date().timeIntervalSince(start) * 1000)  // trap-safe: time since a date this process made
                 SDKInstance.shared.events.toDigia(
                     GameHttpFailedEvent(
                         health: self.health, method: failed.method, path: failed.path,
@@ -585,7 +585,7 @@ final class GamePresentation: Identifiable, ObservableObject {
         cancelHttpWatchdog(id: id)
         let delay = httpWatchdogSeconds
         httpWatchdogs[id] = Task { @MainActor [weak self] in
-            await GameTimerSleep.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            await GameTimerSleep.sleep(nanoseconds: DigiaSafe.nanoseconds(seconds: delay))
             guard !Task.isCancelled else { return }
             self?.httpWatchdogFired(id: id, path: path)
         }
@@ -612,6 +612,7 @@ final class GamePresentation: Identifiable, ObservableObject {
         httpWatchdogs.removeValue(forKey: id)
         guard !didFinish, !isClosing, bridge.state != .closed else { return }
         guard httpTimedOutIds.insert(id).inserted else { return }
+        // trap-safe: time since a date this process made
         let durationMs = Int(Date().timeIntervalSince(httpWatchdogStarted.removeValue(forKey: id) ?? Date()) * 1000)
         request.onHttpTimeout?(path, durationMs)
         if isReady {
@@ -820,7 +821,7 @@ final class GamePresentation: Identifiable, ObservableObject {
         // when the pushed subset changed, so the tick is one cheap collect.
         devicePollTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                await GameTimerSleep.sleep(nanoseconds: UInt64(GameBridge.deviceFactsPollSeconds * 1_000_000_000))
+                await GameTimerSleep.sleep(nanoseconds: DigiaSafe.nanoseconds(seconds: GameBridge.deviceFactsPollSeconds))
                 guard let self else { return }
                 if self.bridge.state == .idle { self.pushDeviceIfChanged() }
             }

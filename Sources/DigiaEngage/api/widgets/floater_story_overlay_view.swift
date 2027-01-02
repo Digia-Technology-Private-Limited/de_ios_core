@@ -27,6 +27,7 @@ struct FloaterStoryOverlayView: View {
     var body: some View {
         if let state = orchestrator.state, !orchestrator.awaitingArt {
             FloaterStorySessionView(state: state, orchestrator: orchestrator)
+                .shieldRenderPoint(.floaterStory, state.payload)
                 .id(state.token)
                 // The game cover has a clear background, so a gamification entry would show
                 // through it, and the loading spinner sits where it would be. Hidden from the moment

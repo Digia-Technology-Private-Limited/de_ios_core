@@ -43,10 +43,7 @@ enum GameHttpBridge {
     /// Encodes a skin `http` body. Nil when the object is not JSON — the body
     /// came from JSON, so this fails only on programmer error upstream.
     static func jsonData(_ body: [String: Any]) -> Data? {
-        guard JSONSerialization.isValidJSONObject(body),
-              let data = try? JSONSerialization.data(withJSONObject: body)
-        else { return nil }
-        return data
+        JSONSafe.data(body)
     }
 
     /// One answered skin call: a 2xx or 4xx status and its JSON body, nil

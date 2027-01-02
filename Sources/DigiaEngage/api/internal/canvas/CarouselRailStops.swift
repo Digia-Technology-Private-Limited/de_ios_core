@@ -87,7 +87,9 @@ internal struct CarouselRailStops: Equatable {
     /// slide after the last is slide 0 again.
     func visibleSlides(at offset: CGFloat) -> [Int] {
         guard slideCount > 0, stride > 0, offset.isFinite else { return [] }
+        // trap-safe: offset is finite; the parsers keep viewportFraction in 0.1...1, so stride is not tiny
         let first = Int((offset / stride).rounded(.down)) - 1
+        // trap-safe: offset is finite; the parsers keep viewportFraction in 0.1...1, so stride is not tiny
         let last = Int(((offset + width) / stride).rounded(.up)) + 1
         var visible: [Int] = []
         for position in first ... last {

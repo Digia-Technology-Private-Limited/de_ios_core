@@ -195,8 +195,9 @@ final class SplashStore: @unchecked Sendable {
         entry.configFile = "config-\(UUID().uuidString).json"
         var object: [String: Any] = ["campaign": campaign]
         if let designTokens { object["designTokens"] = designTokens }
+        guard let config = JSONSafe.data(object) else { return .failure(.network) }
         do {
-            try commit(slot, entry: entry, config: JSONSerialization.data(withJSONObject: object))
+            try commit(slot, entry: entry, config: config)
         } catch { return .failure(.network) }
         return .success(entry)
     }

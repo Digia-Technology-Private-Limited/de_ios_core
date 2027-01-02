@@ -23,7 +23,7 @@ enum DigiaFontWeight {
         else { return nil }
 
         let numeric: Int?
-        if let parsed = Int(normalized) {
+        if let parsed = Int(normalized) {  // trap-safe: failable parse of a string
             numeric = parsed
         } else {
             numeric = switch normalized {

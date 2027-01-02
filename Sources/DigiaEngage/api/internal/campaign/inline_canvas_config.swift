@@ -25,6 +25,7 @@ struct TrustedTimeAnchor: Equatable {
     func nowMs() -> Int64 {
         let now = Self.currentMonotonicNsec()
         let elapsed = (max(now, continuousNanoseconds) - continuousNanoseconds) / 1_000_000
+        // trap-safe: server epoch is range-checked at capture, elapsed is a monotonic difference
         return serverEpochMs + Int64(elapsed)
     }
 }
@@ -93,7 +94,11 @@ struct StatefulTimerConfig: Equatable {
         ) { _, trigger in trigger }
         guard let deadlineMs = deadline.resolve(variables) else { return nil }
         let startsAtMs = startsAt?.resolve(variables)
-        if startsAt != nil && (startsAtMs == nil || startsAtMs! >= deadlineMs) { return nil }
+        // A start without a deadline is a teaser; a deadline already passed is
+        // over. `startsAtMs.map` keeps the "no start" case total: nil means no
+        // constraint to violate, so only a start at/after the deadline degrades.
+        let startsAfterDeadline = startsAtMs.map { $0 >= deadlineMs } ?? true
+        if startsAt != nil, startsAfterDeadline { return nil }
         let now = timeAnchor.nowMs()
         let remainingMs = deadlineMs - now
         let remainingSeconds = (max(0, remainingMs) + 999) / 1_000
@@ -218,6 +223,7 @@ private func parseOffsetInstantMs(_ raw: String) -> Int64? {
     if value.range(of: javaScriptDate, options: .regularExpression) != nil {
         let parts = value.components(separatedBy: " ")
         let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+        // trap-safe: `parts.count >= 6`, so indices 1...5 below are in bounds.
         guard parts.count >= 6, let month = months.firstIndex(of: parts[1]) else { return nil }
         let monthText = String(format: "%02d", month + 1)
         let day = String(("0" + parts[2]).suffix(2))
@@ -225,8 +231,9 @@ private func parseOffsetInstantMs(_ raw: String) -> Int64? {
     }
     if value.range(of: #"^(?:\$D_)?[0-9]{10}$"#, options: .regularExpression) != nil {
         let seconds = value.hasPrefix("$D_") ? String(value.dropFirst(3)) : value
-        return Int64(seconds).map { $0 * 1_000 }
+        return Int64(seconds).map { $0 * 1_000 }  // trap-safe: regex allows 10 or 13 digits only
     }
+    // trap-safe: regex allows 10 or 13 digits only
     if value.range(of: #"^[0-9]{13}$"#, options: .regularExpression) != nil { return Int64(value) }
     let pattern = #"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:?\d{2})?$"#
     guard value.range(of: pattern, options: .regularExpression) != nil,
@@ -240,8 +247,8 @@ private func parseOffsetInstantMs(_ raw: String) -> Int64? {
         suffix = String(suffix.dropFirst(digits.count + 1))
     }
     let offset = suffix.isEmpty || suffix == "Z" ? "+0000" : suffix.replacingOccurrences(of: ":", with: "")
-    guard let hours = Int(offset.dropFirst().prefix(2)), hours <= 23,
-          let minutes = Int(offset.suffix(2)), minutes <= 59 else { return nil }
+    guard let hours = Int(offset.dropFirst().prefix(2)), hours <= 23,  // trap-safe: failable parse of a string
+          let minutes = Int(offset.suffix(2)), minutes <= 59 else { return nil }  // trap-safe: failable parse of a string
     let offsetSeconds = (hours * 3_600 + minutes * 60) * (offset.first == "-" ? -1 : 1)
     let normalized = "\(local).\(fraction)"
     let formatter = DateFormatter()
@@ -255,7 +262,7 @@ private func parseOffsetInstantMs(_ raw: String) -> Int64? {
           formatter.string(from: date) == normalized else { return nil }
     let milliseconds = (date.timeIntervalSince1970 - Double(offsetSeconds)) * 1_000
     guard (-62_135_596_800_000...253_402_300_799_999).contains(milliseconds) else { return nil }
-    return Int64(milliseconds.rounded())
+    return Int64(milliseconds.rounded())  // trap-safe: range-checked above
 }
 
 /// Space between an inline card and the edges of its slot, in logical pixels.

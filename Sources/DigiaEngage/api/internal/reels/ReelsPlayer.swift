@@ -148,7 +148,10 @@ struct ReelsPlayer: View {
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
                 applicationActive = true
             }
-            .onReceive(networkPoll) { _ in model.replanIfNetworkChanged() }
+            .onReceive(networkPoll) { _ in
+                guard ShieldPoint.pass(.reels, .timer, SDKInstance.shared.reelsSurface.player?.payload) else { return }
+                model.replanIfNetworkChanged()
+            }
     }
 
     /// Whether the pages may play: nothing covers the layer and the app is in front. A slot plays while it is active, which

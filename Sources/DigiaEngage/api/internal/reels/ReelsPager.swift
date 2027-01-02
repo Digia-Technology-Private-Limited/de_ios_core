@@ -110,7 +110,16 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
     /// The pager of the `inSlot` player (D16): it is not full screen, so it publishes no safe area, and a drag that cannot
     /// move it passes to the host (``ReelsPagerCollectionView``).
     let embedded: Bool
-    private(set) var collectionView: UICollectionView!
+    var collectionView: UICollectionView { pagerCollection }
+    /// Built with its final layout: replacing a collection view's layout later runs an extra layout pass, which moves
+    /// when a page counts as landed on.
+    private lazy var pagerCollection: ReelsPagerCollectionView = {
+        let layout = UICollectionViewFlowLayout()
+        layout.scrollDirection = .vertical
+        layout.minimumLineSpacing = 0
+        layout.minimumInteritemSpacing = 0
+        return ReelsPagerCollectionView(frame: .zero, collectionViewLayout: layout)
+    }()
     private var hosts: [Int: UIHostingController<AnyView>] = [:]
     private var pinnedSize: CGSize = .zero
     private var moves: AnyCancellable?
@@ -120,7 +129,7 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
     /// settles on the page it landed on (``restWatch``).
     private var restWatchTask: Task<Void, Never>?
     /// The swipe hint for loop reels (D23).
-    private(set) var peeker: ReelsPeekPlayer!
+    private(set) var peeker: ReelsPeekPlayer?
     /// Where a page's view waits, in the window under the collection view, until the collection view asks for its cell.
     private let parking = UIView()
     /// Test seam: false moves the offset without animation and settles at once (an animation needs a running display link).
@@ -162,11 +171,8 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
         // A parked page has the frame of the page on screen: VoiceOver must not reach (or activate) its overlay.
         parking.accessibilityElementsHidden = true
         view.addSubview(parking)
-        let layout = UICollectionViewFlowLayout()
-        layout.scrollDirection = .vertical
-        layout.minimumLineSpacing = 0
-        layout.minimumInteritemSpacing = 0
-        let collection = ReelsPagerCollectionView(frame: view.bounds, collectionViewLayout: layout)
+        let collection = pagerCollection
+        collection.frame = view.bounds
         collection.handsOffAtEnds = embedded
         collection.onEnteredWindow = { [weak self] in self?.restOnNearestPage() }
         collection.onLeftWindow = { [weak self] in
@@ -197,7 +203,6 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
             collection.register(ReelsPagerCell.self, forCellWithReuseIdentifier: Self.cellIdentifier(index))
         }
         view.addSubview(collection)
-        collectionView = collection
         peeker = ReelsPeekPlayer(collection: collection, overlay: view)
         model.peekSurface = { [weak self] in
             guard let self else { return (false, false) }
@@ -205,7 +210,7 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
         }
         model.showPeek = { [weak self] peek in
             guard let self else { return }
-            peeker.show(peek, rest: CGFloat(model.session.index) * pinnedHeight, pageHeight: pinnedHeight)
+            peeker?.show(peek, rest: CGFloat(model.session.index) * pinnedHeight, pageHeight: pinnedHeight)
         }
         // The slot went idle, or a cover or the background took the page: the hint ends where the page rests.
         playbackWatch = model.state.$playbackAllowed.removeDuplicates().sink { [weak self] allowed in
@@ -258,7 +263,7 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
 
     /// Whether the pager rests on the settled page, nothing moving it: where the swipe hint may start (D23).
     private var atRestForPeek: Bool {
-        guard isViewLoaded, pinnedSize.height > 0, collectionView.bounds.size == pinnedSize, !peeker.isActive, advance == nil else { return false }
+        guard isViewLoaded, pinnedSize.height > 0, collectionView.bounds.size == pinnedSize, peeker?.isActive != true, advance == nil else { return false }
         let rest = CGFloat(model.session.index) * pinnedHeight
         return !collectionView.isTracking && !collectionView.isDragging && !collectionView.isDecelerating
             && abs(collectionView.contentOffset.y - rest) < 1
@@ -301,8 +306,8 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
     private func slide(to page: Int) {
         guard model.reels.indices.contains(page) else { return }
         stopAdvance(atCurrentOffset: true)
-        peeker.cancel(restingAt: nil)
-        let collection = collectionView!
+        peeker?.cancel(restingAt: nil)
+        let collection = collectionView
         let target = CGPoint(x: 0, y: CGFloat(page) * pinnedHeight)
         guard abs(collection.contentOffset.y - target.y) >= 1 else { return settleIfAtRest() }
         let animator = UIViewPropertyAnimator(duration: Self.reelsAdvanceDuration, curve: .easeInOut) {
@@ -345,6 +350,7 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
     private var pinnedHeight: CGFloat { max(pinnedSize.height, 1) }
 
     private func page(atOffset offset: CGFloat) -> Int {
+        // trap-safe: scroll offset over a height of at least 1: UIKit geometry
         min(max(Int((offset / pinnedHeight).rounded()), 0), max(model.reels.count - 1, 0))
     }
 
@@ -359,6 +365,7 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
         guard height > 0, count > 0 else { return current }
         let position = offset / height
         if abs(position - CGFloat(current)) < 0.5 + anchorBand { return current }
+        // trap-safe: scroll offset over a height of at least 1: UIKit geometry
         return min(max(Int(position.rounded()), 0), count - 1)
     }
 
@@ -414,7 +421,7 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         stopAdvance(atCurrentOffset: true)
-        peeker.cancel(restingAt: nil)
+        peeker?.cancel(restingAt: nil)
         model.pagerMoveStarted()
     }
 
@@ -433,11 +440,11 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
     private func watchForRest(_ scrollView: UIScrollView) {
         restWatchTask?.cancel()
         restWatchTask = nil
-        guard !scrollView.isTracking, !scrollView.isDragging, !scrollView.isDecelerating, !peeker.isActive else { return }
+        guard !scrollView.isTracking, !scrollView.isDragging, !scrollView.isDecelerating, peeker?.isActive != true else { return }
         restWatchTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: Self.restWatchDelay)
-            guard let self, !Task.isCancelled, advance == nil, !peeker.isActive else { return }
-            let scrollView = collectionView!
+            guard let self, !Task.isCancelled, advance == nil, peeker?.isActive != true else { return }
+            let scrollView = collectionView
             guard !scrollView.isTracking, !scrollView.isDragging, !scrollView.isDecelerating else { return }
             settleIfAtRest()
         }

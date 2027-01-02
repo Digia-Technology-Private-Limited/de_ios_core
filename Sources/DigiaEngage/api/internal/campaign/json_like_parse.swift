@@ -25,20 +25,25 @@ extension Dictionary where Key == String, Value == Any {
     func int(_ key: String, default fallback: Int) -> Int {
         if let value = self[key] as? Int { return value }
         if let value = self[key] as? NSNumber { return value.intValue }
-        if let value = self[key] as? String, let parsed = Int(value) { return parsed }
+        if let value = self[key] as? String, let parsed = Int(value) { return parsed }  // trap-safe: failable parse of a string
         return fallback
     }
 
     func double(_ key: String, default fallback: Double) -> Double {
-        if let value = self[key] as? Double { return value }
-        if let value = self[key] as? NSNumber { return value.doubleValue }
-        if let value = self[key] as? String, let parsed = Double(value) { return parsed }
-        return fallback
+        let raw: Double?
+        if let value = self[key] as? Double { raw = value } else if let value = self[key] as? NSNumber {
+            raw = value.doubleValue
+        } else if let value = self[key] as? String { raw = Double(value) } else { raw = nil }
+        // A string-typed number ("nan", "inf", "1e999") parses to a non-finite
+        // Double; passing it on would poison every "clamp then Int()" that
+        // looks safe (audit RC-3: min(max(NaN,…)) stays NaN). Fall back instead.
+        guard let result = raw, result.isFinite else { return fallback }
+        return result
     }
 
     func long(_ key: String, default fallback: Int64) -> Int64 {
         if let value = self[key] as? NSNumber { return value.int64Value }
-        if let value = self[key] as? String, let parsed = Int64(value) { return parsed }
+        if let value = self[key] as? String, let parsed = Int64(value) { return parsed }  // trap-safe: failable parse of a string
         return fallback
     }
 
@@ -68,7 +73,7 @@ extension Dictionary where Key == String, Value == Any {
             !part.isEmpty && part.allSatisfy { $0.isASCII && $0.isNumber && (only == nil || $0 == only) }
         }
         guard parts.count <= 2, isDigits(parts[0]), parts.count == 1 || isDigits(parts[1], only: "0"),
-              let value = Int(parts[0]), value >= 1, value <= Int(Int32.max)
+              let value = Int(parts[0]), value >= 1, value <= Int(Int32.max)  // trap-safe: failable parse of a string
         else { return nil }
         return value
     }

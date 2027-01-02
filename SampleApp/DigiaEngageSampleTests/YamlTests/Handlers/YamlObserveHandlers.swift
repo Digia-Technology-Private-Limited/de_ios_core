@@ -68,7 +68,7 @@ let yamlObserveHandlers: [String: YamlHandler] = [
 
 /// The `sdk_health` rows the server received, flattened to `{ reason, stage,
 /// campaignKey, detail }`.
-@MainActor private func healthRows(_ world: YamlWorld) async -> [[String: Any]] {
+@MainActor func healthRows(_ world: YamlWorld) async -> [[String: Any]] {
     await trackBodies(world)
         .flatMap { $0["events"] as? [[String: Any]] ?? [] }
         .filter { ($0["event_name"] as? String) == "sdk_health" && world.isFromThisInstall($0) }

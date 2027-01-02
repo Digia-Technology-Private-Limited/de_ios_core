@@ -48,8 +48,8 @@ struct CanvasSurveyPanel: View {
                         validationError = message
                     }
                 )
-            } else {
-                EmptyView()
+            } else if !vm.isComplete {
+                ShieldRenderFailureView(surface: .survey, payload: SDKInstance.shared.surveyOrchestrator.state?.payload)
             }
         }
         .onAppear {
@@ -81,6 +81,12 @@ struct CanvasSurveyPanel: View {
         .onDisappear {
             sceneTransition.stop()
             performWithoutAnimation { previousFrame = nil }
+            // The survey left the screen: a pending auto-advance or timer tick
+            // must not advance or close a showing that no longer exists.
+            autoAdvanceTask?.cancel()
+            autoAdvanceTask = nil
+            timerTask?.cancel()
+            timerTask = nil
         }
     }
 
@@ -169,6 +175,7 @@ struct CanvasSurveyPanel: View {
     }
 
     private func primary() {
+        guard ShieldPoint.pass(.survey, .callback, SDKInstance.shared.surveyOrchestrator.state?.payload) else { return }
         if showingWelcome {
             SDKInstance.shared.surveyReporter.reportSurveyWelcomeStart()
             SDKInstance.shared.surveyReporter.reportSurveyStartClicked()

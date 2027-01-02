@@ -127,7 +127,8 @@ final class DigiaOverlayController: ObservableObject {
         guard nudgeAutoDismissTask == nil, let nudge = activeNudge else { return }
         let afterMs = nudge.config.surface.autoDismissAfterMs
         guard afterMs > 0 else { return }
-        let nanoseconds = UInt64(afterMs) * 1_000_000
+        // Audit P0-08/C-3: saturating — never UInt64(x) * 1e6 by hand.
+        let nanoseconds = DigiaSafe.nanoseconds(ms: afterMs)
         nudgeAutoDismissTask = Task { [weak self] in
             do {
                 if let sleep = Self.autoDismissSleepForTesting {
@@ -136,7 +137,9 @@ final class DigiaOverlayController: ObservableObject {
                     try await Task.sleep(nanoseconds: nanoseconds)
                 }
             } catch { return }
-            guard !Task.isCancelled, self?.activeNudge?.id == nudge.id else { return }
+            guard !Task.isCancelled, self?.activeNudge?.id == nudge.id,
+                ShieldPoint.pass(.nudge, .timer, nudge.payload)
+            else { return }
             SDKInstance.shared.nudgeOrchestrator.markNudgeDismissed(reason: .autoTimeout)
         }
     }
