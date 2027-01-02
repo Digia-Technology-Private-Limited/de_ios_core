@@ -283,17 +283,6 @@ private func normalizedKey(_ value: String) -> String {
         .replacingOccurrences(of: "-", with: "")
 }
 
-private func canvasSurveyDouble(_ value: JSONValue?) -> Double? {
-    guard let number = designNumber(unwrapLiteral(canvasSurveyJsonAny(value))), number.isFinite else {
-        return nil
-    }
-    return number
-}
-
-private func canvasSurveyInt(_ value: JSONValue?) -> Int? {
-    canvasSurveyDouble(value).map(Int.init)
-}
-
 private func choiceLayout(_ value: String?) -> CanvasSurveyChoiceLayout {
     switch value {
     case "row": return .row

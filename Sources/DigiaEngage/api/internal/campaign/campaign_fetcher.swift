@@ -58,7 +58,7 @@ struct CampaignFetcher {
         do {
             let serverTime = response.headers.first {
                 $0.key.caseInsensitiveCompare("X-Digia-Server-Time-Ms") == .orderedSame
-            }.flatMap { Int64($0.value) }
+            }.flatMap { Int64($0.value) }  // trap-safe: failable parse of a string
             return try Self.parse(
                 response.body ?? Data(),
                 devicePlatform: "ios",

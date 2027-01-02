@@ -71,6 +71,7 @@ struct TimelineWireStringsTests {
         #expect(TimelineReason.waitStarted.wire == "wait_started")
         #expect(TimelineReason.waitInProgress.wire == "wait_in_progress")
         #expect(TimelineReason.internalError.wire == "internal_error")
+        #expect(TimelineReason.sdkCrash.wire == "sdk_crash")
         #expect(TimelineReason.waitCancelled.wire == "wait_cancelled")
         #expect(TimelineReason.waitEnded.wire == "wait_ended")
         #expect(TimelineReason.splashSelected.wire == "splash_selected")
@@ -84,7 +85,7 @@ struct TimelineWireStringsTests {
         #expect(TimelineReason.splashDismissed.wire == "splash_dismissed")
         #expect(TimelineReason.splashAbandoned.wire == "splash_abandoned")
         #expect(CEPPluginReason.bridgeUnavailable.wire == "cep_bridge_unavailable")
-        #expect(TimelineReason.allCases.count == 58)
+        #expect(TimelineReason.allCases.count == 59)
     }
 
     /// The delivery enums *are* the timeline's reasons for a delivery — no
@@ -145,6 +146,7 @@ struct TimelineWireStringsTests {
                 "app_event_queue_full",
                 "digia_managed",
                 "story_present_failed",
+                "sdk_crash",
             ])
     }
 
@@ -185,6 +187,11 @@ struct TimelineWireStringsTests {
         #expect(HealthReasons.detailKeys["app_event_blocked"] == [])
         #expect(HealthReasons.detailKeys["app_event_queue_full"] == [])
         #expect(HealthReasons.detailKeys["digia_managed"] == [])
+        #expect(
+            HealthReasons.detailKeys["sdk_crash"] == [
+                "exception_type", "stack_summary", "entry_point", "is_third_party",
+                "surface_type", "attribution",
+            ])
         // Every allowlisted reason has an explicit projection, even if empty —
         // an absent entry and an empty list must never be conflated.
         for reason in HealthReasons.reasons {
@@ -199,6 +206,7 @@ struct TimelineWireStringsTests {
             "plugin_not_registered", "video_decoder_busy",
             "plugin_not_registered", "user_hash_unverified", "app_event_invalid",
             "app_event_rate_limited", "app_event_blocked", "app_event_queue_full",
+            "sdk_crash",
         ])
         #expect(HealthReasons.dedupExtraKeys == [
             "unknown_design_token": ["token"],
@@ -213,6 +221,7 @@ struct TimelineWireStringsTests {
             "internal_error": ["exception_class"],
             "gated_trigger_expired": ["signal"],
             "user_hash_unverified": ["cause", "user_ref"],
+            "sdk_crash": ["record_id"],
         ])
         #expect(HealthReasons.liveTestBlockerKey == "blocking_live_test")
     }

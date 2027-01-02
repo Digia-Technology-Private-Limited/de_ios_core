@@ -112,7 +112,7 @@ final class SurveyReporter {
         let values = Self.stringArray(answer["values"])
         let viewedKey = Self.questionKey(token: state.token, nodeId: stepId)
         let timeToAnswerMs: Int64? = questionViewedAt[viewedKey].map {
-            Int64(SurveyClock.now().timeIntervalSince($0) * 1000)
+            Int64(SurveyClock.now().timeIntervalSince($0) * 1000)  // trap-safe: time since a date this process made
         }
         questionViewedAt.removeValue(forKey: viewedKey)
         let scaleBounds = block.flatMap(Self.scaleBounds)
@@ -175,6 +175,7 @@ final class SurveyReporter {
             SurveyEvent.Completed(
                 itemTotal: state.config.itemTotal,
                 answeredCount: answeredCount,
+                // trap-safe: time since a date this process made
                 timeToCompleteMs: Int64(SurveyClock.now().timeIntervalSince(state.startedAt) * 1000),
                 response: Self.foundation(response)
             ),
@@ -325,8 +326,8 @@ final class SurveyReporter {
         default: return nil
         }
         return (
-            min: block.scaleMin.map { Int($0.rounded()) } ?? defaults.min,
-            max: block.scaleMax.map { Int($0.rounded()) } ?? defaults.max
+            min: block.scaleMin.flatMap { DigiaSafe.int($0.rounded()) } ?? defaults.min,
+            max: block.scaleMax.flatMap { DigiaSafe.int($0.rounded()) } ?? defaults.max
         )
     }
 

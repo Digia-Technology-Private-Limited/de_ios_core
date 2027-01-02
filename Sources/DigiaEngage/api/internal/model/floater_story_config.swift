@@ -163,7 +163,8 @@ struct FloaterStoryBehaviorConfig: Equatable {
             startExpanded: j.string("initialState", default: "collapsed") == "expanded",
             expandTransition: .sdkExpand,
             collapseTransition: .sdkCollapse,
-            autoDismissAfterMs: j.positiveInt("autoDismissAfterMs"),
+            // Audit P0-08: same Int32.max cap as the PiP path and nudge path.
+            autoDismissAfterMs: j.positiveInt("autoDismissAfterMs").map { min($0, ClientLimits.autoDismissAfterMs) },
             reshowOnReturn: j.bool("reshowOnReturn", default: false),
             pauseWhenObscured: j.bool("pauseWhenObscured", default: false)
         )

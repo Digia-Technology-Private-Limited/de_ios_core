@@ -163,12 +163,12 @@ struct StoryThumbnailPlaybackConfig: Equatable {
         let rawStart = json.double("startTimeMs", default: 0)
         let start =
             rawStart.isFinite && rawStart >= 0 && rawStart < Double(Int64.max)
-                ? Int64(rawStart)
+                ? Int64(rawStart)  // trap-safe: guarded finite and below Int64.max
                 : 0
         let rawDuration = json.double("durationMs", default: 0)
         let fixedDuration =
             rawDuration.isFinite && rawDuration > 0 && rawDuration < Double(Int64.max)
-                ? Int64(rawDuration)
+                ? Int64(rawDuration)  // trap-safe: guarded finite and below Int64.max
                 : nil
         let mode: StoryThumbnailDurationMode =
             json.string("durationMode", default: "full") == "fixed" && fixedDuration != nil

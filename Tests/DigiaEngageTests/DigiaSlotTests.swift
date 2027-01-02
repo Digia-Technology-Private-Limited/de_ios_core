@@ -35,6 +35,41 @@ extension DigiaEngageTests {
             }
         }
 
+        // Production lines: `shieldRenderPoint` in the slot's body and the
+        // dismissal behind `ShieldInjectedRenderFailure`.
+        @Test("an inline campaign that cannot render is dismissed and the slot collapses")
+        func inlineRenderFailureCollapsesSlot() async throws {
+            try start([inlineJson("fault_inline", slotKey: "fault_slot")])
+            defer {
+                DigiaFault.arm("")
+                sdk.resetForTesting()
+            }
+            let window = makeWindow()
+            let host = UIHostingController(rootView: DigiaSlot("fault_slot"))
+            window.rootViewController = host
+            defer { window.rootViewController = nil }
+
+            func height() -> CGFloat { host.sizeThatFits(in: CGSize(width: 390, height: 844)).height }
+
+            // What an empty slot measures here (the hosting controller's safe area).
+            await settle()
+            let empty = height()
+
+            let healthy = deliver("fault_inline", "cep-ok")
+            await settle()
+            #expect(height() > empty)
+            sdk.clearInlineContent(["fault_slot"])
+            await settle()
+            #expect(healthy.isSettled)
+
+            DigiaFault.arm("inline.render@fault_inline")
+            let failing = deliver("fault_inline", "cep-bad")
+            await settle()
+            #expect(failing.isSettled)
+            #expect(sdk.inlineController.slotOccupants.isEmpty)
+            #expect(height() == empty)
+        }
+
         @Test("a mounted slot impresses the same CEP campaign ID again after a clear")
         func slotRerendersSameCepCampaignIdAfterClear() async throws {
             try start([inlineJson("slot-test", slotKey: "slot_test")])

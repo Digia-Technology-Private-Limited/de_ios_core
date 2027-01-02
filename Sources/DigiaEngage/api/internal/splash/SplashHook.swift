@@ -58,19 +58,19 @@ final class SplashHook {
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: UIScene.willConnectNotification, object: nil, queue: .main) { [weak self] note in
             let scene = note.object as? UIWindowScene
-            MainActor.assumeIsolated { self?.sceneWillConnect(scene) }
+            MainActor.assumeIsolated { self?.sceneWillConnect(scene) }  // trap-safe: observer on queue .main
         })
         observers.append(center.addObserver(forName: UIWindow.didBecomeVisibleNotification, object: nil, queue: .main) { [weak self] note in
             let window = note.object as? UIWindow
-            MainActor.assumeIsolated { self?.windowBecameVisible(window) }
+            MainActor.assumeIsolated { self?.windowBecameVisible(window) }  // trap-safe: observer on queue .main
         })
         // A deferred launch decides at the first of these. `willEnterForeground` comes first, and the
         // SDK sends `app_opened` from it, so the decision must land before that: see `willEnterForeground()`.
         observers.append(center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.willEnterForeground() }
+            MainActor.assumeIsolated { self?.willEnterForeground() }  // trap-safe: observer on queue .main
         })
         observers.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.becameActive() }
+            MainActor.assumeIsolated { self?.becameActive() }  // trap-safe: observer on queue .main
         })
     }
 

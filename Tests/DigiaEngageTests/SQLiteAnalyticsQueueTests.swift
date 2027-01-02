@@ -101,6 +101,16 @@ struct SQLiteAnalyticsQueueTests {
         await second.close()
     }
 
+    @Test("a creation time no integer can hold is stored, not trapped on")
+    func absurdCreationTime() async {
+        let db = TempDatabase()
+        let queue = db.queue()
+        queue.append(entry("e1", at: 1e300), maxEvents: 5)
+        queue.append(entry("e2", at: .nan), maxEvents: 5)
+        #expect(await ids(queue) == ["e1", "e2"])
+        await queue.close()
+    }
+
     @Test("drops the oldest events beyond the cap")
     func enforcesCap() async {
         let db = TempDatabase()

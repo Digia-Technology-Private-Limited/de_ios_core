@@ -386,6 +386,8 @@ private struct CaseInsensitiveHeaders {
     }
 
     var dictionary: [String: String] {
+        // trap-safe: `entries` is keyed by lowercased name upstream, so the
+        // mapped pairs are unique by construction.
         Dictionary(uniqueKeysWithValues: entries.values.map { ($0.name, $0.value) })
     }
 }

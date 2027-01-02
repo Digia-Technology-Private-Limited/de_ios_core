@@ -70,7 +70,7 @@ final class SplashWindow {
     func fadeOut(completion: @escaping () -> Void) {
         guard let window else { completion(); return }
         UIView.animate(withDuration: 0.2, animations: { window.alpha = 0 }) { [weak self] _ in
-            MainActor.assumeIsolated {
+            MainActor.assumeIsolated {  // trap-safe: UIView completion runs on the main thread
                 self?.detach()
                 completion()
             }
@@ -100,7 +100,7 @@ private final class SplashHostingController: UIHostingController<SplashView>, Sp
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+    required init?(coder: NSCoder) { return nil }
 
     override func viewDidLoad() {
         super.viewDidLoad()

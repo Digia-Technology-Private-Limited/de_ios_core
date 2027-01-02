@@ -15,7 +15,7 @@ private let log = DigiaLogger()
 /// change: every function below ran on `SDKInstance` before.
 @MainActor
 final class GamificationOrchestrator: ObservableObject {
-    private unowned let sdk: SDKInstance
+    private unowned let sdk: SDKInstance  // trap-safe: the only SDKInstance is `static let shared`; it is never released in an app
 
     /// Gamification skin files, cached immutable by skin id + version.
     /// Recreated when the SDK config limits land (cached first, then fetched).
@@ -65,7 +65,7 @@ final class GamificationOrchestrator: ObservableObject {
         self.skinFileCache = SkinFileCache(
             networkClient: sdk.networkClient,
             fileMaxBytes: sdk.gameSkinLimits.skinFileMaxBytes,
-            cacheMaxBytes: Int64(sdk.gameSkinLimits.skinCacheMaxBytes))
+            cacheMaxBytes: Int64(sdk.gameSkinLimits.skinCacheMaxBytes))  // trap-safe: integer widening, cannot overflow
         self.gameOutcomeSource = HttpGameOutcomeSource(networkClient: sdk.networkClient)
     }
 
@@ -76,7 +76,7 @@ final class GamificationOrchestrator: ObservableObject {
         skinFileCache = SkinFileCache(
             networkClient: sdk.networkClient,
             fileMaxBytes: limits.skinFileMaxBytes,
-            cacheMaxBytes: Int64(limits.skinCacheMaxBytes))
+            cacheMaxBytes: Int64(limits.skinCacheMaxBytes))  // trap-safe: integer widening, cannot overflow
     }
 
     /// Prefetches every gamification skin on campaign sync, so a later show
@@ -123,7 +123,7 @@ final class GamificationOrchestrator: ObservableObject {
                 self.storeRewards(response)
             case .failure(let error):
                 log.d("Rewards fetch failed (\(error))")
-                let durationMs = Int(Date().timeIntervalSince(start) * 1000)
+                let durationMs = Int(Date().timeIntervalSince(start) * 1000)  // trap-safe: time since a date this process made
                 SDKInstance.shared.events.toDigia(
                     GameRewardsFailedEvent(
                         health: GameHealthContext(
@@ -211,7 +211,7 @@ final class GamificationOrchestrator: ObservableObject {
                 race.continuation = continuation
                 Task { @MainActor in await refresh.value; race.finish() }
                 Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: UInt64(Self.pageURLWaitSeconds * 1_000_000_000))
+                    try? await Task.sleep(nanoseconds: DigiaSafe.nanoseconds(seconds: Self.pageURLWaitSeconds))
                     race.finish()
                 }
             }

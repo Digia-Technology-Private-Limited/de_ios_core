@@ -637,6 +637,7 @@ struct CampaignCanvasStage: View {
                 .ignoresSafeArea()
             )
         }
+        layer.closeOnFailure(of: environment.digiaCampaignKey) { layer.dismiss() }
     }
 }
 
@@ -1204,7 +1205,10 @@ func timerUnitValues(
     ]
     let configured = factors.filter { visibility[$0.0] != .hide }
     guard let smallest = configured.last?.1 else { return [] }
-    let safe = max(0, remainingSeconds)
+    // Audit P2-06: clamp first — (safe + smallest - 1) traps past Int64.max.
+    // The only caller bounds remainingSeconds far below this; the clamp is
+    // the belt that keeps the expression total for any future caller.
+    let safe = min(max(0, remainingSeconds), Int64.max - 86_400)
     let rounded = ((safe + smallest - 1) / smallest) * smallest
     let values = configured.enumerated().map { index, entry -> (CampaignTimerUnit, Int64) in
         let higher = index > 0 ? configured[index - 1].1 : Int64.max
@@ -1381,8 +1385,8 @@ private struct CampaignCanvasTextView: View {
             if span.decoration == .underline, let offset = span.decorationOffset {
                 attributes[.digiaDecorationOffset] = offset
             }
-            if !span.actions.isEmpty {
-                attributes[.link] = URL(string: "digia-canvas://span/\(index)")!
+            if !span.actions.isEmpty, let spanURL = URL(string: "digia-canvas://span/\(index)") {
+                attributes[.link] = spanURL
             }
             result.append(
                 NSAttributedString(
@@ -1410,7 +1414,7 @@ internal struct CanvasRichText: UIViewRepresentable {
             _ textView: UITextView, shouldInteractWith URL: URL, in characterRange: NSRange,
             interaction: UITextItemInteraction
         ) -> Bool {
-            guard URL.scheme == "digia-canvas", let index = Int(URL.lastPathComponent),
+            guard URL.scheme == "digia-canvas", let index = Int(URL.lastPathComponent),  // trap-safe: failable parse of a string
                 spans.indices.contains(index)
             else { return false }
             onSpan?(spans[index])

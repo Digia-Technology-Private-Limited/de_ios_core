@@ -56,6 +56,7 @@ struct SplashTimeline: Equatable, Sendable {
     /// The app is loading. Several calls are fine: the lowest cap wins, so a recreated screen that
     /// calls again with the default cannot raise it. A call after `finish` does not hold again.
     mutating func beginLoading(maxWaitSeconds: TimeInterval) {
+        // trap-safe: finite, clamped to 0...10 s
         let ms = maxWaitSeconds.isFinite ? Int(max(0, min(maxWaitSeconds, 10)) * 1000) : Self.maxWaitCeilingMs
         if finishedAt == nil { loadingBegun = true }
         maxWaitMs = min(maxWaitMs, ms)

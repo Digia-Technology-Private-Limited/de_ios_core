@@ -133,7 +133,7 @@ struct DigiaFont {
         guard let data = CTFontCopyTable(font as CTFont, CTFontTableTag(kCTFontTableOS2), []),
               CFDataGetLength(data) >= 6,
               let bytes = CFDataGetBytePtr(data) else { return nil }
-        let value = Int(bytes[4]) << 8 | Int(bytes[5])
+        let value = Int(bytes[4]) << 8 | Int(bytes[5])  // trap-safe: two font-table bytes
         return value > 0 ? value : nil
     }
 

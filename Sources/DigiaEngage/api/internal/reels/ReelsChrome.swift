@@ -87,7 +87,9 @@ struct ReelsChromeLayer: View {
                     muteAvailable: !muteHidden, sharedChromeButtons: true,
                     stageScale: chrome.map { $0.width > 0 ? width / $0.width : 1 } ?? 1)
             )
+            // trap-safe: run by a SwiftUI button on the main thread
             .environment(\.canvasStoryClose, CanvasStoryCallback(run: { MainActor.assumeIsolated { onClose() } }))
+            // trap-safe: run by a SwiftUI button on the main thread
             .environment(\.canvasStoryToggleMute, CanvasStoryCallback(run: { MainActor.assumeIsolated { toggleMute() } }))
         }
     }

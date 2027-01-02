@@ -119,7 +119,7 @@ enum RuleEvaluator {
             return names.contains(name)
         case (.event(let name, let whereClause), .event(let eventName, let properties)):
             return name == eventName
-                && (whereClause == nil || isTrue(whereClause!, values: [.prop: properties]))
+                && (whereClause.map { isTrue($0, values: [.prop: properties]) } ?? true)
         case (.anchorVisible(let keys), .anchorVisible(let key)):
             return keys.contains(key)
         case (.slotVisible(let slots), .slotVisible(let slot)):
@@ -274,7 +274,7 @@ enum RuleEvaluator {
     private static func versionParts(_ version: String) -> [Int] {
         version.split(separator: ".", omittingEmptySubsequences: false).map { part in
             let digits = part.prefix { $0.isASCII && $0.isNumber }
-            return Int(digits) ?? 0
+            return Int(digits) ?? 0  // trap-safe: failable parse of a string
         }
     }
 }

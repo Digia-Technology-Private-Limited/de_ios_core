@@ -461,10 +461,10 @@ extension CaptureEdgeRect {
             return
         }
         self.init(
-            left: Int(edges[0].rounded()),
-            top: Int(edges[1].rounded()),
-            right: Int(edges[2].rounded()),
-            bottom: Int(edges[3].rounded())
+            left: Int(edges[0].rounded()),  // trap-safe: guarded finite and below 1e9 above
+            top: Int(edges[1].rounded()),  // trap-safe: guarded finite and below 1e9 above
+            right: Int(edges[2].rounded()),  // trap-safe: guarded finite and below 1e9 above
+            bottom: Int(edges[3].rounded())  // trap-safe: guarded finite and below 1e9 above
         )
     }
 }
@@ -478,12 +478,12 @@ internal enum UIKitCaptureFacts {
               window.effectiveUserInterfaceLayoutDirection == .leftToRight else { return nil }
         let insets = window.safeAreaInsets
         let windowBounds = CaptureEdgeRect(
-            left: 0, top: 0, right: Int(bounds.width.rounded()), bottom: Int(bounds.height.rounded())
+            left: 0, top: 0, right: DigiaSafe.int(bounds.width.rounded()) ?? 0, bottom: DigiaSafe.int(bounds.height.rounded()) ?? 0
         )
         let appContent = CaptureEdgeRect(
-            left: Int(insets.left.rounded()), top: Int(insets.top.rounded()),
-            right: Int((bounds.width - insets.right).rounded()),
-            bottom: Int((bounds.height - insets.bottom).rounded())
+            left: DigiaSafe.int(insets.left.rounded()) ?? 0, top: DigiaSafe.int(insets.top.rounded()) ?? 0,
+            right: DigiaSafe.int((bounds.width - insets.right).rounded()) ?? 0,
+            bottom: DigiaSafe.int((bounds.height - insets.bottom).rounded()) ?? 0
         )
         guard !appContent.isEmpty else { return nil }
         return CaptureSourceFrame(

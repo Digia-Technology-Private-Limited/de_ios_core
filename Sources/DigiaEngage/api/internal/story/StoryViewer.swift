@@ -195,8 +195,9 @@ final class StoryViewerSession: ObservableObject {
             isCompleted = true
             settleForeground(now: now)
             reporter.onCompleted(
+                // trap-safe: time since a date this process made
                 total: stories.count, timeToCompleteMs: Int64((now - openedAt) * 1_000),
-                engagedMs: Int64(engagedSeconds * 1_000))
+                engagedMs: Int64(engagedSeconds * 1_000))  // trap-safe: time since a date this process made
         }
         if restartOnCompleted { loopToFirstPage() } else { dismiss() }
     }
@@ -230,6 +231,7 @@ final class StoryViewerSession: ObservableObject {
         guard !isCompleted, !dismissalReported else { return }
         dismissalReported = true
         settleForeground(now: now)
+        // trap-safe: time since a date this process made
         reporter.onDismissed(index: currentIndex, watchMs: Int64(pageSeconds * 1_000))
     }
 
@@ -511,6 +513,7 @@ struct StoryViewer<Chrome: View>: View {
                 Color.black.ignoresSafeArea()
                 if let item = session.currentItem {
                     page(item: item, index: session.currentIndex)
+                        .shieldRenderPoint(.story, shieldPayload)
                         .id("\(session.currentIndex)-\(session.replayTick)")
                         .frame(width: proxy.size.width, height: proxy.size.height)
                         .clipped()
@@ -686,7 +689,15 @@ struct StoryViewer<Chrome: View>: View {
 
     // MARK: Timing
 
+    /// The campaign whose story is open: an inline one's, else the story floater's.
+    private var shieldPayload: CEPTriggerPayload? {
+        SDKInstance.shared.controller.activeStoryOverlay?.payload
+            ?? SDKInstance.shared.inlineController.getCampaign(campaignKey: campaignKey)
+            ?? SDKInstance.shared.floaterStoryOrchestrator.state?.payload
+    }
+
     private func tick() {
+        guard ShieldPoint.pass(.story, .timer, shieldPayload) else { return }
         // The network got slower or faster (or a warm measured it): re-plan the window.
         if slowSource().isSlow != plannedSlow { drivePlan() }
         guard session.currentItem != nil else { return }

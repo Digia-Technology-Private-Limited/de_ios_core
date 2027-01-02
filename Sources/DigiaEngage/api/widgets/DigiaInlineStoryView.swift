@@ -29,6 +29,7 @@ struct DigiaInlineStoryView: View {
     }
 
     private func openStory(at index: Int, handover: StoryHandover?) {
+        guard ShieldPoint.pass(.story, .callback, payload) else { return }
         // Reported only for a story that was shown.
         guard SDKInstance.shared.controller.showStoryOverlay(
             config: config,

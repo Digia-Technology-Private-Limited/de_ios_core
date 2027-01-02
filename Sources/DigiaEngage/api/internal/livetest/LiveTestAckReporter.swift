@@ -87,7 +87,8 @@ final class LiveTestAckReporter {
     /// `received` that lands after the `failed` it preceded changes nothing.
     private func post(_ body: [String: Any], endpoint: String = DigiaEndpoints.liveTestAck) {
         guard config != nil else { return }
-        guard let data = try? JSONSerialization.data(withJSONObject: body) else { return }
+        // Audit P0-17: JSONSafe — a live-test NaN payload would raise through try?.
+        guard let data = JSONSafe.data(body) else { return }
 
         let headers = ["Content-Type": "application/json"]
 
@@ -100,7 +101,7 @@ final class LiveTestAckReporter {
             for attempt in 0...pauses.count {
                 if attempt > 0 {
                     try? await Task.sleep(
-                        nanoseconds: UInt64(max(pauses[attempt - 1], 0) * 1_000_000_000))
+                        nanoseconds: UInt64(max(pauses[attempt - 1], 0) * 1_000_000_000))  // trap-safe: fixed retry pauses
                 }
                 let isLastAttempt = attempt == pauses.count
                 do {

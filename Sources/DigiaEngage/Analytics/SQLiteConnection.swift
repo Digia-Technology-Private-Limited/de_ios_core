@@ -71,7 +71,7 @@ final class SQLiteConnection {
         try withStatement(sql, arguments) { statement in
             try check(sqlite3_step(statement), expecting: SQLITE_DONE)
         }
-        return Int(sqlite3_changes(handle))
+        return Int(sqlite3_changes(handle))  // trap-safe: SQLite integer, 64-bit Int
     }
 
     /// Runs one query, calling [row] for each result row.
@@ -115,7 +115,7 @@ final class SQLiteConnection {
         guard let statement else { return }
         defer { sqlite3_finalize(statement) }
         for (index, value) in arguments.enumerated() {
-            let position = Int32(index + 1)
+            let position = Int32(index + 1)  // trap-safe: SQL argument count
             switch value {
             case .text(let text):
                 try check(sqlite3_bind_text(statement, position, text, -1, SQLITE_TRANSIENT))

@@ -89,7 +89,7 @@ struct CanvasSurveyAnswerMetrics: Equatable {
             return 1
         case .grid:
             let columns = max(1, effectiveStyle.columns > 1 ? effectiveStyle.columns : 2)
-            return Int(ceil(Double(count) / Double(columns)))
+            return Int(ceil(Double(count) / Double(columns)))  // trap-safe: two small counts
         case .list:
             return count
         }

@@ -26,7 +26,7 @@ final class GamificationSurface: CampaignSurface {
 
     init(_ sdk: SDKInstance) { self.sdk = sdk }
 
-    private unowned let sdk: SDKInstance
+    private unowned let sdk: SDKInstance  // trap-safe: the only SDKInstance is `static let shared`; it is never released in an app
 
     /// Whether this OS can show a game. A `var` so tests can override it;
     /// production reads the real floor (`GamePresenter` keeps its own check).
@@ -230,6 +230,7 @@ final class GamificationSurface: CampaignSurface {
     /// the tap already sent its CEP click (an inline primary CTA's
     /// `cta_primary`), so one tap is one CEP Clicked.
     func openFromEntry(_ payload: CEPTriggerPayload, reportClick: Bool = true) {
+        guard ShieldPoint.pass(.gamification, .callback, payload) else { return }
         guard let campaign = entryCampaign(payload),
               let config = campaign.gamificationConfig
         else {
@@ -297,6 +298,18 @@ final class GamificationSurface: CampaignSurface {
     func dismiss(_ payload: CEPTriggerPayload) {
         guard let game = sdk.controller.activeGame ?? GamePresenter.loading,
               surfaceOwns(game.request.payload, payload: payload)
+        else { return }
+        game.dismiss(reason: GamePresentation.cancelledReason)
+    }
+
+    /// The crash-shield path: closes the crashed campaign's game (direct or
+    /// entry-opened) as `cancelled` — the SDK withdrawing the presentation,
+    /// never a user close — matched by campaign rather than delivery. The
+    /// granted chance is kept: a tap after the crash reuses the grant exactly
+    /// as after any other dismissal.
+    func dismissForFailure(cepCampaignId: String) {
+        guard let game = sdk.controller.activeGame ?? GamePresenter.loading,
+              game.request.payload.cepCampaignId == cepCampaignId
         else { return }
         game.dismiss(reason: GamePresentation.cancelledReason)
     }
