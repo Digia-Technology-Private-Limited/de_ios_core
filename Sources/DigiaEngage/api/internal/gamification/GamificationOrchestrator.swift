@@ -9,10 +9,10 @@ private let log = DigiaLogger()
 /// and rewards state, host-action execution for games, entry-close handling,
 /// and skin event reporting.
 ///
-/// `SDKInstance` keeps one `gamification` property and one-line delegations
-/// for the public API (`openRewards`, `refreshRewards`, rewards state); the
-/// rewards views and the game surfaces reach in for the rest. No behaviour
-/// change: every function below ran on `SDKInstance` before.
+/// `SDKInstance` keeps one `gamification` property and a one-line delegation
+/// for the public API (`openRewards`); the rewards page and the game surfaces
+/// reach in for the rest. No behaviour change: every function below ran on
+/// `SDKInstance` before.
 @MainActor
 final class GamificationOrchestrator: ObservableObject {
     private unowned let sdk: SDKInstance
@@ -37,7 +37,7 @@ final class GamificationOrchestrator: ObservableObject {
         }
     )
 
-    /// The latest `getRewards` answer, driving the rewards page and widget.
+    /// The latest `getRewards` answer, read by the rewards page for its address.
     /// Nil until the first fetch; a failed fetch keeps the previous one.
     @Published private(set) var rewardsResponse: GameRewardsResponse?
     /// Campaigns from the latest `getRewards` that are paused or ended — and
@@ -106,7 +106,7 @@ final class GamificationOrchestrator: ObservableObject {
 
     // MARK: - Rewards
 
-    /// Fetches `getRewards` and stores it for the page and the widget. Calls
+    /// Fetches `getRewards` and stores it for the page. Calls
     /// coalesce while one is in flight; a failure logs and keeps the last
     /// response, so the page degrades to previous content (or the empty
     /// message) instead of failing. With no user there is nothing to fetch:
@@ -222,20 +222,6 @@ final class GamificationOrchestrator: ObservableObject {
         return RewardsPageURL.resolve(
             pageUrl: rewardsResponse?.pageUrl,
             environment: sdk.config?.environment ?? .production)
-    }
-
-    /// Follows the widget's tap action: opens one chance the way an entry
-    /// does, or opens the rewards page.
-    func handleRewardsWidgetTap() {
-        guard let response = rewardsResponse else { refreshRewards(); return }
-        switch GameRewardsResponse.widgetTap(chances: response.chances, widget: response.widget) {
-        case .openChance(let chanceId):
-            if let chance = response.chances.first(where: { $0.chanceId == chanceId }) {
-                openGameForRewardsChance(chance)
-            }
-        case .openPage:
-            openRewards()
-        }
     }
 
     /// Opens the game for a rewards chance the same way an entry does. The
