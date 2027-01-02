@@ -99,7 +99,14 @@ struct GamificationConfig: Equatable {
 
         var entryCanvas: GamificationEntryCanvas?
         switch entryKind {
-        case .inlineTeaser, .floating:
+        case .inlineTeaser:
+            // An inline teaser that cannot be read is kept with no entry canvas, so its
+            // trigger is routed and dropped as `invalid_config` (`missing_config`)
+            // instead of as an unknown campaign.
+            entryCanvas = parseEntryCanvas(
+                kind: entryKind, templateConfig: templateConfig, slotKey: slotKey,
+                designTokens: designTokens)
+        case .floating:
             entryCanvas = parseEntryCanvas(
                 kind: entryKind, templateConfig: templateConfig, slotKey: slotKey,
                 designTokens: designTokens)
