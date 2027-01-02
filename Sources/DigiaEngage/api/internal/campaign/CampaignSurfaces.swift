@@ -123,6 +123,18 @@ final class SurveySurface: CampaignSurface {
 
     func dismiss(_ payload: CEPTriggerPayload) {
         guard surfaceOwns(sdk.surveyOrchestrator.state?.payload, payload: payload) else { return }
+        // A CEP cancel of a survey on screen ends it like any close: Digia gets its Dismissed(cancelled) with
+        // the dwell and progress, and the CEP the same outcome. A watchdog's teardown reaches here already
+        // settled, unseen, and stays silent.
+        if sdk.coordinator.ownerOf(payload)?.state == .displaying {
+            let progress = sdk.surveyOrchestrator.progress()
+            sdk.surveyReporter.markSurveyDismissed(
+                abandonedAtItem: progress?.abandonedAtItem,
+                answeredCount: progress?.answeredCount,
+                reason: .cancelled
+            )
+            return
+        }
         sdk.surveyOrchestrator.dismiss()
     }
 }
@@ -218,6 +230,13 @@ final class GuideSurface: CampaignSurface {
             sdk.activeExternalGuide = nil
         }
         if surfaceOwns(sdk.guideOrchestrator.state?.payload, payload: payload) {
+            // A CEP cancel of a guide on screen, or between its steps, ends it like any close: Digia gets
+            // its Dismissed(cancelled) with the dwell, and the CEP the same outcome. A watchdog's teardown
+            // reaches here already settled, unseen, and stays silent.
+            if sdk.coordinator.ownerOf(payload)?.state == .displaying {
+                sdk.guideOrchestrator.dismissGuide(reason: .cancelled)
+                return
+            }
             sdk.guideOrchestrator.dismissIfActive(payloadId: payload.cepCampaignId)
             // A cancel never reaches the dwell report, so end the timer here; left running, the
             // next showing of this campaign is never recorded as displayed.

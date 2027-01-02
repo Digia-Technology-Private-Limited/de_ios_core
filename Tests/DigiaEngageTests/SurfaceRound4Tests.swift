@@ -198,5 +198,26 @@ extension DigiaEngageTests {
             #expect(props["abandoned_at_item"] as? Int == 2)
             #expect(props["answered_count"] as? Int == 1)
         }
+
+        @Test("a survey the CEP cancels while it shows sends Dismissed(cancelled) with its progress")
+        func surveyCepCancelWhileShowingCarriesProgress() async throws {
+            let sdk = try await makeSdk([surveyJson("s")])
+            let survey = deliver(sdk, "s", "cep-1")
+            let token = try #require(sdk.surveyOrchestrator.state?.token)
+            sdk.surveyOrchestrator.bindProgress(token: token) { (2, 1) }
+            sdk.surveyReporter.reportSurveyStarted()
+
+            survey.presentation.cancel()
+
+            #expect(sdk.surveyOrchestrator.state == nil)
+            #expect(survey.dismissReason == .cancelled)
+            let dismissed = try await digiaEvents(sdk).filter { $0.name == "Digia Experience Dismissed" }
+            let props = try #require(dismissed.first?.props)
+            #expect(dismissed.count == 1)
+            #expect(props["dismiss_reason"] as? String == "cancelled")
+            #expect(props["abandoned_at_item"] as? Int == 2)
+            #expect(props["answered_count"] as? Int == 1)
+            #expect(props["dwell_ms"] != nil)
+        }
     }
 }
