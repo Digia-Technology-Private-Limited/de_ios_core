@@ -20,6 +20,17 @@ protocol DecisionFacts: AnyObject {
     func slotCampaignKey(_ slot: String) -> String?
     /// The audience state, for the `not_in_audience` log.
     var audienceContext: String { get }
+    var eligibilityWaitMs: Int { get }
+    /// Whether a check that can change ``inAudience(_:)`` for `campaign` is under way.
+    func awaitsEligibility(_ campaign: CampaignModel) -> Bool
+    /// Releases each group of campaigns as its check ends.
+    func eligibilitySettled(_ keys: Set<String>, then: @escaping (Set<String>) -> Void)
+}
+
+extension DecisionFacts {
+    var eligibilityWaitMs: Int { EligibilityLimits.defaults.waitMs }
+    func awaitsEligibility(_ campaign: CampaignModel) -> Bool { false }
+    func eligibilitySettled(_ keys: Set<String>, then: @escaping (Set<String>) -> Void) {}
 }
 
 /// Shows a campaign the SDK fired itself; `firedBy` names the cause in logs.
@@ -70,6 +81,10 @@ final class DecisionEngine {
         gate.open()
         return gate
     }()
+
+
+    /// Counts ``close()`` and ``reset()``: a signal that waited across one is dropped.
+    private var session = 0
 
     /// Reports each unusable rule once per session, not on every signal.
     private var reportedRuleFailures: Set<String> = []
@@ -125,6 +140,7 @@ final class DecisionEngine {
     /// Loading failed or the SDK was reset: drops what was held and holds again.
     func close() {
         gate.close()
+        session += 1
         contextGate.dropHeld()
         contextGate.open()
     }
@@ -161,7 +177,7 @@ final class DecisionEngine {
         var candidates = facts.listeningTo(signal)
         if !contextGate.isOpen {
             // Gated campaigns decide when the context arrives; the rest do not wait.
-            if candidates.contains(where: \.audienceGated) { contextGate.send(signal) }
+            if candidates.contains(where: \.audienceGated) { contextGate.send(signal, ageMs: ageMs) }
             candidates = candidates.filter { !$0.audienceGated }
         }
         try decide(signal, ageMs: ageMs, candidates: candidates)
@@ -174,7 +190,36 @@ final class DecisionEngine {
         try decide(signal, ageMs: ageMs, candidates: facts.listeningTo(signal).filter(\.audienceGated))
     }
 
+    /// Decides now, except for the campaigns that wait for their eligibility: those at most
+    /// ``eligibilityWaitMs`` later.
     private func decide(_ signal: RuleSignal, ageMs: Int, candidates: [CampaignModel]) throws {
+        let waiting = Set(candidates.filter { !waits.isWaiting($0.campaignKey) && facts.awaitsEligibility($0) }.map(\.campaignKey))
+        if waiting.isEmpty { return try decideNow(signal, ageMs: ageMs, candidates: candidates) }
+        // Before the others are routed: that can throw, and must not lose these.
+        whenEligibilitySettled(waiting, maxWaitMs: facts.eligibilityWaitMs - ageMs) { [weak self] ready in
+            // A rule's own delay begins only once eligibility is known.
+            try self?.decideNow(signal, ageMs: 0, candidates: candidates.filter { ready.contains($0.campaignKey) })
+        }
+        try decideNow(signal, ageMs: ageMs, candidates: candidates.filter { !waiting.contains($0.campaignKey) })
+    }
+
+    private func whenEligibilitySettled(
+        _ keys: Set<String>, maxWaitMs: Int, then: @escaping (Set<String>) throws -> Void
+    ) {
+        guard !keys.isEmpty, maxWaitMs > 0 else { return }
+        let current = session
+        let deadline = nowMs() + maxWaitMs
+        facts.eligibilitySettled(keys) { [weak self] ready in
+            guard let self, self.session == current, self.nowMs() <= deadline else { return }
+            do {
+                try then(ready)
+            } catch {
+                log.e("Signal dropped — rule handling threw", error: error)
+            }
+        }
+    }
+
+    private func decideNow(_ signal: RuleSignal, ageMs: Int, candidates: [CampaignModel]) throws {
         let decision = pickCampaign(
             candidates,
             signal: signal,
@@ -341,16 +386,27 @@ final class DecisionEngine {
         reportedDefaultPriority.removeAll()
         gate.dropHeldExcept { if case .appOpened = $0 { true } else { false } }
         contextGate.dropHeld()
+        session += 1
         for pending in waits.cancelAll() {
             logWaitCancelled(pending, cause: .sessionEnded)
         }
+    }
+
+    /// An answer can expire during a rule's wait, so a campaign whose eligibility is in doubt is checked again, once, first.
+    private func onWaitsElapsed(_ due: [PendingWait]) {
+        for wait in due where wait.phase == .checking { logWaitEnded(wait.campaignKey, outcome: "check_timeout") }
+        let unsure = due.filter { $0.phase == .delay && facts.find($0.campaignKey).map(facts.awaitsEligibility) == true }
+        let keys = Set(unsure.map(\.campaignKey))
+        if !unsure.isEmpty { waits.keepForCheck(unsure, maxMs: facts.eligibilityWaitMs) }
+        whenEligibilitySettled(keys, maxWaitMs: facts.eligibilityWaitMs) { [weak self] in self?.waits.checkEnded($0) }
+        showFirst(due.filter { $0.phase != .checking && !keys.contains($0.campaignKey) })
     }
 
     /// Waits that ended at the same moment, highest priority first (D4): each
     /// that is no longer eligible, or that the router drops, logs its own reason
     /// and the next one gets its turn. The first the router takes is the only
     /// one that shows; the rest lost on priority.
-    private func onWaitsElapsed(_ due: [PendingWait]) {
+    private func showFirst(_ due: [PendingWait]) {
         var lead: PendingWait?
         for pending in due {
             guard let lead else {
@@ -437,10 +493,12 @@ final class DecisionEngine {
     }
 
     private func logWaitEnded(_ campaignKey: String, outcome: String) {
-        let message =
-            outcome == "gone"
-            ? "Wait ended — the campaign is no longer live"
-            : "Wait ended — the rule changed and no longer matches"
+        let message: String
+        switch outcome {
+        case "gone": message = "Wait ended — the campaign is no longer live"
+        case "check_timeout": message = "Wait ended — no eligibility answer in time"
+        default: message = "Wait ended — the rule changed and no longer matches"
+        }
         log.d(
             message,
             campaign: campaignKey,

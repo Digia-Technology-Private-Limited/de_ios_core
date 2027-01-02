@@ -698,6 +698,14 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         )
         self.services = services
         services.userContextManager.onContextSettled = { SplashController.shared.requestSelection() }
+        let manager = services.userContextManager
+        manager.liveEligibility.serverNowMs = { [weak self] in self?.currentTimeAnchor?.nowMs() }
+        services.appEventsService?.onEvent = { [weak manager] in
+            manager?.recordEvent($0, occurredAt: $1, isAppEvent: true)
+        }
+        services.analyticsService?.onEvent = { [weak manager] in
+            manager?.recordEvent($0, occurredAt: $1, isAppEvent: false)
+        }
         let splash = SplashController.shared
         splash.selectionInputs = { [weak self] in self?.splashSelectionInputs() }
         // Campaigns wait while the splash is armed or showing, and run in order after it. The engine
@@ -726,15 +734,9 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         appOpens.attach(storage)
         services.sessionManager.addRotationListener { [weak self] in self?.sessionDidRotate() }
 
-        // Apply the user change buffered before services existed. The user
-        // context is configured from the resulting identity once the bundle
-        // lands, so this change needs no refresh of its own.
-        if pendingClearUserId {
-            applyUserId(services, nil, refreshContext: false)
-        }
-        if let pendingUser {
-            applyUserId(services, pendingUser.id, userHash: pendingUser.hash, refreshContext: false)
-        }
+        // Apply the user change buffered before services existed.
+        if pendingClearUserId { applyUserId(services, nil) }
+        if let pendingUser { applyUserId(services, pendingUser.id, userHash: pendingUser.hash) }
         pendingUser = nil
         pendingClearUserId = false
 
@@ -860,6 +862,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
 
     private func applySdkConfig(_ config: SdkConfig) {
         healthSink.applyConfig(enabled: config.healthEnabled, sessionCap: config.healthSessionCap)
+        services?.userContextManager.liveEligibility.limits = config.eligibilityLimits
         appEventLimits = config.appEvents.limits
         services?.appEventsService?.applyPolicy(config.appEvents)
         // Server-driven media caps. The image cache mutates in place; the Lottie session is
@@ -2320,8 +2323,10 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             // it after init, so it can't overwrite a buffered clear.
             guard !userId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
             let id = userId.trimmingCharacters(in: .whitespacesAndNewlines)
-            // A switch away and back must not restore a persisted hash.
-            if let pendingUser, pendingUser.id != id { pendingClearUserId = true }
+            if let pendingUser, pendingUser.id != id {
+                // A switch away and back must not restore a persisted hash.
+                pendingClearUserId = true
+            }
             pendingUser = (id, userHash ?? (pendingUser?.id == id ? pendingUser?.hash : nil))
             return
         }

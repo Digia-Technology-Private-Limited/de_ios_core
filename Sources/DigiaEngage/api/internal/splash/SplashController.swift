@@ -35,6 +35,7 @@ final class SplashController {
     let downloader: @Sendable (String) async throws -> Data
     private let currentUserId: () -> String? = {
         UserDefaultsLocalStorage().scoped("identity").string(forKey: IdentityManager.keyUserId)
+            .flatMap { IdentityManager.fits($0) ? $0 : nil }
     }
     private(set) lazy var store = SplashStore(
         storage: UserDefaultsLocalStorage().scoped("splash"),

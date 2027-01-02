@@ -149,7 +149,7 @@ final class YamlWorld {
     var resignedActive = false
 
     /// When the current install (the last `clearState` launch) began, on the
-    /// real clock analytics stamps `occurred_at` with. The SQLite queues
+    /// SDK clock analytics stamps `occurred_at` with. The SQLite queues
     /// outlive a reset, so an event an earlier test queued late can upload
     /// on this boot; it is older than this and is not this test's.
     var installedAt = Date.distantPast
@@ -260,6 +260,7 @@ final class YamlWorld {
         FloaterOrchestrator.disableExitAnimationForTesting = true
         FloaterStoryOrchestrator.disableExitAnimationForTesting = true
         InlineCarouselRenderer.autoPlaySleepForTesting = { try await clock.sleep(nanoseconds: $0) }
+        MonotonicClock.sleepForTesting = { try await clock.sleep(nanoseconds: $0) }
         DigiaInlineCanvasView.tickSleepForTesting = { try await clock.sleep(nanoseconds: $0) }
         TrustedTimeAnchor.monotonicNsecForTesting = { UInt64(max(0, time.monotonicMs)) * 1_000_000 }
         // Waits, cap windows, the session and the user context all count on
@@ -321,7 +322,7 @@ final class YamlWorld {
         if clearState {
             // `assertEvents` reads what this install sent, boot included.
             eventBaseline = network.logCount
-            installedAt = Date().addingTimeInterval(-0.001)
+            installedAt = Date(timeIntervalSince1970: Double(time.wallMs - 1) / 1000)
             // The registry's dedupe set is process memory: a fresh install
             // has seen nothing. `initialize` reconfigures it below.
             SDKInstance.shared.componentRegistry.resetForTesting()
@@ -511,6 +512,8 @@ final class YamlWorld {
                 // A previous install's device ID, seeding a returning device.
                 // Identity storage is scoped, so the key carries its domain.
                 defaults?.set("\(value)", forKey: "identity.device_id")
+            } else {
+                defaults?.set(value, forKey: key)
             }
         }
     }
@@ -732,6 +735,7 @@ final class YamlWorld {
         FloaterOrchestrator.disableExitAnimationForTesting = false
         FloaterStoryOrchestrator.disableExitAnimationForTesting = false
         InlineCarouselRenderer.autoPlaySleepForTesting = nil
+        MonotonicClock.sleepForTesting = nil
         DigiaInlineCanvasView.tickSleepForTesting = nil
         TrustedTimeAnchor.monotonicNsecForTesting = nil
         SurveyClock.sleepForTesting = nil
@@ -799,6 +803,8 @@ final class YamlWorld {
             if services.analyticsService?.isDispatching == true { return true }
             if services.appEventsService?.isDispatching == true { return true }
             if services.sessionReporter.isBusy && !network.isHolding("session") { return true }
+            if services.userContextManager.hasPendingUserContextForTest && !network.isHolding("userContext") { return true }
+            if services.userContextManager.liveEligibility.isCallingForTest && !network.isHolding("eval") { return true }
         }
         if splashIsBusy { return true }
         return false
@@ -866,15 +872,16 @@ final class YamlWorld {
     func untilDoneOrHeld(
         _ what: String, endpoint: String, _ call: @escaping @MainActor () async -> Void
     ) async throws {
-        let before = network.logSnapshot(from: 0).filter { $0.endpoint == endpoint }.count
+        var started = false
         var done = false
         Task { @MainActor in
+            started = true
             await call()
             done = true
         }
         try await waitUntil("\(what) to finish", timeout: 10) {
-            done || (self.network.isHolding(endpoint)
-                && self.network.logSnapshot(from: 0).filter { $0.endpoint == endpoint }.count > before)
+            // A second write can be queued behind the held request.
+            done || (started && self.network.hasHeldRequest(endpoint))
         }
     }
 
@@ -987,6 +994,7 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
         "getSdkConfig": "/api/v1/engage/sdk/getSdkConfig",
         "track": "/api/v1/engage/sdk/track",
         "userContext": "/api/v1/engage/sdk/userContext",
+        "eval": "/api/v1/engage/sdk/eval",
         "session": "/api/v1/engage/sdk/session",
         "surveySubmission": "/api/v1/engage/sdk/recordSubmission",
         "recordComponents": "/api/v1/engage/sdk/recordComponents",
@@ -1233,6 +1241,10 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
     /// Whether a `hang` rule holds the endpoint now.
     func isHolding(_ endpoint: String) -> Bool {
         lock.withLock { rules[endpoint]?.hang == true || !(held[endpoint]?.isEmpty ?? true) }
+    }
+
+    func hasHeldRequest(_ endpoint: String) -> Bool {
+        lock.withLock { !(held[endpoint]?.isEmpty ?? true) }
     }
 
     /// Answers every held request as the harness would, so none outlives the test.

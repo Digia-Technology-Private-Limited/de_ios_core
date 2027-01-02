@@ -33,6 +33,22 @@ private final class Facts: DecisionFacts {
     /// and the show recording both go through the real `FrequencyManager`.
     /// Nil keeps the `capped2` stub above.
     var frequency: FrequencyManager?
+    var evaluating = false
+    var eligibilityWaitMs = EligibilityLimits.defaults.waitMs
+    private var settling: [(Set<String>, (Set<String>) -> Void)] = []
+
+    func awaitsEligibility(_ campaign: CampaignModel) -> Bool { evaluating && campaign.audienceGated }
+    func eligibilitySettled(_ keys: Set<String>, then: @escaping (Set<String>) -> Void) { settling.append((keys, then)) }
+
+    func settle(_ pending: Set<String> = []) {
+        let current = settling
+        settling.removeAll()
+        for (keys, then) in current {
+            let remaining = keys.intersection(pending)
+            if !remaining.isEmpty { settling.append((remaining, then)) }
+            then(keys.subtracting(pending))
+        }
+    }
 
     @discardableResult
     func add(_ campaign: CampaignModel) -> Facts {
@@ -132,6 +148,95 @@ struct DMCDecisionEngineTests {
     }
 
     private func finish() { DigiaLogger.unregisterSink(sink) }
+
+    @Test("campaign delay starts after eligibility while ordinary campaigns proceed")
+    func delayStartsAfterEligibility() {
+        defer { finish() }
+        facts.evaluating = true
+        facts.add(Self.campaign("ordinary")).add(Self.campaign("cart", waitMs: 1000, gated: true))
+        engine.ready()
+        engine.send(.event("cart_landed", [:]))
+        advance(3500)
+        #expect(routedKeys == ["ordinary"])
+        facts.evaluating = false
+        facts.settle()
+        advance(999)
+        #expect(routedKeys == ["ordinary"])
+        advance(1)
+        #expect(routedKeys == ["ordinary", "cart"])
+    }
+
+    @Test("a reply after the configured wait cannot release the trigger")
+    func lateReply() {
+        defer { finish() }
+        facts.eligibilityWaitMs = 300
+        facts.evaluating = true
+        facts.add(Self.campaign("cart", gated: true))
+        engine.holdForContext()
+        engine.send(.event("cart_landed", [:]))
+        advance(100)
+        engine.ready()
+        advance(100)
+        engine.contextSettled()
+        advance(101)
+        facts.evaluating = false
+        facts.settle()
+        #expect(routedKeys.isEmpty)
+    }
+
+    @Test("a context fetch started meanwhile does not drop the trigger")
+    func contextFetchDuringCheck() {
+        defer { finish() }
+        facts.evaluating = true
+        facts.add(Self.campaign("low", priority: 100, gated: true))
+            .add(Self.campaign("high", priority: 900, gated: true))
+            .add(Self.campaign("pending", priority: 950, gated: true))
+        engine.ready()
+        engine.send(.event("cart_landed", [:]))
+        engine.holdForContext()
+        facts.evaluating = false
+        facts.settle(["pending"])
+        #expect(routedKeys == ["high"])
+        engine.contextSettled()
+        facts.settle()
+        #expect(routedKeys == ["high", "pending"])
+    }
+
+    @Test("an answer that expired during the delay is checked again first")
+    func expiryDuringDelay() {
+        defer { finish() }
+        facts.add(Self.campaign("ordinary", waitMs: 1000)).add(Self.campaign("cart", waitMs: 1000, gated: true))
+        engine.ready()
+        for inTime in [true, false] {
+            routed.value.removeAll()
+            engine.send(.event("cart_landed", [:]))
+            facts.evaluating = true
+            advance(1000)
+            #expect(routedKeys == ["ordinary"])
+            if !inTime {
+                engine.pause()
+                advance(facts.eligibilityWaitMs + 1)
+            }
+            facts.evaluating = false
+            facts.settle()
+            engine.resume()
+            #expect(routedKeys == (inTime ? ["ordinary", "cart"] : ["ordinary"]))
+        }
+        #expect(outcomes("cart").last == "check_timeout")
+    }
+
+    @Test("a session end drops a trigger that waits for eligibility")
+    func sessionEndDropsTrigger() {
+        defer { finish() }
+        facts.evaluating = true
+        facts.add(Self.campaign("cart", gated: true))
+        engine.ready()
+        engine.send(.event("cart_landed", [:]))
+        engine.reset()
+        facts.evaluating = false
+        facts.settle()
+        #expect(routedKeys.isEmpty)
+    }
 
     // MARK: signals before the bundle is ready (R58)
 

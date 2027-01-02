@@ -23,7 +23,7 @@ func buildSdkVersion(
 }
 
 /// Carries a value the SDK only reads across a thread hop.
-private struct UncheckedSendable<T>: @unchecked Sendable {
+struct UncheckedSendable<T>: @unchecked Sendable {
     let value: T
     init(_ value: T) { self.value = value }
 }
@@ -346,14 +346,24 @@ public enum Digia {
     /// actor itself. Ignored before `initialize`.
     nonisolated public static func setUserAttributes(_ attributes: [String: Any]) {
         let box = UncheckedSendable(attributes)
-        onMain { SDKInstance.shared.setUserAttributesNow(box.value) }
+        onMain { SDKInstance.shared.setUserAttributes(box.value) }
+    }
+
+    /// Removes the named attributes of the current user. An empty list has no effect.
+    /// Ignored before `initialize`.
+    nonisolated public static func removeUserAttributes(_ names: String...) {
+        removeUserAttributes(names)
+    }
+
+    nonisolated public static func removeUserAttributes(_ names: [String]) {
+        onMain { SDKInstance.shared.removeUserAttributes(names) }
     }
 
     /// The awaitable form of the fire-and-forget `setUserAttributes(_:)`: returns once the
     /// attributes are applied.
     @MainActor
     public static func setUserAttributes(_ attributes: [String: Any]) async {
-        await SDKInstance.shared.setUserAttributes(attributes)
+        await SDKInstance.shared.setUserAttributes(attributes)?.value
     }
 
     /// Records an event the app performed, such as a purchase.

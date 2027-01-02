@@ -21,12 +21,7 @@ let yamlSdkHandlers: [String: YamlHandler] = [
             }
         }
         guard world.launched else { return }
-        // Fire and forget on iOS, awaited on Flutter: wait for the context
-        // sync it started, as the awaited call would; a held /userContext
-        // leaves it running and the test goes on.
-        try await world.waitUntil("setUserId to finish", timeout: 10) {
-            !SDKInstance.shared.engine.isAwaitingContext || world.network.isHolding("userContext")
-        }
+        try await contextSynced(world, "setUserId")
     },
     "clearUserId": { world, _ in whenRunning(world) { Digia.clearUserId() } },
     "setUserAttributes": { world, args in
@@ -41,6 +36,13 @@ let yamlSdkHandlers: [String: YamlHandler] = [
         try await world.untilDoneOrHeld("setUserAttributes", endpoint: "userContext") {
             await Digia.setUserAttributes(attributes)
         }
+    },
+    "removeUserAttributes": { world, args in
+        guard let names = args["names"] as? [String] else {
+            throw YamlTestFailure("removeUserAttributes requires names", expected: "a list of strings", line: world.step.line)
+        }
+        whenRunning(world) { Digia.removeUserAttributes(names) }
+        if world.launched { try await contextSynced(world, "removeUserAttributes") }
     },
     "trackEvent": { world, args in
         let name = args["name"] as? String ?? ""
@@ -135,8 +137,21 @@ let yamlSdkHandlers: [String: YamlHandler] = [
         // The wall clock moves first, whole: what the survey stamps while the
         // waits below fire (a question viewed) reads the end of the step, as
         // a frame drawn after the jump would.
+        let start = world.time.monotonicMs
         world.time.advance(byMs: by)
-        let (nanoseconds, overflow) = UInt64(by).multipliedReportingOverflow(by: 1_000_000)
+        var (nanoseconds, overflow) = UInt64(by).multipliedReportingOverflow(by: 1_000_000)
+        // Waits that end on the way fire then, so what they start has the rest of the step to finish.
+        if world.launched, !overflow {
+            let waits = SDKInstance.shared.engine.waits
+            let ends = waits.pending.values.map(\.endsAtMs).filter { $0 > start && $0 <= world.time.monotonicMs }
+            if let last = ends.max() {
+                let untilWait = UInt64(last - start) * 1_000_000
+                await world.clock.advance(byNanoseconds: untilWait)
+                waits.schedule()
+                await world.settle()
+                nanoseconds -= untilWait
+            }
+        }
         await world.clock.advance(byNanoseconds: overflow ? UInt64.max / 2 : nanoseconds)
         // Fires every wait that came due on the moved clock (in the
         // foreground; a backgrounded app fires them on `foreground`).
@@ -192,6 +207,14 @@ let yamlSdkHandlers: [String: YamlHandler] = [
             expected: want.isEmpty ? "empty (before initialize)" : want,
             actual: got.isEmpty ? "empty" : got,
             line: world.step.line)
+    }
+}
+
+/// The call is fire and forget on iOS, awaited on Flutter: waits for the context sync it started, as the
+/// awaited call would; a held /userContext leaves it running and the test goes on.
+@MainActor private func contextSynced(_ world: YamlWorld, _ call: String) async throws {
+    try await world.waitUntil("\(call) to finish", timeout: 10) {
+        !SDKInstance.shared.engine.isAwaitingContext || world.network.isHolding("userContext")
     }
 }
 

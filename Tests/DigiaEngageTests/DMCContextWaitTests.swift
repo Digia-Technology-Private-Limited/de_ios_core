@@ -270,7 +270,7 @@ struct DMCContextWaitTests {
         try await Self.settle()
 
         world.sdk.setUserId("B")
-        await world.sdk.setUserAttributes(["plan": "gold"])
+        world.sdk.setUserAttributes(["plan": "gold"])
         world.sdk.trackEvent("login_success")
         try await Self.settle()
         #expect(!logged(world, "gated", .notInAudience))
@@ -288,7 +288,7 @@ struct DMCContextWaitTests {
         world.network.release(0, campaigns: [])
         try await Self.settle()
 
-        world.sdk.setUserAttributesNow(["plan": "gold"])
+        world.sdk.setUserAttributes(["plan": "gold"])
         world.sdk.trackEvent("login_success")
         #expect(!logged(world, "gated", .notInAudience))
         #expect(shown(world.sdk) == nil)
@@ -314,7 +314,7 @@ struct DMCContextWaitTests {
         try await Self.settle()
 
         world.sdk.setUserId("B")
-        await world.sdk.setUserAttributes(["plan": "gold"])
+        world.sdk.setUserAttributes(["plan": "gold"])
         world.sdk.trackEvent("login_success")
         try await Self.settle()
 
@@ -332,7 +332,7 @@ struct DMCContextWaitTests {
 
         world.sdk.setUserId("B")
         world.sdk.setUserId("C")
-        world.sdk.setUserAttributesNow(["plan": "gold"])
+        world.sdk.setUserAttributes(["plan": "gold"])
         try await Self.until { world.network.requestCount >= 2 }
         try await Self.settle()
         for index in 1..<world.network.requestCount { world.network.release(index, campaigns: []) }
@@ -340,8 +340,8 @@ struct DMCContextWaitTests {
 
         let requests = Array(world.network.sent.dropFirst())
         #expect(Set(requests.compactMap { $0["userId"] as? String }) == ["C"], "B was superseded before its change landed")
-        #expect((requests.last?["attributes"] as? [String: Any])?["plan"] as? String == "gold")
-        #expect(world.sdk.services?.userContextManager.attributes["plan"] as? String == "gold")
+        #expect((requests.last?["attributeChanges"] as? [[String: Any]])?.first?["value"] as? String == "gold")
+        #expect(world.sdk.services?.userContextManager.attributesSnapshot["plan"] as? String == "gold")
     }
 
     @Test("16. clearUserId then setUserId then an event in one tick holds for B")

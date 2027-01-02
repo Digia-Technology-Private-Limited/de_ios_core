@@ -181,6 +181,27 @@ struct IdentityManagerTests {
         #expect(scopedStorage.string(forKey: "user_hash") == nil)
     }
 
+    @Test("An ID or hash over 256 characters is never stored, and one saved earlier is dropped")
+    func overLongValues() {
+        let (storage, _) = makeIsolatedStorage()
+        let scopedStorage = storage.scoped("identity")
+        let tooLong = String(repeating: "u", count: IdentityManager.maxIdLength + 1)
+        scopedStorage.set(tooLong, forKey: "user_id")
+        scopedStorage.set("h0", forKey: "user_hash")
+        let manager = IdentityManager(storage: scopedStorage)
+        #expect(manager.userId == nil)
+        #expect(scopedStorage.string(forKey: "user_id") == nil)
+        #expect(scopedStorage.string(forKey: "user_hash") == nil)
+
+        manager.setUserId(tooLong)
+        #expect(manager.userId == nil)
+        manager.setUserId("dana", userHash: tooLong)
+        #expect(manager.userId == "dana")
+        #expect(manager.userHash == nil)
+        manager.setUserId(String(tooLong.dropLast()))
+        #expect(manager.userId?.count == IdentityManager.maxIdLength)
+    }
+
     @Test("Domain isolation: only device_id and user_id keys are written, NEVER anonymous_id")
     func domainIsolationNoAnonymousIdKey() {
         let (storage, defaults) = makeIsolatedStorage()

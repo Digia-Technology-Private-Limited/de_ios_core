@@ -20,7 +20,9 @@ struct YamlCase: Sendable, CustomStringConvertible {
 /// list resources outside the package, but it can walk up from `#filePath`.
 enum YamlDiscovery {
     static func root(file: StaticString = #filePath) -> URL? {
-        FixtureLoader.workspaceURL(file: file)?
+        // `TEST_RUNNER_YAML_SDK_TESTS_ROOT=/path/to/sdk-tests` runs the tests of another checkout.
+        if let path = ProcessInfo.processInfo.environment["YAML_SDK_TESTS_ROOT"] { return URL(fileURLWithPath: path) }
+        return FixtureLoader.workspaceURL(file: file)?
             .appendingPathComponent("testkit/sdk-tests")
     }
 

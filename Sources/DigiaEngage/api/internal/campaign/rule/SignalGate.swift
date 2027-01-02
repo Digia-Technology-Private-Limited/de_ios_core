@@ -28,12 +28,12 @@ final class SignalGate {
         self.onExpired = onExpired
     }
 
-    func send(_ signal: RuleSignal) {
+    func send(_ signal: RuleSignal, ageMs: Int = 0) {
         if isOpen {
-            send(signal, 0)
+            send(signal, ageMs)
         } else {
             if held.count == Self.maxHeld { held.removeFirst() }
-            held.append((signal, nowMs()))
+            held.append((signal, nowMs() - ageMs))
         }
     }
 

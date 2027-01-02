@@ -43,6 +43,18 @@ private final class EngineFacts: DecisionFacts {
         sdk.inlineController.getCampaign(slot)?.campaignKey
     }
 
+    var eligibilityWaitMs: Int {
+        sdk.services?.userContextManager.liveEligibility.limits.waitMs ?? EligibilityLimits.defaults.waitMs
+    }
+
+    func awaitsEligibility(_ campaign: CampaignModel) -> Bool {
+        campaign.audienceGated && sdk.services?.userContextManager.liveEligibility.awaits(campaign.campaignKey) == true
+    }
+
+    func eligibilitySettled(_ keys: Set<String>, then: @escaping (Set<String>) -> Void) {
+        sdk.services?.userContextManager.liveEligibility.eligibilitySettled(keys, then: then)
+    }
+
     var audienceContext: String { sdk.services?.userContextManager.contextState ?? "missing" }
 }
 
@@ -159,10 +171,6 @@ extension SDKInstance {
     func openDecisionEngine(generation: Int) async {
         guard let services, initGeneration == generation else { return }
         let manager = services.userContextManager
-        manager.configure(
-            restoredUserId: services.identityManager.userId,
-            restoredUserHash: services.identityManager.userHash
-        )
         manager.onFetchStarted = { [weak self] in
             self?.holdGatedCampaigns(services, generation: generation) ?? {}
         }
@@ -243,15 +251,15 @@ extension SDKInstance {
 
     /// The one path a user change takes, buffered or not. `nil` clears.
     /// Identity owns the change and the hash.
-    func applyUserId(
-        _ services: SDKServices,
-        _ userId: String?,
-        userHash: String? = nil,
-        refreshContext: Bool = true
-    ) {
+    func applyUserId(_ services: SDKServices, _ userId: String?, userHash: String? = nil) {
         let identity = services.identityManager
-        let trimmed = userId?.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed?.isEmpty == true { return }
+        let requested = userId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if requested?.isEmpty == true { return }
+        // An ID too long to send signs out: the app has moved on from the previous user.
+        let trimmed = requested.flatMap { IdentityManager.fits($0) ? $0 : nil }
+        if trimmed != requested {
+            log.e("User ID longer than \(IdentityManager.maxIdLength) characters: nobody is signed in")
+        }
         services.userContextManager.dropPreviousUser(trimmed)
         if trimmed != identity.userId { clearDigiaInlineContent() }
         if let trimmed {
@@ -259,21 +267,17 @@ extension SDKInstance {
         } else {
             identity.clearUserId()
         }
-        guard refreshContext else { return }
         let current = identity.userId
         // A set that identity refused leaves nothing to tell the context.
         if trimmed != nil, current == nil { return }
         let manager = services.userContextManager
-        let currentHash = identity.userHash
-        // The wait opens now, before this returns, so a trigger sent in the
-        // same tick is held rather than judged against the previous user.
-        // A clear takes no hold, so it must not release one: that would end
-        // another call's wait.
-        let held = current != nil
-        if held { manager.holdForRefresh() }
+        manager.onUserIdChanged(current, userHash: identity.userHash)
+        guard current != nil else { return }
+        // Hold a trigger sent in the same tick, before the refresh starts.
+        manager.holdForRefresh()
         Task { @MainActor in
-            defer { if held { manager.releaseUnusedHold() } }
-            await manager.onUserIdChanged(current, userHash: currentHash)
+            defer { manager.releaseUnusedHold() }
+            await manager.refresh()
         }
     }
 
@@ -288,30 +292,36 @@ extension SDKInstance {
 
     // MARK: Host API
 
-    /// Supplies attributes about the current user, for campaigns to interpolate.
-    /// Calls merge. Requires `setUserId`; attributes describe an identified user.
-    func setUserAttributes(_ attributes: [String: Any]) async {
-        guard let services else {
-            log.e("setUserAttributes() ignored — called before initialize()")
-            return
+    /// Supplies attributes about the current user, for campaigns to interpolate. Calls merge.
+    /// The task returned ends with the sync.
+    @discardableResult
+    func setUserAttributes(_ attributes: [String: Any]) -> Task<Void, Never>? {
+        let typed = typedAttributes(attributes)
+        for (key, value) in attributes where typed[key] == nil && !(value is NSNull) {
+            log.w("User attribute \"\(key)\" dropped — unsupported type")
         }
-        await services.userContextManager.setUserAttributes(attributes)
+        return changeUserAttributes(typed)
     }
 
-    /// ``setUserAttributes(_:)`` without waiting for the sync: the attributes
-    /// are merged before this returns, so an event sent right after sees them.
-    func setUserAttributesNow(_ attributes: [String: Any]) {
+    func removeUserAttributes(_ names: [String]) {
+        changeUserAttributes(Dictionary(names.map { ($0, nil) }, uniquingKeysWith: { $1 }))
+    }
+
+    /// The shared path of set and remove. A nil value in `changes` removes that attribute.
+    @discardableResult
+    func changeUserAttributes(_ changes: [String: Any?]) -> Task<Void, Never>? {
         guard let manager = services?.userContextManager else {
-            log.e("setUserAttributes() ignored — called before initialize()")
-            return
+            log.e("User attributes ignored: called before initialize()")
+            return nil
         }
-        if manager.mergeAttributes(attributes) {
-            // Open now, so an event sent in the same tick is held.
-            manager.holdForRefresh()
-            Task {
-                defer { manager.releaseUnusedHold() }
-                await manager.refresh()
-            }
+        guard !changes.isEmpty else { return nil }
+        log.i("User attributes changed (\(changes.keys.sorted().joined(separator: ", ")))")
+        manager.changeAttributes(changes)
+        // The wait opens now, before this returns, so an event sent in the same tick is held.
+        manager.holdForRefresh()
+        return Task {
+            defer { manager.releaseUnusedHold() }
+            await manager.refresh()
         }
     }
 
