@@ -47,11 +47,13 @@ public final class DigiaSlotView: UIView {
     private func remount() {
         unmount()
         guard window != nil, !placementKey.isEmpty else { return }
+        // A view shorter than its campaign cuts it.
+        clipsToBounds = true
         guard let parent = owningViewController else {
             log.w("DigiaSlotView '\(placementKey)' is not in a view controller's hierarchy, so it cannot show content")
             return
         }
-        let controller = SlotHostingController(rootView: DigiaSlot(placementKey))
+        let controller = SlotHostingController(rootView: SlotTopFrame { DigiaSlot(placementKey) })
         controller.view.backgroundColor = .clear
         controller.view.translatesAutoresizingMaskIntoConstraints = false
         // The slot sits in the middle of the app's layout, so the safe area is not its concern.
@@ -107,7 +109,7 @@ public final class DigiaSlotView: UIView {
 
 /// Reports each layout pass of the SwiftUI content, which is how a campaign arriving or leaving
 /// changes the slot's height.
-private final class SlotHostingController: UIHostingController<DigiaSlot<EmptyView>> {
+private final class SlotHostingController: UIHostingController<SlotTopFrame<DigiaSlot<EmptyView>>> {
     var onLayout: (() -> Void)?
 
     override func viewDidLayoutSubviews() {

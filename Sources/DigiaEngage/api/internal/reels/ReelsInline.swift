@@ -256,11 +256,8 @@ final class ReelsSlotState: ObservableObject {
     }
 }
 
-/// The shape of the `inSlot` player: full width, at the height the campaign sets (D17) or else 9:16, and never taller than the
-/// height the slot offers (the slot's own shape wins when it gives less, O24; a host that fixes a smaller height caps the
-/// campaign's). A SwiftUI proposal cannot tell a height the host fixed from the room a stack has left, so a slot never takes more
-/// than its own height (Android's fixed-height slot may be taller: a recorded difference). An unbounded host (a scroll view)
-/// keeps the campaign's height.
+/// The shape of the `inSlot` player: full width, at the height the campaign sets (D17) or else 9:16. A slot with less height cuts
+/// its bottom off, as for every other campaign (`slotHeightFrame`).
 ///
 /// D25 `adaptToSlotHeight` on: the slot takes the OFFERED height when it is finite, so it can be TALLER than the campaign's
 /// height. SwiftUI cannot tell a height the host fixed from the room a stack proposes, so a slot in a stack takes the room left
@@ -273,7 +270,11 @@ private struct ReelsSlotFrame<Content: View>: View {
 
     var body: some View {
         if #available(iOS 16, *) {
-            ReelsSlotLayout(heightPerWidth: heightPerWidth, adaptToSlotHeight: adaptToSlotHeight) { content }
+            if adaptToSlotHeight {
+                ReelsSlotLayout(heightPerWidth: heightPerWidth, adaptToSlotHeight: true) { content }
+            } else {
+                ReelsSlotLayout(heightPerWidth: heightPerWidth) { content }.slotHeightFrame()
+            }
         } else {
             Color.clear.aspectRatio(1 / (heightPerWidth ?? reelsSlotDefaultHeightPerWidth), contentMode: .fit)
                 .frame(maxWidth: .infinity).overlay { content }

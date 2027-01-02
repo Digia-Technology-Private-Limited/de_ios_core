@@ -144,11 +144,14 @@ public struct DigiaSlot<Placeholder: View>: View {
         if let carouselConfig = inlineController.getCarouselConfig(placementKey) {
             CarouselStepScope(payload: payload) { gate in
                 InlineCarouselRenderer.makeView(carouselConfig, payload: payload, stepGate: gate)
+                    .slotHeightFrame()
             }
         } else if let bannerConfig = inlineController.getBannerConfig(placementKey) {
             DigiaInlineBannerView(config: bannerConfig, payload: payload)
+                .slotHeightFrame()
         } else if let storyConfig = inlineController.getStoryConfig(placementKey) {
             DigiaInlineStoryView(config: storyConfig, payload: payload)
+                .slotHeightFrame()
         } else if let reelsConfig = inlineController.getReelsSlotConfig(placementKey) {
             InlineReelsView(config: reelsConfig, payload: payload)
         } else if let canvasConfig = inlineController.getCanvasConfig(placementKey) ?? ghost?.config {
@@ -156,6 +159,7 @@ public struct DigiaSlot<Placeholder: View>: View {
                 // A reels entry's card hands its reels to the rail widget it holds; any other campaign provides none.
                 ReelsInlineHostScope(payload: payload) {
                     DigiaInlineCanvasView(config: canvasConfig, payload: payload, stepGate: gate)
+                        .slotHeightFrame()
                 }
             }
         } else {
