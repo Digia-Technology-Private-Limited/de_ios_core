@@ -213,6 +213,10 @@ struct GameOpenRequest {
     var values: [String: JSONValue] = [:]
     /// `init.slots`: outcome-keyed slot values, read whenever present.
     var slots: [GamificationSlotConfig] = []
+    /// The sensors the skin's manifest lists. A skin's `haptics` request is
+    /// ignored unless `haptics` is one of them. Mirrors Android's
+    /// `GameOpenRequest.sensors`.
+    var sensors: [GamificationSkinSensor] = []
     /// The open's analytics timing: shared by the surface and the presentation.
     var timing = GameOpenTiming(intentAt: MonotonicClock.nowSeconds())
 }

@@ -633,6 +633,7 @@ final class GameSurface {
             themeFonts: config.themeFonts,
             values: resolveGameValues(config.values, context: variableContext),
             slots: resolveGameSlots(config.slots, context: variableContext),
+            sensors: config.sensors,
             timing: timing
         )
     }
