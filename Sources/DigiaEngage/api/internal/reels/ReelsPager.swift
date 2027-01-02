@@ -111,8 +111,15 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
     /// move it passes to the host (``ReelsPagerCollectionView``).
     let embedded: Bool
     var collectionView: UICollectionView { pagerCollection }
-    private lazy var pagerCollection = ReelsPagerCollectionView(
-        frame: .zero, collectionViewLayout: UICollectionViewFlowLayout())
+    /// Built with its final layout: replacing a collection view's layout later runs an extra layout pass, which moves
+    /// when a page counts as landed on.
+    private lazy var pagerCollection: ReelsPagerCollectionView = {
+        let layout = UICollectionViewFlowLayout()
+        layout.scrollDirection = .vertical
+        layout.minimumLineSpacing = 0
+        layout.minimumInteritemSpacing = 0
+        return ReelsPagerCollectionView(frame: .zero, collectionViewLayout: layout)
+    }()
     private var hosts: [Int: UIHostingController<AnyView>] = [:]
     private var pinnedSize: CGSize = .zero
     private var moves: AnyCancellable?
@@ -164,13 +171,8 @@ final class ReelsPagerViewController: UIViewController, UICollectionViewDataSour
         // A parked page has the frame of the page on screen: VoiceOver must not reach (or activate) its overlay.
         parking.accessibilityElementsHidden = true
         view.addSubview(parking)
-        let layout = UICollectionViewFlowLayout()
-        layout.scrollDirection = .vertical
-        layout.minimumLineSpacing = 0
-        layout.minimumInteritemSpacing = 0
         let collection = pagerCollection
         collection.frame = view.bounds
-        collection.collectionViewLayout = layout
         collection.handsOffAtEnds = embedded
         collection.onEnteredWindow = { [weak self] in self?.restOnNearestPage() }
         collection.onLeftWindow = { [weak self] in
