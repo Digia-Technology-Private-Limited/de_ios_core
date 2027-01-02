@@ -59,9 +59,9 @@ struct SdkConfigResolveTests {
     @Test("each segmentation limit falls back independently")
     func eligibilityLimits() {
         let config = SdkConfig.resolve(
-            fetched: ["segmentation": ["eligibilityWaitMs": 0, "groupingDelayMs": 1, "maxRecentEvents": true, "maxEventAgeMs": 25] as [String: Any]],
+            fetched: ["segmentation": ["eligibilityWaitMs": 0, "groupingDelayMs": 0, "maxRecentEvents": true, "maxEventAgeMs": 25] as [String: Any]],
             cached: ["segmentation": ["eligibilityWaitMs": 80, "groupingDelayMs": 50, "maxRecentEvents": -1]])
-        #expect(config.eligibilityLimits == EligibilityLimits(waitMs: 80, groupingDelayMs: 1, maxRecentEvents: 100, maxEventAgeMs: 25))
+        #expect(config.eligibilityLimits == EligibilityLimits(waitMs: 80, groupingDelayMs: 0, maxRecentEvents: 100, maxEventAgeMs: 25))
     }
 
     @Test("a malformed field costs only itself")

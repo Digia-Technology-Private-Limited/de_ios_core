@@ -311,7 +311,7 @@ struct SdkConfig: Equatable, Sendable {
         healthEnabled: true, healthSessionCap: HealthSink.defaultSessionCap, appEvents: .unlimited)
 
     /// Reads each field on its own. Numbers take the first valid value of fetched, cached,
-    /// then the default; a limit below 1 is ignored. A switch comes from the fetched
+    /// then the default; one below its minimum is ignored. A switch comes from the fetched
     /// response alone when there is one, and is off only for an explicit `false`.
     static func resolve(fetched: [String: Any]? = nil, cached: [String: Any]? = nil) -> SdkConfig {
         let sources = [fetched, cached]
@@ -343,7 +343,7 @@ struct SdkConfig: Equatable, Sendable {
         return SdkConfig(
             eligibilityLimits: EligibilityLimits(
                 waitMs: number(["segmentation", "eligibilityWaitMs"], min: 1, fallback: eligibility.waitMs),
-                groupingDelayMs: number(["segmentation", "groupingDelayMs"], min: 1, fallback: eligibility.groupingDelayMs),
+                groupingDelayMs: number(["segmentation", "groupingDelayMs"], min: 0, fallback: eligibility.groupingDelayMs),
                 maxRecentEvents: number(["segmentation", "maxRecentEvents"], min: 1, fallback: eligibility.maxRecentEvents),
                 maxEventAgeMs: number(["segmentation", "maxEventAgeMs"], min: 1, fallback: eligibility.maxEventAgeMs)
             ),

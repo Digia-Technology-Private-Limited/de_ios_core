@@ -50,14 +50,14 @@ struct CampaignEligibility {
 struct EligibilityLimits: Equatable, Sendable {
     /// How long a trigger, and one /eval call, waits at most.
     let waitMs: Int
-    /// Events within this time share one call.
+    /// Events within this time share one call. 0 groups only those of the same main-actor turn.
     let groupingDelayMs: Int
     /// The server takes no more. The oldest go first: it has counted them.
     let maxRecentEvents: Int
     /// The server drops an event older than an hour.
     let maxEventAgeMs: Int
 
-    static let defaults = EligibilityLimits(waitMs: 5000, groupingDelayMs: 100, maxRecentEvents: 100, maxEventAgeMs: 3_300_000)
+    static let defaults = EligibilityLimits(waitMs: 5000, groupingDelayMs: 10, maxRecentEvents: 100, maxEventAgeMs: 3_300_000)
 }
 
 /// Keeps the user's `campaignEligibility` up to date while the app is open: which campaigns an event
