@@ -51,19 +51,22 @@ struct LocalActionExecutor {
     private let previous: (() -> Void)?
     private let showStory: ((Int) -> Void)?
     private let openGame: (() -> Void)?
+    private let openReels: ((Int) -> Void)?
 
     init(
         dismiss: (() -> Void)? = nil,
         next: (() -> Void)? = nil,
         previous: (() -> Void)? = nil,
         showStory: ((Int) -> Void)? = nil,
-        openGame: (() -> Void)? = nil
+        openGame: (() -> Void)? = nil,
+        openReels: ((Int) -> Void)? = nil
     ) {
         self.dismiss = dismiss
         self.next = next
         self.previous = previous
         self.showStory = showStory
         self.openGame = openGame
+        self.openReels = openReels
     }
 
     func execute(_ action: EngageAction) -> Bool {
@@ -74,6 +77,7 @@ struct LocalActionExecutor {
         case .showStory(let index):
             execute("show_story", callback: showStory.map { callback in { callback(index) } })
         case .openGame: executeOpenGame()
+        case .openReels(let index): executeOpenReels(index)
         default: false
         }
     }
@@ -85,6 +89,17 @@ struct LocalActionExecutor {
             openGame()
         } else {
             log.d("Action.openGame ignored — not a gamification entry canvas")
+        }
+        return true
+    }
+
+    /// Only a reels entry host (the floater window, the inline canvas) wires this; elsewhere it is a
+    /// harmless no-op with a debug log, as `openGame` is.
+    private func executeOpenReels(_ index: Int) -> Bool {
+        if let openReels {
+            openReels(index)
+        } else {
+            log.d("Action.openReels ignored — not a reels entry")
         }
         return true
     }

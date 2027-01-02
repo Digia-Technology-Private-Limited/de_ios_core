@@ -21,6 +21,8 @@ extension StoryMediaFit {
 struct StoryThumbnail: View {
     let item: StoryItemConfig
     let poolKey: String
+    /// Opts the card's video in to the session negative cache (reels plan P2).
+    var usesNegativeCache = false
     let playing: Bool
     let repeatWindow: Bool
     let restartGeneration: Int
@@ -29,40 +31,76 @@ struct StoryThumbnail: View {
     let onWindowCompleted: @MainActor () -> Void
     let onFailed: @MainActor () -> Void
     let onSkipped: @MainActor () -> Void
+    /// True while the rail holds for a handover: the tapped tile's player now belongs to the page that took it over, so a
+    /// window end neither seeks nor plays it. Off by default (the story rail).
+    var holding: () -> Bool = { false }
 
     var body: some View {
+        // The tile's own still (D20 rail poster chain); the viewer's page keeps reading `item`.
+        let tile = storyRailItem(item)
         ZStack {
             // Contained media leaves letterbox space: opaque black, as on `main`.
             Color.black
             if item.type == .video, playing {
                 StoryThumbnailVideo(
-                    item: item,
+                    item: tile,
                     poolKey: poolKey,
+                    usesNegativeCache: usesNegativeCache,
                     repeatWindow: repeatWindow,
                     fallbackDurationMs: fallbackDurationMs,
                     onWindowCompleted: onWindowCompleted,
                     onFailed: onFailed,
-                    onSkipped: onSkipped
+                    onSkipped: onSkipped,
+                    holding: holding
                 )
                 // A rail restart starts every card's window again.
                 .id(restartGeneration)
             } else {
-                StoryThumbnailStill(item: item)
+                StoryThumbnailStill(item: tile)
             }
         }
     }
 }
 
+/// The item a rail card draws its still from (D20). A video with a `railPosterUrl` shows that plain image (no
+/// BlurHash, so the dark backdrop holds while it loads) in the card's own fit, ahead of its own thumbnail and the
+/// generated poster; any other item is returned as it is. The viewer never calls this: it keeps reading `thumbnail`.
+func storyRailItem(_ item: StoryItemConfig) -> StoryItemConfig {
+    guard let rail = item.railPosterUrl else { return item }
+    var tile = item
+    tile.thumbnail = .image(source: rail, fit: item.thumbnailBoxFit, placeholder: nil)
+    return tile
+}
+
+extension StoryItemConfig {
+    /// A video the creator gave no thumbnail (image or colour) gets the poster the backend
+    /// generated for its URL as its thumbnail, drawn like an image thumbnail the creator chose:
+    /// at the rail's fit here, at the page's fit through `StoryThumbnailStill.fitOverride`. Any
+    /// other item is returned as it is.
+    func withGeneratedPoster(_ posters: VideoPosters) -> StoryItemConfig {
+        guard type == .video, thumbnail == nil, let poster = posters.poster(forVideoUrl: url) else { return self }
+        var item = self
+        item.thumbnail = .image(
+            source: poster.url,
+            fit: thumbnailBoxFit,
+            placeholder: poster.blurHash.map { ImagePlaceholder(type: .blurhash, blurHash: $0) }
+        )
+        return item
+    }
+}
+
 /// What a story card or page shows when its video is not playing (or not yet): an image story
-/// its picture, a video story its authored thumbnail (image or colour), else the dark backdrop.
+/// its picture, a video story its thumbnail (`withGeneratedPoster`), else the dark backdrop.
 /// No frame is cut from the video (Q1). `fitOverride` is the page's fit, which the viewer draws
 /// the thumbnail in, as `main` did.
 @MainActor
 struct StoryThumbnailStill: View {
     let item: StoryItemConfig
     var fitOverride: StoryMediaFit? = nil
+    @Environment(\.digiaVideoPosters) private var videoPosters
 
     var body: some View {
+        let item = item.withGeneratedPoster(videoPosters)
         ZStack {
             if item.type == .image {
                 StoryImage(url: item.url, fit: (fitOverride ?? item.thumbnailBoxFit).toMediaFit)
@@ -103,7 +141,7 @@ struct StoryImage: View {
     }
 }
 
-/// A story video through `MediaVideo` on the pool. An authored thumbnail (image or colour) is
+/// A story video through `MediaVideo` on the pool. A thumbnail (`withGeneratedPoster`) is
 /// drawn over the player until the first frame, and a failed video goes back to its still, over
 /// `MediaVideo`'s "Video couldn't be loaded." box (T8: a story page shows its still and runs its
 /// timer). With no
@@ -124,6 +162,7 @@ struct StoryVideoSurface: View {
     var loop = false
     var groundAfterFirstFrame: Color = .black
     var bare = false
+    var usesNegativeCache = false
     let startMs: Int64?
     var onReady: (DigiaVideoPlayer) -> Void = { _ in }
     var onEnded: () -> Void = {}
@@ -135,8 +174,10 @@ struct StoryVideoSurface: View {
 
     @State private var firstFrameShown = false
     @State private var failed = false
+    @Environment(\.digiaVideoPosters) private var videoPosters
 
     var body: some View {
+        let item = item.withGeneratedPoster(videoPosters)
         ZStack {
             if bare {
                 // While the video shows its frames an image still goes: a contain fit
@@ -158,6 +199,10 @@ struct StoryVideoSurface: View {
                 bare: bare,
                 playerKey: poolKey,
                 poolPriority: priority,
+                // The thumbnail covers the player until its first frame, under the engine's spinner:
+                // a video waiting for the network shows the spinner over it.
+                cover: !bare && !firstFrameShown && item.thumbnail != nil
+                    ? AnyView(StoryThumbnailStill(item: item, fitOverride: stillFit)) : nil,
                 startMs: startMs,
                 onFirstFrame: { firstFrameShown = true },
                 onReady: onReady,
@@ -171,9 +216,10 @@ struct StoryVideoSurface: View {
                     onFailure()
                 },
                 onFailureUnrecoverable: onFailureUnrecoverable,
+                usesNegativeCache: usesNegativeCache,
                 onMutedByOther: onMutedByOther
             )
-            if failed || (!bare && !firstFrameShown && item.thumbnail != nil) {
+            if failed {
                 StoryThumbnailStill(item: item, fitOverride: stillFit)
             }
         }
@@ -181,7 +227,8 @@ struct StoryVideoSurface: View {
 }
 
 private let storyRailPollInterval: UInt64 = 100_000_000
-/// A playing card whose playhead does not move for this long (buffering excepted) is given up on.
+/// A playing card whose playhead does not move for this long is given up on. Buffering is limited
+/// by the card's own time instead (`StoryThumbnailVideo.startDriver`).
 private let storyRailStallLimit: TimeInterval = 10
 private let storyRailSeekRevealTolerance: Int64 = 250
 
@@ -193,11 +240,13 @@ private let storyRailSeekRevealTolerance: Int64 = 250
 private struct StoryThumbnailVideo: View {
     let item: StoryItemConfig
     let poolKey: String
+    let usesNegativeCache: Bool
     let repeatWindow: Bool
     let fallbackDurationMs: Int
     let onWindowCompleted: @MainActor () -> Void
     let onFailed: @MainActor () -> Void
     let onSkipped: @MainActor () -> Void
+    let holding: () -> Bool
 
     @State private var driver: Task<Void, Never>?
     @State private var unrecoverable = false
@@ -229,8 +278,10 @@ private struct StoryThumbnailVideo: View {
             // A lone full window from 0 loops natively; any other window ends through the driver.
             loop: repeatWindow && item.thumbnailPlayback.durationMode == .full && authoredStartMs == 0,
             bare: true,
+            usesNegativeCache: usesNegativeCache,
             startMs: authoredStartMs,
             onReady: { ready in
+                failureWait?.cancel()
                 player = ready
                 startDriver(ready)
             },
@@ -254,6 +305,11 @@ private struct StoryThumbnailVideo: View {
         .onAppear {
             gone = false
             startMs = authoredStartMs
+            // A video that shows no first frame within the card's time is handed over like one
+            // that failed and may heal. The first frame (`onReady`) ends this wait.
+            if storyThumbnailFailureWaitMs(item, fallbackDurationMs: fallbackDurationMs) > 0 {
+                waitThenHandOver()
+            }
         }
         .onDisappear {
             gone = true
@@ -266,6 +322,7 @@ private struct StoryThumbnailVideo: View {
     /// card's next turn opens it again.
     private func waitThenHandOver() {
         let waitMs = storyThumbnailFailureWaitMs(item, fallbackDurationMs: fallbackDurationMs)
+        failureWait?.cancel()
         failureWait = Task { @MainActor in
             // The story timers' clock: the YAML driver's fake one in tests.
             let nanoseconds = UInt64(max(waitMs, 0)) * 1_000_000
@@ -280,7 +337,7 @@ private struct StoryThumbnailVideo: View {
     }
 
     private func windowEnded() {
-        guard !completed, !gone, let player else { return }
+        guard !completed, !gone, !holding(), let player else { return }
         // A start past the end of a short video: from the top, once.
         if !retriedAtZero, startMs > 0, !startRevalidated {
             retriedAtZero = true
@@ -302,7 +359,8 @@ private struct StoryThumbnailVideo: View {
         let player = video.avPlayer
         driver = Task { @MainActor in
             var lastPosition = milliseconds(player.currentTime())
-            var lastProgressAt = ProcessInfo.processInfo.systemUptime
+            var lastProgressAt = MonotonicClock.nowSeconds()
+            var bufferingSince: TimeInterval?
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: storyRailPollInterval)
                 guard !Task.isCancelled, !gone else { return }
@@ -315,11 +373,27 @@ private struct StoryThumbnailVideo: View {
                         retriedAtZero = true
                         startMs = 0
                         seek(video, to: 0, thenPlay: true)
-                        lastProgressAt = ProcessInfo.processInfo.systemUptime
+                        lastProgressAt = MonotonicClock.nowSeconds()
                         continue
                     }
                 }
-                let now = ProcessInfo.processInfo.systemUptime
+                let now = MonotonicClock.nowSeconds()
+                // Buffering is not a stall, but it does not hold the turn longer than the card's
+                // time: the engine's own give-up on a stall is not relied on.
+                if player.storyWaitingForData {
+                    // On the story timers' clock, as `waitThenHandOver` waits: the card's time.
+                    let storyNow = StoryPageTimer.clock
+                    let since = bufferingSince ?? storyNow
+                    bufferingSince = since
+                    let waitMs = storyThumbnailFailureWaitMs(item, fallbackDurationMs: fallbackDurationMs)
+                    if waitMs > 0, storyNow - since >= TimeInterval(waitMs) / 1_000 {
+                        stopDriver()
+                        onWindowCompleted()
+                        return
+                    }
+                } else {
+                    bufferingSince = nil
+                }
                 if position != lastPosition {
                     lastPosition = position
                     lastProgressAt = now

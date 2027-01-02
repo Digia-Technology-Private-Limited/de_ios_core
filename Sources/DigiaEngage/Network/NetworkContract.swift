@@ -14,6 +14,7 @@ struct NetworkRequest: Sendable {
     let readTimeout: TimeInterval?
     /// false answers a 3xx as the final response instead of following it.
     let followRedirects: Bool
+    let sdkHeaders: Bool
 
     init(
         url: URL,
@@ -22,10 +23,12 @@ struct NetworkRequest: Sendable {
         body: Data? = nil,
         connectTimeout: TimeInterval? = nil,
         readTimeout: TimeInterval? = nil,
-        followRedirects: Bool = true
+        followRedirects: Bool = true,
+        sdkHeaders: Bool = true
     ) {
         self.url = url
         self.method = method
+        self.sdkHeaders = sdkHeaders
         self.headers = headers
         self.body = body
         self.connectTimeout = connectTimeout
@@ -38,10 +41,12 @@ struct NetworkRequest: Sendable {
         method: HTTPMethod = .get,
         headers: [String: String] = [:],
         body: Data? = nil,
-        timeoutInterval: TimeInterval? = nil
+        timeoutInterval: TimeInterval? = nil,
+        sdkHeaders: Bool = true
     ) {
         self.url = URL(string: url) ?? URL(fileURLWithPath: "/")
         self.method = method
+        self.sdkHeaders = sdkHeaders
         self.headers = headers
         self.body = body
         self.connectTimeout = timeoutInterval

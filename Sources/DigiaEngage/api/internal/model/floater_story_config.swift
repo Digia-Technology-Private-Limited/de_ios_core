@@ -184,6 +184,9 @@ struct FloaterStoryConfig: Equatable {
     let controls: FloaterStoryControlsConfig
     let behavior: FloaterStoryBehaviorConfig
     var variableSchemas: [VariableSchema]
+    /// The posters the backend generated for this campaign's videos (`videoPosters`), set by
+    /// `CampaignModel.fromJson`; a video with no image of the creator's own shows its entry.
+    var videoPosters: VideoPosters = .empty
 
     /// Returns `nil` when the campaign could not render meaningfully — no window canvas,
     /// or no readable story to open. Both are the whole campaign: a window with nothing

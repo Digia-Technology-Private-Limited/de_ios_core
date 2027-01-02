@@ -306,6 +306,20 @@ func testkitAsset(_ name: String) throws -> Data {
     return try Data(contentsOf: workspace.appendingPathComponent("testkit/mock-server/assets/\(name)"))
 }
 
+/// Whether something other than `color` is drawn in the middle of the stage box (`half` pt each way
+/// from its centre): a spinner over a solid still.
+@MainActor
+func stageCentreHolds(_ window: UIWindow, otherThan color: UIColor, half: CGFloat = 24) -> Bool {
+    let image = ComponentTestHost.settledImage(of: window)
+    let scale = image.scale
+    let centreX = image.size.width / 2, centreY = image.size.height / 2
+    return stride(from: centreX - half, to: centreX + half, by: 2).contains { x in
+        stride(from: centreY - half, to: centreY + half, by: 2).contains { y in
+            pixelColor(of: image, atX: Int(x * scale), y: Int(y * scale)).map { !colorsNearly($0, color, tolerance: 0.1) } ?? false
+        }
+    }
+}
+
 /// A 4x4 PNG of one solid color.
 func solidPNG(_ color: UIColor) -> Data {
     let format = UIGraphicsImageRendererFormat()

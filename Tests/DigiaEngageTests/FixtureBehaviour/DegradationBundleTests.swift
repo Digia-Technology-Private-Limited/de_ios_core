@@ -26,15 +26,12 @@ struct DegradationBundleTests {
         try await expectShownOnUnnamedScreen("degrade_engine_screens_wrong_shape")
     }
 
-    /// `["", " ", 7, null, true]`. Known gap: iOS keeps the blank `" "` as a screen name (it drops
-    /// only empty strings; Flutter trims and drops blanks), so the campaign is restricted to a
-    /// screen that can never be current and is dropped as `screen_not_targeted` everywhere.
-    /// `withKnownIssue` fails the day iOS trims, as the cue to drop the wrapper.
+    /// `["", " ", 7, null, true]`. Fails if the blank `" "` is kept as a screen name: the campaign
+    /// would be restricted to a screen that can never be current (`stringArray` in
+    /// `json_like_parse.swift` trims and drops blanks, as Flutter does).
     @Test("a screen list with no usable name leaves the campaign untargeted")
     func unusableNamesLeaveCampaignUntargeted() async throws {
-        await withKnownIssue("iOS keeps a whitespace-only screen name as a target") {
-            try await expectShownOnUnnamedScreen("degrade_engine_screens_unusable_names")
-        }
+        try await expectShownOnUnnamedScreen("degrade_engine_screens_unusable_names")
     }
 
     private func expectShownOnUnnamedScreen(_ name: String) async throws {

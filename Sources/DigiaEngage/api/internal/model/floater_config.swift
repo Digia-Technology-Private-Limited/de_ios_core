@@ -445,6 +445,9 @@ struct FloaterConfig: Equatable {
     let controls: FloaterControlsConfig
     let behavior: FloaterBehaviorConfig
     let variableSchemas: [VariableSchema]
+    /// The posters the backend generated for this campaign's videos (`videoPosters`), set by
+    /// `CampaignModel.fromJson`; a video with no image of the creator's own shows its entry.
+    var videoPosters: VideoPosters = .empty
 
     /// `templateConfig` is the top-level object the campaign wraps this in (matching
     /// nudge/survey). Returns nil when the campaign could not render meaningfully — no

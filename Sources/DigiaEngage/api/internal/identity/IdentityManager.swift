@@ -6,7 +6,7 @@ import UIKit
 final class IdentityManager: @unchecked Sendable {
 
     private static let keyDeviceId = "device_id"
-    private static let keyUserId = "user_id"
+    static let keyUserId = "user_id"
     private static let keyUserHash = "user_hash"
 
     private let storage: LocalStorage

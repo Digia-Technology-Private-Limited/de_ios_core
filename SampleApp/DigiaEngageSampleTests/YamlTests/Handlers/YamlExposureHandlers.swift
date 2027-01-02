@@ -68,7 +68,11 @@ let yamlExposureHandlers: [String: YamlHandler] = [
         await world.settle()
         return
     }
-    scroll.setContentOffset(CGPoint(x: 0, y: 1200), animated: false)
+    // To the host's very end, as the command's contract says (the slot is the last item of the column): a fixed offset is the
+    // end on one screen height only, and another phone's column is longer or shorter.
+    scroll.layoutIfNeeded()
+    let end = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
+    scroll.setContentOffset(CGPoint(x: 0, y: max(end, 0)), animated: false)
     await settleExposure(world)
 }
 

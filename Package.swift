@@ -17,17 +17,24 @@ let package = Package(
         .package(url: "https://github.com/SDWebImage/SDWebImageSwiftUI.git", from: "3.1.4"),
         .package(url: "https://github.com/SDWebImage/SDWebImageSVGCoder.git", from: "1.8.0"),
         .package(url: "https://github.com/pointfreeco/swift-snapshot-testing.git", from: "1.18.0"),
-        // TODO(split-pin): the local engine checkout until DigiaVideoEngine is tagged and published.
-        .package(name: "DigiaVideoEngine", path: "../media-cache"),
+        // The engine's SwiftPM version is its plain SemVer tag (X.Y.Z); its video-engine-X.Y.Z tag is the
+        // CocoaPods one. A URL package's identity is its repository name.
+        .package(url: "https://github.com/Digia-Technology-Private-Limited/de-ios-media-cache.git", exact: "1.1.0"),
     ],
     targets: [
+        // Objective-C only: the one `+load` that starts the launch splash hook. Swift cannot define it.
+        .target(
+            name: "DigiaEngageSplashLoader",
+            path: "Sources/DigiaEngageSplashLoader"
+        ),
         .target(
             name: "DigiaEngage",
             dependencies: [
+                "DigiaEngageSplashLoader",
                 .product(name: "Lottie", package: "lottie-spm"),
                 .product(name: "SDWebImageSwiftUI", package: "SDWebImageSwiftUI"),
                 .product(name: "SDWebImageSVGCoder", package: "SDWebImageSVGCoder"),
-                .product(name: "DigiaVideoEngine", package: "DigiaVideoEngine"),
+                .product(name: "DigiaVideoEngine", package: "de-ios-media-cache"),
             ],
             path: "Sources/DigiaEngage",
             resources: [
@@ -38,7 +45,7 @@ let package = Package(
             name: "DigiaEngageTests",
             dependencies: [
                 "DigiaEngage",
-                .product(name: "DigiaVideoEngine", package: "DigiaVideoEngine"),
+                .product(name: "DigiaVideoEngine", package: "de-ios-media-cache"),
                 .product(name: "SnapshotTesting", package: "swift-snapshot-testing"),
             ],
             path: "Tests/DigiaEngageTests"

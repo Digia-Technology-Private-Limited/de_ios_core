@@ -8,6 +8,9 @@ struct CampaignBundle {
     let designTokens: DesignTokenCatalog
     let timeAnchor: TrustedTimeAnchor?
     let campaigns: [CampaignModel]
+    /// The design tokens as the server sent them, kept so the splash cache can store them and
+    /// parse its canvas the same way offline. Nil when the bundle had none.
+    var rawDesignTokens: [String: Any]? = nil
 
     static func create(
         rawCampaigns: [[String: Any]],
@@ -69,7 +72,8 @@ struct CampaignBundle {
             rawCampaigns: rawCampaigns,
             designTokens: catalog,
             timeAnchor: timeAnchor,
-            campaigns: campaigns
+            campaigns: campaigns,
+            rawDesignTokens: designTokensJSON
         )
     }
 }

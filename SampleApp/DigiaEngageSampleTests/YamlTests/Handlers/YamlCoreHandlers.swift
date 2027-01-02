@@ -1,3 +1,6 @@
+import SnapshotTesting
+import SwiftUI
+import UIKit
 import Foundation
 @testable import DigiaEngage
 
@@ -18,7 +21,8 @@ let yamlCoreHandlers: [String: YamlHandler] = [
 /// same storage.
 @MainActor private func launchApp(_ world: YamlWorld, _ args: [String: Any]) async throws {
     let host = args["host"] as? String ?? "plain"
-    if host != "plain" && host != "phone" && host != "tablet" && host != "none" {
+    let sidewaysPhone = host == "phoneLandscape" && world.isSplashTest
+    if host != "plain" && host != "phone" && host != "tablet" && host != "none" && !sidewaysPhone {
         throw YamlTestFailure(
             "unknown host \"\(host)\"",
             expected: "plain, phone, tablet or none (no DigiaHost: nothing draws the SDK)",
@@ -39,9 +43,11 @@ let yamlCoreHandlers: [String: YamlHandler] = [
             expected: "fake or real",
             line: world.step.line)
     }
+    // Splash tests only: the arguments that change this launch's splash.
+    try noteSplashLaunchArgs(world, args)
     try await world.bootForTest(
         clearState: args["clearState"] as? Bool ?? false,
-        mountPhone: host == "phone",
+        mountPhone: host == "phone" || sidewaysPhone,
         mountTablet: host == "tablet",
         mountHost: host != "none",
         background: args["background"] as? Bool ?? false,
@@ -86,8 +92,27 @@ let yamlCoreHandlers: [String: YamlHandler] = [
     world.seeds[key] = args["value"] ?? NSNull()
 }
 
+/// A reels campaign with a floating entry is a floater too: its window reads the device box from the app's window, which on a
+/// larger simulator is not the 390 pt test window (its close lands outside the window and misses the touch). `YamlWorld.mount`
+/// pins the geometry for pip and floaterStory campaigns only, so pin it here, the same way, before the entry is shown. A test
+/// that also serves a nudge keeps the geometry it was written against (r06 taps through a nudge's backdrop at the floater's
+/// unpinned place).
+@MainActor private func pinFloatingReelsGeometry(_ world: YamlWorld, campaignKey: String?) {
+    guard activeFloaterWindowGeometryOverride == nil, let window = world.window, let campaignKey else { return }
+    func template(_ campaign: [String: Any]) -> String? { (campaign["templateConfig"] as? [String: Any])?["templateType"] as? String }
+    let floatingReels = world.campaigns.contains { campaign in
+        guard campaign["campaignKey"] as? String == campaignKey, template(campaign) == "reels" else { return false }
+        return ((campaign["templateConfig"] as? [String: Any])?["entry"] as? [String: Any])?["kind"] as? String == "floating"
+    }
+    guard floatingReels, !world.campaigns.contains(where: { template($0) == "nudge" }) else { return }
+    let insets = world.onTablet ? UIEdgeInsets(top: 24, left: 0, bottom: 20, right: 0) : ViewImageConfig.engageGolden.safeArea
+    activeFloaterWindowGeometryOverride = (
+        window.bounds, EdgeInsets(top: insets.top, leading: insets.left, bottom: insets.bottom, trailing: insets.right))
+}
+
 /// What a CEP does when its campaign fires.
 @MainActor private func triggerCep(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    pinFloatingReelsGeometry(world, campaignKey: args["campaignKey"] as? String)
     try fireTrigger(world, args)
     if SDKInstance.shared.floaterOrchestrator.awaitingMedia {
         let deadline = Date().addingTimeInterval(0.3)

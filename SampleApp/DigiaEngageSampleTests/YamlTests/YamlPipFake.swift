@@ -37,7 +37,7 @@ class YamlFakePlayer: AVPlayer {
     /// Frozen except for the play/pause flag below: the chrome shows the
     /// pause glyph and the progress stays where the seek put it.
     override var rate: Float {
-        get { playing ? 1 : 0 }
+        get { playing && !networkStalled ? 1 : 0 }
         // The engine starts a player by writing `rate` (a real player's play
         // does the same), not by calling `play()` on it.
         set { if newValue > 0 { play() } else { pause() } }
@@ -46,7 +46,23 @@ class YamlFakePlayer: AVPlayer {
     /// The engine reads `timeControlStatus`, not `rate`, to tell playing from
     /// a stall, so the fake reports the same playing flag here.
     override var timeControlStatus: AVPlayer.TimeControlStatus {
-        playing ? .playing : .paused
+        guard playing else { return .paused }
+        return networkStalled ? .waitingToPlayAtSpecifiedRate : .playing
+    }
+
+    /// The network dropped under this turn (`failVideo: network`): as a real
+    /// player does, it keeps wanting to play but waits for data — rate 0,
+    /// `timeControlStatus` waiting. Lasts for the turn: the next video on the
+    /// player (a play after a seek) loads afresh.
+    private var networkStalled = false
+
+    func stallForNetwork() {
+        guard !networkStalled else { return }
+        willChangeValue(for: \.rate)
+        willChangeValue(for: \.timeControlStatus)
+        networkStalled = true
+        didChangeValue(for: \.timeControlStatus)
+        didChangeValue(for: \.rate)
     }
 
     /// The play in flight: a real player does not report itself playing at
@@ -77,14 +93,16 @@ class YamlFakePlayer: AVPlayer {
         pendingPlay?.cancel()
         let start = DispatchWorkItem { [weak self] in
             guard let self else { return }
+            let stallEnds = self.seekedSinceLastPlay && self.networkStalled
             if self.seekedSinceLastPlay {
                 self.seekedSinceLastPlay = false
                 self.turnEpoch += 1
             }
-            guard !self.playing else { return }
+            guard !self.playing || stallEnds else { return }
             self.willChangeValue(for: \.rate)
             self.willChangeValue(for: \.timeControlStatus)
             self.playing = true
+            if stallEnds { self.networkStalled = false }
             self.didChangeValue(for: \.timeControlStatus)
             self.didChangeValue(for: \.rate)
         }
@@ -126,6 +144,11 @@ class YamlFakePlayer: AVPlayer {
 
     override func seek(to time: CMTime) {
         seeked(to: time)
+    }
+
+    // Move the frozen sample without simulating a seek or an item-end notification.
+    func setPlaybackPosition(_ seconds: Double) {
+        seekTargetSeconds = seconds
     }
 
     private func seeked(to time: CMTime) {
@@ -281,9 +304,14 @@ func pipPlayerPool(_ loader: MediaResourceLoader) -> VideoPlayerPool {
 /// shows wraps `YamlFakeVideoPlayer`, so playback is deterministic and no
 /// real transport runs in a test process.
 func yamlVideoPlayerPool(_ loader: MediaResourceLoader) -> VideoPlayerPool {
+    // Each launch makes a new pool: the reels driver counts loads of a link from here (`assertVideoRequests`).
+    YamlReelsLoads.bootMark()
     let pool = VideoPlayerPool(
         maxPlayers: 3,
-        makeItem: { url in mediaVideoItem(for: url, loader: loader) },
+        makeItem: { url in
+            YamlReelsLoads.noteHanded(url.absoluteString)
+            return mediaVideoItem(for: url, loader: loader)
+        },
         releaseItem: { loader.cancelLoading(for: $0) },
         makePlayer: { DigiaVideoPlayer(player: YamlFakeVideoPlayer(item: $0)) })
     pool.observeMemoryPressure()

@@ -86,6 +86,50 @@ let yamlSdkHandlers: [String: YamlHandler] = [
         // before settle() checks network.inFlightCount.
         try? await Task.sleep(nanoseconds: 20_000_000)
     },
+    "setAppLifecycle": { world, args in
+        let state = args["state"] as? String ?? ""
+        switch state {
+        case "inactive":
+            world.resignedActive = true
+            NotificationCenter.default.post(
+                name: UIApplication.willResignActiveNotification, object: nil)
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        case "background":
+            world.inBackground = true
+            world.resignedActive = true
+            NotificationCenter.default.post(
+                name: UIApplication.willResignActiveNotification, object: nil)
+            NotificationCenter.default.post(
+                name: UIApplication.didEnterBackgroundNotification, object: nil)
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        case "foregroundInactive":
+            world.inBackground = false
+            world.resignedActive = true
+            // Posts ONLY willEnterForegroundNotification (NOT didBecomeActiveNotification!)
+            // so tests can observe foreground-inactive state (R-26B, R-31).
+            NotificationCenter.default.post(
+                name: UIApplication.willEnterForegroundNotification, object: nil)
+            // Force any newly-created splash window to mount its SwiftUI content
+            // synchronously (so SplashVideoSurface attaches SplashLifecyclePause immediately)
+            // without sleeping across async AVPlayerItem preparation.
+            for win in world.splashWindows {
+                win.layoutIfNeeded()
+            }
+            CATransaction.flush()
+        case "active":
+            world.inBackground = false
+            world.resignedActive = false
+            NotificationCenter.default.post(
+                name: UIApplication.didBecomeActiveNotification, object: nil)
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        default:
+            throw YamlTestFailure(
+                "setAppLifecycle: unknown state \"\(state)\"",
+                expected: "inactive, background, foregroundInactive or active",
+                actual: state,
+                line: world.step.line)
+        }
+    },
     "advanceTime": { world, args in
         let by = (args["by"] as! YamlDuration).milliseconds
         // The wall clock moves first, whole: what the survey stamps while the

@@ -43,6 +43,13 @@ struct MediaImage: View {
             headers: ["User-Agent": DIGIA_IMAGE_USER_AGENT])
     ]
 
+    /// `loadContext` for `target`. A local file (a cached splash) is read from where it is and
+    /// kept in memory only: a copy in the owned disk cache would count against its cap twice.
+    static func loadContext(for target: URL) -> [SDWebImageContextOption: Any] {
+        guard target.isFileURL else { return loadContext }
+        return loadContext.merging([.storeCacheType: SDImageCacheType.memory.rawValue]) { _, new in new }
+    }
+
     let url: String
     var fit: MediaFit = .cover
     var blurHash: String? = nil
@@ -54,6 +61,12 @@ struct MediaImage: View {
     var onSuccess: (() -> Void)? = nil
     /// The load failed or the URL is unusable (health is already reported).
     var onFailure: (() -> Void)? = nil
+    /// Called just before ``onFailure`` with the `failure_kind` of the failure (``mediaFailureKind(imageError:)``).
+    var onFailureKind: ((String) -> Void)? = nil
+    /// Called just before ``onFailureKind`` with the HTTP status of a failed download (nil for any other failure).
+    var onFailureStatus: ((Int?) -> Void)? = nil
+
+    let failsOnURLPolicyError: Bool
 
     @Environment(\.digiaCampaignKey) private var campaignKey
     @Environment(\.mediaServices) private var services
@@ -68,7 +81,10 @@ struct MediaImage: View {
         focalY: CGFloat = 0.5,
         zoom: CGFloat = 1,
         onSuccess: (() -> Void)? = nil,
-        onFailure: (() -> Void)? = nil
+        onFailure: (() -> Void)? = nil,
+        onFailureKind: ((String) -> Void)? = nil,
+        onFailureStatus: ((Int?) -> Void)? = nil,
+        failsOnURLPolicyError: Bool = false
     ) {
         DigiaImagePipeline.configureIfNeeded()
         self.url = url
@@ -80,6 +96,9 @@ struct MediaImage: View {
         self.zoom = zoom
         self.onSuccess = onSuccess
         self.onFailure = onFailure
+        self.onFailureKind = onFailureKind
+        self.onFailureStatus = onFailureStatus
+        self.failsOnURLPolicyError = failsOnURLPolicyError
     }
 
     var body: some View {
@@ -93,7 +112,7 @@ struct MediaImage: View {
                 placed(fitted(Image(uiImage: cached)))
                     .task(id: url) { reportSuccess() }
             } else {
-                WebImage(url: target, options: Self.loadOptions, context: Self.loadContext) { image in
+                WebImage(url: target, options: Self.loadOptions, context: Self.loadContext(for: target)) { image in
                     placed(fitted(image))
                 } placeholder: {
                     still
@@ -104,9 +123,12 @@ struct MediaImage: View {
                 .onFailure { error in
                     // Only a cause the author can fix is health: no cause (network, timeout, 5xx)
                     // reports nothing.
-                    if let cause = mediaFailureCause(imageError: error) {
+                    let rejected = failsOnURLPolicyError && mediaURLRejected(error)
+                    if let cause = rejected ? "invalid_url" : mediaFailureCause(imageError: error) {
                         services.reportHealth(campaignKey, .image, cause)
                     }
+                    onFailureStatus?(mediaFailureHTTPStatus(imageError: error))
+                    onFailureKind?(rejected ? "invalid_url" : mediaFailureKind(imageError: error))
                     onFailure?()
                 }
             }
@@ -114,6 +136,7 @@ struct MediaImage: View {
             still
                 .task(id: url) {
                     services.reportHealth(campaignKey, .image, "invalid_url")
+                    onFailureKind?("invalid_url")
                     onFailure?()
                 }
         }

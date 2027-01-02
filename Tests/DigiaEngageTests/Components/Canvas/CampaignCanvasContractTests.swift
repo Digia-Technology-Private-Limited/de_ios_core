@@ -582,7 +582,8 @@ struct CampaignCanvasContractTests {
             dotSpacing: 4,
             dotColor: nil,
             activeDotColor: nil,
-            indicatorEffect: "scale"
+            indicatorEffect: "scale",
+            slideAlignment: .center
         ),
         .story(
             box: .none,

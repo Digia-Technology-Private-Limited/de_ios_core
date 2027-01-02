@@ -16,6 +16,26 @@ final class PreInitializeCallScenarioTests: XCTestCase {
         return h
     }
 
+    func testRepeatedBufferedLoginPreservesHash() async throws {
+        let h = InitializeHarness()
+        h.sdk.setUserId("asha", userHash: "proof")
+        h.sdk.setUserId(" asha ")
+        try await h.initialize()
+        XCTAssertEqual(h.services.identityManager.userHash, "proof")
+    }
+
+    func testBufferedLogoutAndSameUserLoginDiscardsSavedHash() async throws {
+        let h = InitializeHarness()
+        h.seedUser("asha")
+        h.defaults.set("old", forKey: "identity.user_hash")
+        h.launch()
+        h.sdk.clearUserId()
+        h.sdk.setUserId("asha")
+        try await h.initialize()
+        XCTAssertEqual(h.services.identityManager.userId, "asha")
+        XCTAssertNil(h.services.identityManager.userHash)
+    }
+
     func test_S51_theLastCallBeforeInitializeWinsWithOneRotation() async throws {
         let h = InitializeHarness(clock: TestClock(10, 0))
         h.sdk.setUserId("asha")

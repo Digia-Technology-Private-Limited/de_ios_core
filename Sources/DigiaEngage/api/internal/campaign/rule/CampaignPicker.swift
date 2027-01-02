@@ -124,9 +124,11 @@ func compareByPriority(
     return aKey.utf16.lexicographicallyPrecedes(bKey.utf16) ? -1 : 1
 }
 
-/// Why an evaluated campaign may not show, or nil when it may. An inline
-/// campaign is never capped: the SDK neither checks its caps nor records a
-/// show for it.
+/// Why an evaluated campaign may not show, or nil when it may. A campaign of
+/// type `inline` is never capped: the SDK neither checks its caps nor records
+/// a show for it. The other types that take a slot (an inline reels entry, type
+/// `reels`) are cap-checked here, as the router does, so a capped one does not
+/// win its slot and hold back the campaign that would show.
 func ineligibility(
     _ campaign: CampaignModel,
     verdict: RuleVerdict,
@@ -138,7 +140,8 @@ func ineligibility(
     case .malformedRule: return .malformedRule
     case .conditionFailed: return .conditionFailed
     case nil where !inAudience(campaign): return .notInAudience
-    case nil where campaign.inlineSlotKey == nil && capped(campaign): return .capped
+    case nil where (campaign.inlineSlotKey == nil || campaign.campaignType != "inline") && capped(campaign):
+        return .capped
     default: return nil
     }
 }

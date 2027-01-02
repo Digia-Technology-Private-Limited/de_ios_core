@@ -3,7 +3,7 @@
 # build-fat-xcframework.sh
 #
 # Builds a SINGLE self-contained DigiaEngage.xcframework whose binary statically
-# folds in Lottie + SDWebImage + SDWebImageSVGCoder + SDWebImageSwiftUI.
+# folds in Lottie + SDWebImage + SDWebImageSVGCoder + SDWebImageSwiftUI + DigiaVideoEngine.
 # Consumers vendor one artifact and only `import DigiaEngage`.
 #
 # Pipeline:

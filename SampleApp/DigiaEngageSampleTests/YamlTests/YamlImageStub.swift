@@ -54,8 +54,24 @@ final class YamlImageStubLoader: NSObject, SDImageLoader {
             SDImageLoadersManager.shared, forKey: "imageLoader")
     }
 
+    // The image URLs the SDK's image managers offered this loader since the last launch, for
+    // `assertImages`. The managers ask `canRequestImage` for every picture they are about to
+    // load, whichever loader then answers it (a scheme nobody claims, like `ftp://`, still
+    // lands here), so this is the record of what the SDK asked for.
+    private static let requestLock = NSLock()
+    private static var requestLog: [String] = []
+
+    static func resetRequestLog() {
+        requestLock.withLock { requestLog = [] }
+    }
+
+    static func requestedURLs() -> [String] {
+        requestLock.withLock { requestLog }
+    }
+
     func canRequestImage(for url: URL?) -> Bool {
         guard let url else { return false }
+        Self.requestLock.withLock { Self.requestLog.append(url.absoluteString) }
         // Fixture `file://` URLs (see above) bypass the http(s) branches:
         // SDWebImage's default file handling loads the ones that exist, so
         // only a missing raster Test Kit asset is claimed, for the strawberry

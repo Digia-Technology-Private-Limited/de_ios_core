@@ -149,9 +149,14 @@ public struct DigiaSlot<Placeholder: View>: View {
             DigiaInlineBannerView(config: bannerConfig, payload: payload)
         } else if let storyConfig = inlineController.getStoryConfig(placementKey) {
             DigiaInlineStoryView(config: storyConfig, payload: payload)
+        } else if let reelsConfig = inlineController.getReelsSlotConfig(placementKey) {
+            InlineReelsView(config: reelsConfig, payload: payload)
         } else if let canvasConfig = inlineController.getCanvasConfig(placementKey) ?? ghost?.config {
             CarouselStepScope(payload: payload) { gate in
-                DigiaInlineCanvasView(config: canvasConfig, payload: payload, stepGate: gate)
+                // A reels entry's card hands its reels to the rail widget it holds; any other campaign provides none.
+                ReelsInlineHostScope(payload: payload) {
+                    DigiaInlineCanvasView(config: canvasConfig, payload: payload, stepGate: gate)
+                }
             }
         } else {
             // No renderable config resolved for this slot — clean up. CEP already

@@ -33,6 +33,23 @@ func mediaFailureCause(httpStatus: Int?) -> String? {
     }
 }
 
+/// A transport can reject the URL itself, including after a redirect. These errors cannot
+/// recover through a network retry. AVFoundation can wrap the original URLSession error.
+func mediaURLRejected(_ error: Error?) -> Bool {
+    var current = error.map { $0 as NSError }
+    while let cause = current {
+        // AVFoundation also rewraps URLSession codes as OSStatus.
+        if cause.domain == NSURLErrorDomain || cause.domain == NSOSStatusErrorDomain {
+            switch URLError.Code(rawValue: cause.code) {
+            case .badURL, .unsupportedURL, .appTransportSecurityRequiresSecureConnection: return true
+            default: break
+            }
+        }
+        current = cause.userInfo[NSUnderlyingErrorKey] as? NSError
+    }
+    return false
+}
+
 /// The cause for an SDWebImage load error.
 func mediaFailureCause(imageError: Error) -> String? {
     let error = imageError as NSError
@@ -46,6 +63,35 @@ func mediaFailureCause(imageError: Error) -> String? {
     }
 }
 
+/// The HTTP status the image loader's error carries, nil for any other failure.
+func mediaFailureHTTPStatus(imageError: Error) -> Int? {
+    let error = imageError as NSError
+    guard error.domain == SDWebImageErrorDomain,
+          SDWebImageError.Code(rawValue: error.code) == .invalidDownloadStatusCode else { return nil }
+    return error.userInfo[SDWebImageErrorDownloadStatusCodeKey] as? Int
+}
+
+/// The `failure_kind` analytics value of a failed picture (reels plan P5), from the image loader's error, the same values as a
+/// video's: a 4xx status is `http_4xx`, a 5xx `http_5xx`, an unusable URL `invalid_url`, bytes that are not a picture (also
+/// a 2xx the loader could not read) `decode`, and `network` is every other failure: the loader's own errors are all of its
+/// domain, so anything outside it is the transport (offline, a refused or reset connection, a failing TLS handshake, a timeout).
+func mediaFailureKind(imageError: Error) -> String {
+    let error = imageError as NSError
+    guard error.domain == SDWebImageErrorDomain else { return "network" }
+    switch SDWebImageError.Code(rawValue: error.code) {
+    case .invalidURL: return "invalid_url"
+    case .badImageData: return "decode"
+    case .invalidDownloadStatusCode:
+        switch error.userInfo[SDWebImageErrorDownloadStatusCodeKey] as? Int {
+        case (400..<500)?: return "http_4xx"
+        case (500..<600)?: return "http_5xx"
+        case (200..<300)?: return "decode"
+        default: return "network"
+        }
+    default: return "network"
+    }
+}
+
 /// The cause for a failed video, from the engine's `VideoFailure`: only a 4xx and a decode
 /// failure are the author's to fix. Any other status (a 5xx, or a 2xx the range cache kept) and a
 /// network fault report nothing. It does not go through `mediaFailureCause(httpStatus:)`, which
@@ -55,12 +101,25 @@ func mediaFailureCause(videoFailure: VideoFailure) -> String? {
     case let .http(status): (400..<500).contains(status) ? "http_4xx" : nil
     case .decode: "decode"
     case .network, .decoderBusy: nil
+    // A failure kind added in a later engine has no health cause yet.
+    @unknown default: nil
     }
 }
 
 /// Loads a remote Lottie or dotLottie file through the session's HTTP cache.
 /// On failure, returns the health cause from the download's HTTP status.
 func loadLottieSource(_ url: URL) async -> (source: LottieAnimationSource?, failureCause: String?) {
+    // A cached splash plays from its file: no HTTP rules, no network.
+    if url.isFileURL {
+        if url.pathExtension.lowercased() == "lottie" {
+            if let file = try? await DotLottieFile.loadedFrom(filepath: url.path, dotLottieCache: nil) {
+                return (file.animationSource, nil)
+            }
+        } else if let animation = LottieAnimation.filepath(url.path) {
+            return (animation.animationSource, nil)
+        }
+        return (nil, "decode")
+    }
     let session = StatusRecordingLottieSession()
     // A parsed-cache hit would skip HTTP freshness and revalidation checks.
     if url.pathExtension.lowercased() == "lottie" {

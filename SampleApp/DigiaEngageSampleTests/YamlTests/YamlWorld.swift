@@ -31,6 +31,11 @@ final class YamlWorld {
     /// The step being run, for handlers that report its position.
     var step: YamlStep!
 
+    /// The contract and the handlers the runner is running this file with, for `runOn`, which runs steps of
+    /// its own.
+    var contract: YamlContract?
+    var handlers: [String: YamlHandler] = [:]
+
     /// What `mockApi: getCampaigns` set; what the SDK is served on launch.
     /// Backed by a lock-protected box: the network fake reads it off the
     /// main actor, and the fake is built before `self` exists.
@@ -58,14 +63,27 @@ final class YamlWorld {
 
     /// A pushCover screen presented over the app, if one is up.
     var coverPresented: UIViewController?
+    /// Real host dialogs/sheets presented by `showHostDialog`.
+    var hostDialogs: [UIViewController] = []
+    /// Strong reference to an active interactive sheet transition delegate during `cancelHostSheetSwipe`.
+    var activeSheetTransitionDelegate: AnyObject?
+    /// Whether `launchGame` opened a game overlay.
+    var yamlGameLaunched = false
+    /// Layer claim when `launchGame` sets `controller.activeGame` without root `.fullScreenCover`.
+    var yamlGameLayerToken: Int?
     var onPhone = false
     var onTablet = false
 
     /// The first launch's host, kept across stopApp/relaunch rounds in one
     /// test: the contract ignores `host` on a relaunch.
     var phoneHost = false
+    /// A phone-sized host drawn sideways (844x390): a splash test's `phoneLandscape`.
+    var sidewaysHost = false
     var tabletHost = false
     var bootedOnce = false
+
+    /// The launch splash as the host app sees it (YamlSplashHandlers).
+    let splash = YamlSplash()
 
     /// The test file's stem (`g01_overlay_golden` for
     /// `tests/golden/g01_overlay_golden.yaml`): per-stack goldens are stored
@@ -127,6 +145,8 @@ final class YamlWorld {
 
     /// The app is in the background (`launchApp background` or `background`).
     var inBackground = false
+    /// The app resigned active (`setAppLifecycle: inactive` / `background`).
+    var resignedActive = false
 
     /// When the current install (the last `clearState` launch) began, on the
     /// real clock analytics stamps `occurred_at` with. The SQLite queues
@@ -136,6 +156,9 @@ final class YamlWorld {
 
     /// Whether [event] (an analytics or app event) was recorded by this install.
     func isFromThisInstall(_ event: [String: Any]) -> Bool {
+        // A splash test's events carry the test clock (`setTime` moves it anywhere), not the real time the
+        // install began at; its analytics queues are emptied at every `clearState` launch.
+        if isSplashTest { return true }
         guard let text = event["occurred_at"] as? String else { return true }
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -174,6 +197,9 @@ final class YamlWorld {
             window = nil
         }
         sdk.resetForTesting()
+        if !isSplashTest, SplashController.shared.phase != .idle {
+            SplashController.shared.endForTesting()
+        }
         // The engine's video range cache downloads through its own ephemeral
         // session, which never sees the globally registered testkit protocol:
         // serve videos through a session that does, so a URL with no file
@@ -241,10 +267,14 @@ final class YamlWorld {
         sdk.waitClock = { time.monotonicMs }
         sdk.clock = { time.wallMs }
         cep.clockMs = { time.wallMs }
-        sdk.launchedInBackground = { background }
+        // The app's state now, as `UIApplication.applicationState` is: a late
+        // initialize after `foreground` must see the app on screen.
+        sdk.launchedInBackground = { [weak self] in self?.inBackground ?? background }
         sdk.deviceFactsForTesting = device.map(Self.deviceFacts)
         inBackground = background
         if clearState {
+            // Splash tests only: a fresh install has an empty splash cache folder (and a folder at all).
+            if isSplashTest { clearSplashFiles() }
             network.clearLog()
             mounts.items = []
             mounts.belowFold = []
@@ -329,7 +359,7 @@ final class YamlWorld {
         DigiaImagePipeline.imageManager.cancelAll()
         SDImageCache.shared.clearMemory()
         DigiaImagePipeline.imageCache.clearMemory()
-        if !Self.diskCacheCleared || phoneHost || tabletHost {
+        if !Self.diskCacheCleared || phoneHost || tabletHost || (isSplashTest && clearState) {
             Self.diskCacheCleared = true
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
                 SDImageCache.shared.clearDisk(onCompletion: {
@@ -337,6 +367,7 @@ final class YamlWorld {
                 })
             }
         }
+        YamlImageStubLoader.resetRequestLog()
         ActionPlatform.current = platform.actionPlatform
         guard let client = sdk.networkClient as? URLSessionNetworkClient else {
             throw YamlTestFailure("unexpected network client",
@@ -364,35 +395,71 @@ final class YamlWorld {
         SurveyClock.nowForTesting = { Date(timeIntervalSince1970: Double(time.wallMs) / 1000) }
         SurveyClock.backdropArmDelayNsForTesting = 0
         sdk.captureDelaySleepForTesting = { _ in await Task.yield() }
+        // Splash tests only: a new process for the splash.
+        prepareSplashLaunch(self)
         let pending = preLaunch
         preLaunch = []
         for call in pending { await call() }
+        // Splash tests only: the splash sees only the host the test mounts, not the sample app's own window.
+        if isSplashTest && (splash.hostOrientations != nil || splash.installFromInitialize) {
+            hideForeignWindows(self)
+        }
+        // Splash tests only: `lateInitialize` (and a host that declares orientations, a tablet, a launch that
+        // defers `initialize`) draws the app's first screen before `initialize`.
+        let screenFirst = splashDrawsScreenBeforeInitialize(self)
+        if screenFirst { try mount(mountPhone: phoneHost, mountTablet: tabletHost, mountHost: mountHost) }
         let config = DigiaConfig(apiKey: "test-api-key", fontFamily: GoldenFonts.family, wrapperBinding: wrapper)
-        if waitForReady {
-            try await Digia.initialize(config)
-            // A failed fetch still settles the state machine (ready with an
-            // empty store, or failed): either way the launch goes on, like the
-            // harness, and the steps assert what that means.
-            try await waitUntil("the SDK to settle", timeout: 10) {
-                sdk.sdkState != .initializing
+        // Everything `initialize` does for this launch; a splash test can hold it back (`deferInitialize`) until
+        // `initializeSdk`.
+        let initializeApp: @MainActor () async throws -> Void = { [self] in
+            if waitForReady {
+                scheduleSplashSceneConnect(self)
+                try await Digia.initialize(config)
+                // A failed fetch still settles the state machine (ready with an
+                // empty store, or failed): either way the launch goes on, like the
+                // harness, and the steps assert what that means.
+                try await waitUntil("the SDK to settle", timeout: 10) {
+                    sdk.sdkState != .initializing
+                }
+                if withCep { try await attachCep() }
+            } else {
+                let before = network.logSnapshot(from: 0).filter { $0.endpoint == "getCampaigns" }.count
+                Task { @MainActor in try? await Digia.initialize(config) }
+                scheduleSplashSceneConnect(self)
+                // The customer's order: initialize(), then register() while it runs.
+                if withCep { Digia.register(cep) }
+                try await waitUntil("the campaign bundle request", timeout: 10) {
+                    self.network.logSnapshot(from: 0).filter { $0.endpoint == "getCampaigns" }.count > before
+                }
             }
-            if withCep { try await attachCep() }
+            // After initialize: it configures the runner with the config's (empty)
+            // action handlers, so a recording installed earlier would be wiped. A
+            // reset clears the runner's handlers, so every boot re-installs it.
+            Digia.setCustomKVHandler { [weak self] payload in
+                self?.customKVReceived.append(payload.mapValues { $0 as Any })
+            }
+        }
+        if isSplashTest && splash.deferInitialize {
+            // The splash decides from the cache alone, draws and may leave before `initialize` runs.
+            postSplashSceneConnect(self)
+            splash.deferredInitialize = { [self] in
+                try await initializeApp()
+                await settle()
+            }
+        } else if isSplashTest && splash.installFromInitialize {
+            // The loader is not linked: the hook installs from `initialize`, before any window is up, so the
+            // decision waits for the first plain window (`openWindow`), not for a scene that is already there.
+            splash.sceneDown = true
+            try await initializeApp()
+            splash.sceneDown = false
         } else {
-            let before = network.logSnapshot(from: 0).filter { $0.endpoint == "getCampaigns" }.count
-            Task { @MainActor in try? await Digia.initialize(config) }
-            // The customer's order: initialize(), then register() while it runs.
-            if withCep { Digia.register(cep) }
-            try await waitUntil("the campaign bundle request", timeout: 10) {
-                self.network.logSnapshot(from: 0).filter { $0.endpoint == "getCampaigns" }.count > before
-            }
+            try await initializeApp()
         }
-        // After initialize: it configures the runner with the config's (empty)
-        // action handlers, so a recording installed earlier would be wiped. A
-        // reset clears the runner's handlers, so every boot re-installs it.
-        Digia.setCustomKVHandler { [weak self] payload in
-            self?.customKVReceived.append(payload.mapValues { $0 as Any })
+        if !screenFirst && !(isSplashTest && splash.installFromInitialize) {
+            try mount(mountPhone: phoneHost, mountTablet: tabletHost, mountHost: mountHost)
         }
-        try mount(mountPhone: phoneHost, mountTablet: tabletHost, mountHost: mountHost)
+        // Splash tests only: the splash's own fade out is a real animation (`isSplashShowing` is true through it).
+        if isSplashTest { UIView.setAnimationsEnabled(true) }
         launched = true
         // A cold link waits for the shell: route it now that a presenter exists.
         if let link = pendingDebugLink, let url = URL(string: link),
@@ -452,7 +519,12 @@ final class YamlWorld {
         onPhone = mountPhone
         onTablet = mountTablet
         if mountPhone {
-            let device = ViewImageConfig.engageGolden
+            let device = sidewaysHost
+                ? ViewImageConfig(
+                    safeArea: UIEdgeInsets(top: 0, left: 47, bottom: 21, right: 47),
+                    size: CGSize(width: 844, height: 390),
+                    traits: UITraitCollection(userInterfaceIdiom: .phone))
+                : ViewImageConfig.engageGolden
             let size = device.size ?? CGSize(width: 390, height: 844)
             let window = ComponentTestHost.makeWindow(frame: CGRect(origin: .zero, size: size))
             // No device scrim: the campaign's own barrier dims the host, exactly
@@ -472,7 +544,7 @@ final class YamlWorld {
             host.view.backgroundColor = .clear
             rootVC.view.addSubview(host.view)
             host.didMove(toParent: rootVC)
-            window.rootViewController = rootVC
+            window.rootViewController = splashHostRoot(self, rootVC)
             window.makeKeyAndVisible()
             window.layoutIfNeeded()
             // The dialog and full-screen goldens lay out against the golden
@@ -515,7 +587,7 @@ final class YamlWorld {
             host.view.backgroundColor = .clear
             rootVC.view.addSubview(host.view)
             host.didMove(toParent: rootVC)
-            window.rootViewController = rootVC
+            window.rootViewController = splashHostRoot(self, rootVC)
             window.makeKeyAndVisible()
             window.layoutIfNeeded()
             if servesDialogOrFullscreen || servesFloater {
@@ -540,7 +612,7 @@ final class YamlWorld {
                 .environment(\.canvasLottieRuntime, CanvasLottieRuntime(playbackMode: .frozen(progress: 0.5)))
                     .transaction { $0.animation = nil; $0.disablesAnimations = true })
             }
-            window.rootViewController = host
+            window.rootViewController = splashHostRoot(self, host)
             window.makeKeyAndVisible()
             // Floaters read the device box from the app's window; pin it to
             // this window, as `deliverFloater` does for the harness, or the
@@ -591,6 +663,18 @@ final class YamlWorld {
     /// fake persistent storage stays. The next `launchApp` without
     /// `clearState` is a relaunch over it.
     func stop() {
+        hostDialogs.removeAll()
+        activeSheetTransitionDelegate = nil
+        if yamlGameLaunched {
+            yamlGameLaunched = false
+            GamePresenter.dismiss(reason: "user")
+            SDKInstance.shared.controller.setGameLoading(false)
+            SDKInstance.shared.controller.dismissGame()
+            if let token = yamlGameLayerToken {
+                GameLayerOwner.release(token)
+                yamlGameLayerToken = nil
+            }
+        }
         if let window {
             window.endEditing(true)
             window.rootViewController?.dismiss(animated: false)
@@ -603,12 +687,15 @@ final class YamlWorld {
         onTablet = false
         activeFloaterWindowGeometryOverride = nil
         SDKInstance.shared.resetForTesting()
+        // Splash tests only: the process is gone, and its splash with it.
+        restoreSplashProcess(self)
         launched = false
     }
 
     func tearDown() {
         UIView.setAnimationsEnabled(true)
         stop()
+        clearSplashCache(self)
         StoryRailState.thumbnailPlaybackDisabledForTesting = false
         YamlImageStubLoader.failMissing = false
         Digia.setCustomKVHandler(nil)
@@ -617,6 +704,11 @@ final class YamlWorld {
             inBackground = false
             NotificationCenter.default.post(
                 name: UIApplication.willEnterForegroundNotification, object: nil)
+        }
+        if resignedActive {
+            resignedActive = false
+            NotificationCenter.default.post(
+                name: UIApplication.didBecomeActiveNotification, object: nil)
         }
         let sdk = SDKInstance.shared
         sdk.waitClock = MonotonicClock.nowMs
@@ -649,6 +741,11 @@ final class YamlWorld {
         network.releaseAll()
         loopback?.stop()
         loopback = nil
+        if isSplashTest {
+            let splashStorage = UserDefaultsLocalStorage().scoped("splash")
+            splashStorage.removeObject(forKey: SplashStore.Slot.chosen.rawValue)
+            splashStorage.removeObject(forKey: SplashStore.Slot.test.rawValue)
+        }
         if sinkAttached {
             sinkAttached = false
             DigiaLogger.unregisterSink(logSink)
@@ -695,11 +792,15 @@ final class YamlWorld {
         // A survey's scene crossfade runs on a display link, not a CA
         // animation; a tap before it ends can miss the incoming page.
         if CanvasSurveyTransitionClock.running > 0 { return true }
+        // UIKit drops every touch while a scene rotation runs (a splash teardown turns the scene back to
+        // portrait), and the rotation can only end while the main actor is free, as it is here.
+        if UIApplication.shared.isIgnoringInteractionEvents { return true }
         if let services = SDKInstance.shared.services {
             if services.analyticsService?.isDispatching == true { return true }
             if services.appEventsService?.isDispatching == true { return true }
             if services.sessionReporter.isBusy && !network.isHolding("session") { return true }
         }
+        if splashIsBusy { return true }
         return false
     }
 
@@ -1015,7 +1116,7 @@ final class YamlNetworkFake: NetworkClient, @unchecked Sendable {
         beginInFlight()
         var tracked = true
         defer { if tracked { endInFlight() } }
-        let headers = assembleHeaders?(request.headers) ?? request.headers
+        let headers = request.sdkHeaders ? (assembleHeaders?(request.headers) ?? request.headers) : request.headers
         let (endpoint, _, rule) = decide(
             url: request.url, body: request.body, headers: headers)
         if let rule {
@@ -1384,15 +1485,26 @@ enum YamlMatch {
             switch key {
             case "$exists": return present == ((value as? Bool) ?? false)
             case "$gte":
+                if let at = instant(got), let w = instant(value) { return at >= w }
                 guard present, let n = number, let w = (value as? NSNumber)?.doubleValue else { return false }
                 return n >= w
             case "$lte":
+                if let at = instant(got), let w = instant(value) { return at <= w }
                 guard present, let n = number, let w = (value as? NSNumber)?.doubleValue else { return false }
                 return n <= w
             case "$type": return present && hasType(got, "\(value)")
             default: return false
             }
         }
+    }
+
+    /// ISO-8601 time text (an event's `occurred_at`) as an instant, so `$gte` and `$lte` compare it as time, never
+    /// as text.
+    private static func instant(_ value: Any?) -> Date? {
+        guard let text = value as? String else { return nil }
+        let fraction = ISO8601DateFormatter()
+        fraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return fraction.date(from: text) ?? ISO8601DateFormatter().date(from: text)
     }
 
     private static func hasType(_ value: Any?, _ type: String) -> Bool {
@@ -1405,6 +1517,9 @@ enum YamlMatch {
             return !CFNumberIsFloatType(n)
         case "number": return value is NSNumber && !isBool
         case "string": return value is String
+        case "sdkVersion":
+            guard let text = value as? String, text.hasPrefix("s=1|b=") else { return false }
+            return text == buildSdkVersion(binding: "native", platform: "ios", wrapperVersion: nil, core: DigiaSdkVersion.value)
         case "bool": return isBool
         case "list": return value is [Any]
         case "map": return value is [String: Any]
@@ -1637,8 +1752,11 @@ struct YamlHostHome: View {
             // TestView: a bare identifier hides the slot's children from the
             // accessibility walk, which tapOn/tapSlot by id need.
             DigiaSlot(item.key) { EmptyView() }
+                .modifier(YamlSlotHostHeight(key: item.key))
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("slot:\(item.key)")
+                // The reels tests boot on an unmetered link and change it with `setLinkMetered`; nil for every other test.
+                .environment(\.storySlowNetwork, yamlReelsLinkOverride)
         } else {
             DigiaAnchor(anchorKey: item.key) {
                 // The app's own tap handler counts the taps that reach it (assertAnchorTapped).

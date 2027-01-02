@@ -60,7 +60,8 @@ final class FloaterStoryOrchestrator: ObservableObject {
     /// apart from empty SwiftUI space elsewhere.
     @Published var activeRect: CGRect?
 
-    private var obscured = false
+    /// A nudge, survey or guide covers the floater; an open story holds under it (AV-14).
+    @Published private(set) var obscured = false
     private var tokenCounter: Int64 = 0
     private var moveCount = 0
     private var openCount = 0
@@ -404,7 +405,7 @@ final class FloaterStoryOrchestrator: ObservableObject {
                     if !resolved.contains("{{"), let url = URL(string: resolved), !out.contains(url) {
                         out.append(url)
                     }
-                case .carousel(_, let slides, _, _, _, _, _, _, _, _, _, _, _, _, _, _):
+                case .carousel(_, let slides, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _):
                     slides.forEach(visit)
                 default:
                     break

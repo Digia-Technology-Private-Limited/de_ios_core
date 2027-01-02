@@ -2,6 +2,58 @@
 
 All notable changes to Digia Engage (iOS) are documented in this file.
 
+## [4.8.0] - 2026-12-22
+
+### New Features
+
+- Added Reels campaigns for vertical videos and timed images that open directly, from floating teasers or inline canvases, or play inside a slot.
+- Reels support swipe navigation, custom playback controls, looping, auto-advance, VoiceOver, and Reduce Motion.
+- Reels in `DigiaSlot` can size to the height offered by the host with `adaptToSlotHeight`.
+- Canvas carousels can use `slideAlignment: start` to align the first slide with the leading edge and the last with the trailing edge.
+- Story and Reels rails can show still cards and use custom rail posters.
+
+### Improvements
+
+- The full-screen Story viewer keeps the display awake and restores the viewer's sound choice after unlocking or returning from Home.
+- Story analytics now report watch time on step dismissal and foreground engagement time on completion.
+
+### Bug Fixes
+- Slots clipped by their host now count visibility against the area the host can show, preventing missed carousel impressions.
+
+## [4.7.1] - 2026-12-14
+
+### Bug Fixes
+
+- Stories no longer read the system boot time (`ProcessInfo.systemUptime`), an API Apple requires apps to declare, so App Store uploads are not flagged.
+
+
+## [4.7.0] - 2026-12-13
+
+### New Features
+
+- Added a launch splash, shown at cold start from the dashboard, with `Digia.splash.beginAppLoading(maxWait:)` and `Digia.splash.onDismissed` (iOS 17+).
+- Videos now play through a shared, cached video engine; the SDK now depends on `DigiaVideoEngine` 1.x.
+- Guide spotlight steps can pass taps through to your view or advance the guide.
+
+### Improvements
+
+- Videos load, stall and pause more smoothly, and pause behind overlays and when off screen.
+- Full-screen canvas nudges now fit inside the safe area instead of being cropped.
+- Breaking: view controllers with no restoration identifier or title are no longer reported as screens.
+- Breaking: a canvas timer with an unknown preset now drops the campaign.
+
+### Bug Fixes
+
+- Fixed several gamification issues, including locale, rotation and the floating entry after a user change.
+- A CTA that closes a nudge no longer fires twice on a double tap.
+- Survey "match ANY" branching rules now work.
+
+## [4.6.1] - 2026-12-11
+
+### Improvements
+
+- Motion sensor APIs are now accessed only by games that actually use them.
+
 ## [4.6.0] - 2026-11-26
 
 ### New Features

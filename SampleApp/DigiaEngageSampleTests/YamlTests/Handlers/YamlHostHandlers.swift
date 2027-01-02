@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import UIKit
 @testable import DigiaEngage
 
@@ -6,7 +7,7 @@ import UIKit
 /// commands that drive the host app rather than the SDK's public calls.
 /// Mirrors `handlers/host.dart`.
 let yamlHostHandlers: [String: YamlHandler] = [
-    "mountSlot": { try await mount($0, "slot", $1["key"] as? String ?? "") },
+    "mountSlot": { YamlReelsHostHeight.record($1); try await mount($0, "slot", $1["key"] as? String ?? "") },
     "unmountSlot": { try await unmount($0, "slot", $1["key"] as? String ?? "") },
     "mountAnchor": { try await mount($0, "anchor", $1["key"] as? String ?? "") },
     "unmountAnchor": { try await unmount($0, "anchor", $1["key"] as? String ?? "") },
@@ -17,6 +18,10 @@ let yamlHostHandlers: [String: YamlHandler] = [
     "swipeSlot": { try await swipeSlot($0, $1) },
     "holdSlot": { try await holdSlot($0, $1) },
     "repeat": repeatSteps,
+    "remountHost": remountHost,
+    "launchGame": launchGame,
+    "closeGame": closeGame,
+    "presentCampaignIgnoringMutex": presentCampaignIgnoringMutex,
     "triggerCampaign": { world, args in
         let key = args["campaignKey"] as? String ?? ""
         // Before launch (or after stopApp) there is no process yet: like any
@@ -154,13 +159,22 @@ let yamlHostHandlers: [String: YamlHandler] = [
             line: world.step.line)
     }
     let frameInWindow = window.convert(frame, from: window.screen.coordinateSpace)
-    if index == 0 {
+    if let point = reelsRailTilePoint(key: key, index: index, slotFrame: frameInWindow, in: window) {
+        try TouchSynthesizer.tap(at: point, in: window)
+        return
+    }
+    // A canvas story rail's card is tapped where the rail draws it: on a wide
+    // window the canvas card is capped and centred, so the slot's top-left is
+    // empty margin (as Android taps the rail's first card, not a slot offset).
+    if index == 0, let point = canvasRailCardPoint(key: key, index: 0, slotFrame: frameInWindow, in: window) {
+        try TouchSynthesizer.tap(at: point, in: window)
+    } else if index == 0 {
         try TouchSynthesizer.tap(
             at: CGPoint(x: frameInWindow.minX + 40, y: frameInWindow.minY + 40), in: window)
     } else {
         // The index-th card, laid out from the parsed card config the way the
         // hand-written card taps compute it.
-        if let point = canvasRailCardPoint(key: key, index: index, slotFrame: frameInWindow) {
+        if let point = canvasRailCardPoint(key: key, index: index, slotFrame: frameInWindow, in: window) {
             try TouchSynthesizer.tap(at: point, in: window)
             await waitForStoryViewer(world)
             return
@@ -201,25 +215,44 @@ let yamlHostHandlers: [String: YamlHandler] = [
 
 /// The centre of the index-th card of a canvas story rail in the slot, laid
 /// out from the parsed canvas the way the rail lays it out: cards as tall as
-/// the widget, `cardAspectRatio` wide, `cardSpacing` apart and at the start,
-/// scaled by slot width / canvas width. Nil when the slot holds no rail with
-/// that many cards.
-@MainActor private func canvasRailCardPoint(key: String, index: Int, slotFrame: CGRect) -> CGPoint? {
+/// the widget, `cardAspectRatio` wide, `cardSpacing` apart and at the start.
+/// Measured from the rail's own scroll view, so a canvas card capped and
+/// centred in a wide slot is hit where it draws; scaled by the rail's height
+/// over the widget's. Nil when the slot holds no rail with that many cards.
+@MainActor private func canvasRailCardPoint(key: String, index: Int, slotFrame: CGRect, in window: UIWindow) -> CGPoint? {
     guard let config = SDKInstance.shared.inlineController.getCanvasConfig(key),
           config.canvas.width > 0
     else { return nil }
     for child in config.canvas.children {
         guard case .widget(_, let rect, let widget) = child,
               case .story(_, let pages, let ratio, _, let spacing, let showRail, _, _, _) = widget,
-              showRail, pages.indices.contains(index)
+              showRail, pages.indices.contains(index), rect.height > 0,
+              let rail = railScrollFrame(in: window, within: slotFrame)
         else { continue }
-        let scale = slotFrame.width / config.canvas.width
+        let scale = rail.height / rect.height
         let width = rect.height * ratio
         return CGPoint(
-            x: slotFrame.minX + (rect.x + spacing + CGFloat(index) * (width + spacing) + width / 2) * scale,
-            y: slotFrame.minY + (rect.y + rect.height / 2) * scale)
+            x: rail.minX + (spacing + CGFloat(index) * (width + spacing) + width / 2) * scale,
+            y: rail.midY)
     }
     return nil
+}
+
+/// The window frame of the story rail's horizontal scroll view: the first
+/// scroll view lying wholly inside the slot (the host's own scroll view holds
+/// the slot, so it is never inside it).
+@MainActor private func railScrollFrame(in window: UIWindow, within slotFrame: CGRect) -> CGRect? {
+    func walk(_ view: UIView) -> CGRect? {
+        if let scroll = view as? UIScrollView, !scroll.isHidden {
+            let frame = scroll.convert(scroll.bounds, to: window)
+            if !frame.isEmpty, slotFrame.insetBy(dx: -0.5, dy: -0.5).contains(frame) { return frame }
+        }
+        for subview in view.subviews {
+            if let found = walk(subview) { return found }
+        }
+        return nil
+    }
+    return walk(window)
 }
 
 /// A real tap at the centre of the mounted slot's frame, as a user tapping
@@ -460,4 +493,120 @@ let yamlHostHandlers: [String: YamlHandler] = [
             }
         }
     }
+}
+
+/// Tears down and remounts `DigiaHost` in the active window against the live SDK instance.
+@MainActor private func remountHost(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    guard let window = world.window else {
+        throw YamlTestFailure(
+            "recreateHost: no host window",
+            expected: "launchApp before recreateHost",
+            line: world.step.line)
+    }
+    let host = UIHostingController(
+        rootView: DigiaHost { YamlHostHome(mounts: world.mounts) }
+            .environment(\.canvasLottieRuntime, CanvasLottieRuntime(playbackMode: .frozen(progress: 0.5)))
+            .transaction { $0.animation = nil; $0.disablesAnimations = true })
+    window.rootViewController = host
+    window.layoutIfNeeded()
+    await world.settle()
+}
+
+@MainActor private func launchGame(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    let phase = (args["phase"] as? String) ?? "open"
+    guard phase == "open" || phase == "opening" else {
+        throw YamlTestFailure(
+            "launchGame: unknown phase \"\(phase)\"",
+            expected: "open or opening",
+            actual: phase,
+            line: world.step.line)
+    }
+    world.yamlGameLaunched = true
+    if phase == "opening" {
+        SDKInstance.shared.controller.setGameLoading(true)
+    } else {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("digia-yaml-game", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let entry = dir.appendingPathComponent("index.html")
+        if !FileManager.default.fileExists(atPath: entry.path) {
+            try? "<!doctype html><html><body>Game</body></html>".write(to: entry, atomically: true, encoding: .utf8)
+        }
+        let payload = CEPTriggerPayload(cepCampaignId: "yaml-game", campaignKey: "yaml_test_game", cepMetadata: [:])
+        let request = GameOpenRequest(
+            campaignKey: "yaml_test_game",
+            campaignId: "yaml_test_game_uid",
+            skinId: "yaml_skin",
+            skinVersion: 1,
+            chanceId: "yaml_chance",
+            testInvocationId: nil,
+            projectId: "local-mock",
+            userId: "yaml-user",
+            entryFile: entry,
+            bundleRoot: dir,
+            payload: payload,
+            entry: "direct")
+        guard let presentation = GamePresentation(request: request) else {
+            throw YamlTestFailure("launchGame failed to create GamePresentation", line: world.step.line)
+        }
+        // Claim the non-root GameLayerOwner layer so NudgeOverlayView's root .fullScreenCover
+        // neither demands a live WKWebView preload nor collides with an already-presented
+        // StoryLayerHostingController, while setting real `controller.activeGame` (`phase: open`).
+        world.yamlGameLayerToken = GameLayerOwner.claim(existingGame: nil)
+        SDKInstance.shared.controller.showGame(presentation)
+    }
+    // Let Combine observers & 0.2s hostCoverPoll run naturally.
+    try? await Task.sleep(nanoseconds: 300_000_000)
+    await world.settle()
+}
+
+@MainActor private func closeGame(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    guard world.yamlGameLaunched else {
+        throw YamlTestFailure(
+            "no game to close",
+            expected: "launchGame before closeGame",
+            line: world.step.line)
+    }
+    world.yamlGameLaunched = false
+    GamePresenter.dismiss(reason: "user")
+    SDKInstance.shared.controller.setGameLoading(false)
+    SDKInstance.shared.controller.dismissGame()
+    if let token = world.yamlGameLayerToken {
+        GameLayerOwner.release(token)
+        world.yamlGameLayerToken = nil
+    }
+    try? await Task.sleep(nanoseconds: 300_000_000)
+    await world.settle()
+}
+
+/// Presents a served campaign directly through `SDKInstance.shared.controller`,
+/// bypassing `SurfaceRule`'s `floater_expanded` mutex (e.g. an action presenting
+/// a nudge while an expanded PiP is up).
+@MainActor private func presentCampaignIgnoringMutex(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    let key = args["campaignKey"] as? String ?? ""
+    guard let raw = world.campaigns.first(where: { ($0["campaignKey"] as? String) == key }) else {
+        throw YamlTestFailure(
+            "campaign \"\(key)\" not found in served campaigns",
+            expected: "mockApi getCampaigns containing \"\(key)\"",
+            line: world.step.line)
+    }
+    guard let model = try CampaignModel.fromJson(raw, devicePlatform: "ios") else {
+        throw YamlTestFailure("campaign \"\(key)\" failed to parse", line: world.step.line)
+    }
+    let payload = CEPTriggerPayload(cepCampaignId: "direct-\(key)", campaignKey: key, cepMetadata: [:])
+    if let nudgeConfig = model.nudgeConfig {
+        SDKInstance.shared.controller.showNudge(
+            DigiaNudgePresentation(config: nudgeConfig, payload: payload, variables: nil))
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        await world.settle()
+        return
+    }
+    throw YamlTestFailure(
+        "presentCampaignIgnoringMutex: unsupported campaign type for \"\(key)\"",
+        expected: "a nudge campaign",
+        actual: model.campaignType,
+        line: world.step.line)
 }

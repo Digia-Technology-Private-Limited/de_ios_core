@@ -12,14 +12,33 @@ struct YamlDuration {
 struct YamlContract {
     let commands: [String: YamlCommandSpec]
 
+    /// Loads `file` and, when it sits next to it, `commands-reels.yaml`: the reels commands stay in that fragment
+    /// (they are not folded into `commands.yaml`, and Flutter, which reads `commands.yaml` only, gets no stubs).
+    /// Mirrors the Android `Contract.load`.
     static func load(from file: URL) throws -> YamlContract {
+        let fragment = file.deletingLastPathComponent().appendingPathComponent("commands-reels.yaml")
+        var commands: [String: YamlCommandSpec] = [:]
+        for source in [file] + (FileManager.default.fileExists(atPath: fragment.path) ? [fragment] : []) {
+            try readEntries(from: source, into: &commands)
+        }
+        // D25: the reels drivers read the map form of `mountSlot` (`hostHeight`, points); `commands.yaml` is Flutter's contract
+        // and stays as it is, so the key is added here, only when the reels fragment is present.
+        if let mount = commands["mountSlot"], FileManager.default.fileExists(atPath: fragment.path) {
+            var args = mount.args
+            args["hostHeight"] = "json"
+            args["host"] = "string"
+            commands["mountSlot"] = YamlCommandSpec(name: mount.name, main: mount.main, args: args, required: mount.required)
+        }
+        return YamlContract(commands: commands)
+    }
+
+    private static func readEntries(from file: URL, into commands: inout [String: YamlCommandSpec]) throws {
         let source = try String(contentsOf: file, encoding: .utf8)
         guard let doc = try Yams.load(yaml: source) as? [String: Any],
               let list = doc["commands"] as? [[String: Any]]
         else {
-            throw YamlTestFailure("commands.yaml has no commands list", line: 1)
+            throw YamlTestFailure("\(file.lastPathComponent) has no commands list", line: 1)
         }
-        var commands: [String: YamlCommandSpec] = [:]
         for entry in list {
             guard let name = entry["name"] as? String else { continue }
             commands[name] = YamlCommandSpec(
@@ -28,7 +47,6 @@ struct YamlContract {
                 args: entry["args"] as? [String: String] ?? [:],
                 required: entry["required"] as? [String] ?? [])
         }
-        return YamlContract(commands: commands)
     }
 
     /// [step]'s arguments as a plain map, checked against its command's spec
@@ -95,7 +113,7 @@ struct YamlCommandSpec {
         case "map": value is [String: Any]
         case "list": value is [Any]
         case "json": true
-        case "duration": (value is String && YamlCommandSpec.durationPattern
+        case "duration": (value is String && durationRegex
             .firstMatch(in: value as! String, range: NSRange(
                 (value as! String).startIndex..., in: value as! String)) != nil) || value is Int
         default: false
@@ -125,6 +143,12 @@ struct YamlCommandSpec {
     }
 
     private static let durationPattern = try! NSRegularExpression(pattern: #"^\d+(ms|s|m|h|d)$"#)
+    /// Only `beginAppLoading maxWait` takes a leading minus (a negative wait, which the SDK counts as zero).
+    private static let signedDurationPattern = try! NSRegularExpression(pattern: #"^-?\d+(ms|s|m|h|d)$"#)
+
+    private var durationRegex: NSRegularExpression {
+        name == "beginAppLoading" ? Self.signedDurationPattern : Self.durationPattern
+    }
 
     private func parseDuration(_ text: String) -> Int64 {
         let number: Int64

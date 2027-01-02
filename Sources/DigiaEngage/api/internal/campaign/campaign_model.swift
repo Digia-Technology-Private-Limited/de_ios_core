@@ -23,10 +23,68 @@ enum CampaignConfigModel: Equatable {
     /// The floater family's second member: a small floating **canvas** window that opens
     /// a full-screen story on tap. Shares the PiP's window vocabulary and none of its media.
     case floaterStory(FloaterStoryConfig)
+    /// The launch splash. It has no trigger and no rule, so no router or picker ever selects it:
+    /// the splash module reads it straight from the bundle. See `SplashConfig`.
+    case splash(SplashConfig)
+    /// A reels campaign: a vertical, full-screen video player with an entry point.
+    case reels(ReelsConfig)
+    /// A campaign of a type this build knows whose config cannot render (a reels campaign with no
+    /// valid reel, say). Kept, so a trigger for it drops as `invalid_config` rather than as an
+    /// unknown key. `reason` is that drop's detail.
+    case invalidConfig(reason: String)
     /// A campaign whose type this SDK recognises but cannot render. Kept in
     /// the store for diagnostics rather than dropped, so the store mirrors the
     /// full set of campaigns the backend returned.
     case unsupported(UnsupportedCampaignConfig)
+}
+
+extension CampaignConfigModel {
+    /// This config carrying the campaign's `videoPosters`, for every kind that can show a video.
+    /// A campaign with no posters is returned as it is, so one without the field is unchanged.
+    func withVideoPosters(_ posters: VideoPosters) -> CampaignConfigModel {
+        guard !posters.isEmpty else { return self }
+        switch self {
+        case .guide(var value):
+            value.videoPosters = posters
+            return .guide(value)
+        case .nudge(var value):
+            value.videoPosters = posters
+            return .nudge(value)
+        case .inlineCanvas(var value):
+            value.videoPosters = posters
+            return .inlineCanvas(value)
+        case .story(var value):
+            value.videoPosters = posters
+            return .story(value)
+        case .survey(var value):
+            value.videoPosters = posters
+            return .survey(value)
+        case .floater(var value):
+            value.videoPosters = posters
+            return .floater(value)
+        case .floaterStory(var value):
+            value.videoPosters = posters
+            return .floaterStory(value)
+        case .reels(let value):
+            return .reels(value.withVideoPosters(posters))
+        case .gamification(var value):
+            switch value.entryCanvas {
+            case .inline(var entry)?:
+                entry.videoPosters = posters
+                value.entryCanvas = .inline(entry)
+            case .floating(var entry)?:
+                entry.videoPosters = posters
+                value.entryCanvas = .floating(entry)
+            case nil:
+                break
+            }
+            return .gamification(value)
+        // A carousel or banner draws images only. A splash already gets its posters from
+        // `SplashMedia`, which writes them into the canvas JSON as `props.poster`.
+        case .inline, .banner, .splash, .unsupported, .invalidConfig:
+            return self
+        }
+    }
 }
 
 /// Why a campaign type cannot be rendered here.
@@ -55,6 +113,9 @@ struct CampaignModel: Equatable {
     /// names never reach the device. Which of them apply to the current user
     /// comes from ``UserContextManager``.
     var audienceGated: Bool = false
+    /// When the campaign last changed, as the server sent it. The splash cache compares it as a
+    /// string to know whether to download again.
+    var updatedAt: String? = nil
     /// The compiled DMC rule, when Digia owns the decision to show it.
     ///
     /// Nil means another engagement platform owns it: it fires only when that
@@ -105,6 +166,11 @@ struct CampaignModel: Equatable {
         return nil
     }
 
+    var splashConfig: SplashConfig? {
+        if case let .splash(value) = config { return value }
+        return nil
+    }
+
     var gamificationConfig: GamificationConfig? {
         if case let .gamification(value) = config { return value }
         return nil
@@ -138,6 +204,14 @@ struct CampaignModel: Equatable {
         case .gamification(let value):
             if case .inline(let entry)? = value.entryCanvas { return entry.slotKey }
             return nil
+        // An inline reels entry (inSlot or canvas) fills its slot like any inline campaign;
+        // direct and floating reels stay overlay competitors.
+        case .reels(let value):
+            switch value.entry {
+            case .inSlot(let slotKey, _, _): return slotKey
+            case .inlineCanvas(let card): return card.slotKey
+            case .direct, .floating: return nil
+            }
         default: return nil
         }
     }
@@ -279,6 +353,19 @@ struct CampaignModel: Equatable {
                       templateConfig, campaignLevel: selectedJson, designTokens: designTokens)
             else { return nil }
             config = .gamification(gamificationConfig)
+        case "reels":
+            switch try ReelsConfig.fromJson(
+                selectedJson.object("templateConfig"), campaignKey: campaignKey, designTokens: designTokens)
+            {
+            case .ok(let reelsConfig): config = .reels(reelsConfig)
+            case .invalid(let reason): config = .invalidConfig(reason: reason)
+            }
+        case "splash":
+            guard let templateConfig = selectedJson.object("templateConfig"),
+                  let splashConfig = SplashConfig.fromJson(
+                      templateConfig: templateConfig, campaign: selectedJson, designTokens: designTokens)
+            else { return nil }
+            config = .splash(splashConfig)
         default:
             config = .unsupported(
                 UnsupportedCampaignConfig(
@@ -297,11 +384,12 @@ struct CampaignModel: Equatable {
             id: id,
             campaignKey: campaignKey,
             campaignType: campaignType,
-            config: config,
+            config: config.withVideoPosters(VideoPosters.from(selectedJson["videoPosters"])),
             targetScreenNames: targetScreenNames,
             variableSchemas: parseCampaignVariableSchemas(selectedJson),
             frequency: frequency,
             audienceGated: selectedJson["audienceGated"] as? Bool == true,
+            updatedAt: selectedJson.nonBlankString("updatedAt"),
             rule: rule,
             guideTemplateJson: campaignType == "guide"
                 // Authored under either key depending on the campaign's age; both carry

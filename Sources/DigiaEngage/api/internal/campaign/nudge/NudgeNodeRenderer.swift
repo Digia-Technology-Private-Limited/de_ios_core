@@ -103,7 +103,7 @@ private struct NudgeTextView: View {
     }
 
     private func runAttributes(_ style: NudgeSpanStyle?) -> [NSAttributedString.Key: Any] {
-        let font = SDKInstance.shared.font.resolve(
+        let font = DigiaFont.current.resolve(
             size: Double(style?.fontSize ?? node.fontSize),
             weight: style?.fontWeight ?? node.fontWeight,
             italic: style?.italic ?? false
@@ -259,7 +259,7 @@ private struct NudgeButtonView: View {
         Button(action: handleTap) {
             Text(interpolate(node.label, context: variables))
                 .font(
-                    Font(SDKInstance.shared.font.resolve(
+                    Font(DigiaFont.current.resolve(
                         size: Double(node.fontSize), weight: node.fontWeight, italic: false
                     ))
                 )
@@ -474,17 +474,20 @@ private struct NudgeVideoView: View {
     let node: NudgeVideo
     let canvasMode: Bool
     @Environment(\.digiaVariables) private var variables
+    @Environment(\.digiaVideoPosters) private var videoPosters
 
     private var url: String { interpolate(node.url, context: variables) }
 
     var body: some View {
+        // The creator's image (`node.poster`), else the poster generated for this URL.
+        let still = videoPosters.still(own: node.poster, forVideoUrl: url)
         // A blank URL goes to `MediaVideo` too: it reports `invalid_url` once, and the node keeps
         // the box its authored size gives it, as the image node does.
         MediaVideo(
             url: url,
             fit: node.boxFit.mediaFit,
-            thumbnailUrl: node.poster?.url,
-            blurHash: node.poster?.blurHash,
+            thumbnailUrl: still?.url,
+            blurHash: still?.blurHash,
             loop: node.loop,
             muted: node.muted,
             autoplay: node.autoplay,

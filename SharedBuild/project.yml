@@ -27,6 +27,8 @@ targets:
     platform: iOS
     sources:
       - path: ../Sources/DigiaEngage
+      # Objective-C `+load` that starts the launch splash hook. Swift cannot define it.
+      - path: ../Sources/DigiaEngageSplashLoader
     settings:
       base:
         PRODUCT_NAME: DigiaEngage

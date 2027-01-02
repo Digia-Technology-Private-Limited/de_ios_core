@@ -298,6 +298,18 @@ private struct FloaterStorySessionView: View {
     /// during the collapse). No fade: the hero growing out of the window is the transition.
     private func presentStoryLayerIfNeeded() {
         guard !storyLayer.isPresented else { return }
+        // The app dismissed the layer (or the screen under it): the story is gone, so close it
+        // here too, or `storyOverlayActive` keeps `hasActiveOverlay` true and the host takes
+        // every touch.
+        storyLayer.onEndedOutside = { [orchestrator] in
+            storyOverlayRevealToken += 1
+            storyPhase = 0
+            hero.run(to: 0, duration: 0)
+            hero.overlaysVisible = false
+            viewerMounted = false
+            orchestrator.closeStory()
+            orchestrator.setStoryOverlayActive(false)
+        }
         storyLayer.present(fadeIn: false) {
             FloaterStoryHeroLayer(
                 state: state, orchestrator: orchestrator, hero: hero,
@@ -344,6 +356,7 @@ private struct FloaterStorySessionView: View {
         )
         .environment(\.digiaVariables, state.variableContext)
         .environment(\.digiaCampaignKey, state.payload.campaignKey)
+        .environment(\.digiaVideoPosters, state.config.videoPosters)
     }
 
     /// The built-in ×, pinned top-right.
@@ -411,7 +424,9 @@ private struct FloaterStorySessionView: View {
     /// window is the entry of. A tap on the window itself does nothing — there
     /// is no whole-card tap, only element actions.
     private func runCanvasAction(_ request: CampaignCanvasActionRequest) {
-        let action = request.actions.first?.resolved(with: state.variableContext)
+        // The click's action is the first that is not `Action.openReels`: a tap that opens reels in a campaign that is not reels
+        // is an ordinary tap (P4r2-02), and its URL must not be lost behind the open.
+        let action = request.actions.first(where: { !$0.isOpenReels })?.resolved(with: state.variableContext)
         // Which level of the funnel this tap belongs to, decided by where it came from.
         //
         // A story page is a *step*, so a CTA on one reports the way it does in an inline story,
@@ -423,22 +438,28 @@ private struct FloaterStorySessionView: View {
         // Exactly one event either way. Emitting both, which is what happened when the action
         // runner reported a step click of its own, put two identically-named "Digia Step Clicked"
         // events on the wire for a single tap on a story page.
-        if let step = request.step, step.kind == .storyPage {
-            SDKInstance.shared.storyReporter.reportStoryStepClicked(
-                state.payload,
-                itemIndex: step.index + 1,
-                ctaLabel: request.label,
-                actionType: action?.analyticsType,
-                actionUrl: action?.analyticsURL
-            )
-        } else {
-            SDKInstance.shared.floaterStoryReporter.reportFloaterStoryClicked(
-                elementId: request.elementId,
-                actionType: action?.analyticsType ?? "",
-                ctaRole: request.isPrimary ? "primary" : "secondary",
-                ctaLabel: request.label,
-                actionUrl: action?.analyticsURL
-            )
+        //
+        // A tap on a reels entry that opens reels is decided here, synchronously, and sends no generic
+        // click whether the open is refused or not: the reels click is the surface's (`reels_open`, once presented). Another campaign type keeps
+        // its own click (P4r1-03).
+        if SDKInstance.shared.reelsEntryTap(request.actions, payload: state.payload) == .notReels {
+            if let step = request.step, step.kind == .storyPage {
+                SDKInstance.shared.storyReporter.reportStoryStepClicked(
+                    state.payload,
+                    itemIndex: step.index + 1,
+                    ctaLabel: request.label,
+                    actionType: action?.analyticsType,
+                    actionUrl: action?.analyticsURL
+                )
+            } else {
+                SDKInstance.shared.floaterStoryReporter.reportFloaterStoryClicked(
+                    elementId: request.elementId,
+                    actionType: action?.analyticsType ?? "",
+                    ctaRole: request.isPrimary ? "primary" : "secondary",
+                    ctaLabel: request.label,
+                    actionUrl: action?.analyticsURL
+                )
+            }
         }
         SDKInstance.shared.runFloaterStoryAction(state: state, request: request)
     }
@@ -501,6 +522,8 @@ private struct FloaterStoryHeroLayer: View {
     @ObservedObject var hero: FloaterStoryHeroModel
     let onAction: (CampaignCanvasActionRequest) -> Void
     @ObservedObject private var canvasTheme = CampaignCanvasTheme.shared
+    /// A game opened from the story pauses it underneath (AV-14).
+    @ObservedObject private var controller = SDKInstance.shared.controller
     @Environment(\.colorScheme) private var colorScheme
 
     /// This layer's own copy of the story phase, run from `hero`.
@@ -581,10 +604,14 @@ private struct FloaterStoryHeroLayer: View {
                 onAction: onAction,
                 onDismiss: { orchestrator.closeStory() },
                 showsOverlays: showsOverlays,
-                safeAreaInsets: safeAreaInsets
+                safeAreaInsets: safeAreaInsets,
+                // A game opened from the story's CTA, or a nudge, survey or guide over it: the
+                // story holds underneath and resumes where it stopped (#438, AV-14).
+                playbackAllowed: !controller.gameOpen && !orchestrator.obscured
             )
             .environment(\.digiaVariables, state.variableContext)
             .environment(\.digiaCampaignKey, state.payload.campaignKey)
+            .environment(\.digiaVideoPosters, state.config.videoPosters)
             // Two vocabularies, and the split is by subject rather than by campaign type.
             //
             // `FloaterEvent` describes the *window's* life — it appeared, it was tapped, it was
@@ -603,18 +630,20 @@ private struct FloaterStoryHeroLayer: View {
                     SDKInstance.shared.storyReporter.reportStoryStepViewed(
                         payload, itemIndex: index + 1, itemTotal: total
                     )
-                case let .storyPageDismissed(index, _):
-                    SDKInstance.shared.storyReporter.reportStoryStepDismissed(payload, itemIndex: index + 1)
-                case let .storyCompleted(total, ms):
+                case let .storyPageDismissed(index, _, watchMs):
+                    SDKInstance.shared.storyReporter.reportStoryStepDismissed(
+                        payload, itemIndex: index + 1, watchMs: watchMs.map(Int64.init))
+                case let .storyCompleted(total, timing):
                     SDKInstance.shared.storyReporter.reportStoryCompleted(
-                        payload, itemTotal: total, timeToCompleteMs: ms.map(Int64.init)
+                        payload, itemTotal: total, timeToCompleteMs: timing.timeToCompleteMs.map(Int64.init),
+                        engagedMs: timing.engagedMs.map(Int64.init)
                     )
                     // And the floater's own serving signal, which is what a
                     // `stopOn: experienceCompleted` frequency rule retires on.
                     SDKInstance.shared.floaterStoryOrchestrator.complete()
                 // The window's tap already reports the open as an experience click, so a second
                 // one here would double-count it.
-                case .storyOpened, .carouselSlideViewed:
+                case .storyOpened, .carouselSlideViewed, .carouselRailViewed:
                     break
                 }
             })

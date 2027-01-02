@@ -118,6 +118,10 @@ public enum Digia {
         guard #available(iOS 17, *) else { return }
         SDKInstance.shared.openRewards()
     }
+    /// The launch splash. It shows by itself; use this only to hold your own launch screen until the app
+    /// is ready, or to run something once the splash is gone. See ``DigiaSplash``.
+    public static let splash = DigiaSplash()
+
     /// Initializes the Digia SDK. No-ops below iOS 17 — the SDUI rendering layer
     /// requires APIs (`Layout`, newer `SwiftUI` scroll/animation modifiers) that
     /// only exist from iOS 17 onward.

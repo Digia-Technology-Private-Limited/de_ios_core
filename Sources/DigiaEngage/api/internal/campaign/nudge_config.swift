@@ -228,6 +228,9 @@ struct NudgeConfig: Equatable {
     /// name, type, and fallbackValue for each declared variable; resolved against
     /// CEP trigger variables at render time via `buildVariableContext()`.
     let variableSchemas: [VariableSchema]
+    /// The posters the backend generated for this campaign's videos (`videoPosters`), set by
+    /// `CampaignModel.fromJson`; a video with no image of the creator's own shows its entry.
+    var videoPosters: VideoPosters = .empty
 
     /// Decodes a nudge `templateConfig` (`{ container, layout, variables }`).
     /// Returns nil when the content tree is missing — such a campaign has

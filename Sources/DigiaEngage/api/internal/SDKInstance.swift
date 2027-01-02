@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import UIKit
+internal import DigiaVideoEngine
 
 /// The SDK's one logging style — see ``DigiaLogger``.
 private let log = DigiaLogger()
@@ -121,7 +122,10 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     private lazy var actionExecutor = EngageActionExecutor(
         hostActionExecutor: hostActionExecutor
     )
-    var font = DigiaFont()
+    var font: DigiaFont {
+        get { DigiaFont.current }
+        set { DigiaFont.current = newValue }
+    }
     /// Mirrors Android's `ScreenTracker`: the last screen name reported via
     /// `Digia.setCurrentScreen`, forwarded to the active plugin and read into
     /// analytics events (`screenName`).
@@ -149,6 +153,10 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     /// Built once in `initialize(_:)`, after the storage migration ran (D1).
     /// Nil before that: anything needed earlier is owned directly below.
     private(set) var services: SDKServices?
+    /// Direct requests (CEP triggers, host `triggerCampaign`) that arrived while the splash showed.
+    private var splashQueue: [@MainActor () -> Void] = []
+    /// The last bundle that fetched successfully, kept for the splash selection.
+    private var currentBundle: CampaignBundle?
 
     var anonymousId: String { services?.identityManager.deviceId ?? "" }
 
@@ -184,17 +192,71 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     let liveTestService: LiveTestService
 
     /// A `setUserId` / `clearUserId` that arrived before `services` existed.
-    /// Only the last one matters; it is applied once, when services are built.
-    private enum PendingUserChange {
-        case set(String, userHash: String?)
-        case clear
-    }
-    private var pendingUserChange: PendingUserChange?
+    private var pendingUser: (id: String, hash: String?)?
+    private var pendingClearUserId = false
 
     // DMC: the Digia-decided campaign engine and the state its wiring keeps
     // (see SDKInstance+DMC.swift). Stored here because extensions cannot.
     /// Decides which Digia-owned campaign each rule signal shows.
-    lazy var engine = makeDecisionEngine()
+    lazy var engine: DecisionEngine = {
+        let engine = makeDecisionEngine()
+        // Wired here, not in `initialize`, so signals sent before it are held behind an armed splash too.
+        let splash = SplashController.shared
+        splash.onReleased = { [weak self] in self?.releaseSplashHold() }
+        splash.onHeld = { [weak self] in self?.engine.holdForSplash() }
+        if splash.isSplashShowing { engine.holdForSplash() }
+        return engine
+    }()
+
+    /// The controller and hook the process started with, kept while a test runs on its own (see
+    /// ``newSplashProcessForTesting(download:nowMs:now:timer:inBackground:osSupported:firstDrawGate:heldMedia:)``).
+    private var originalSplashProcess: (controller: SplashController, hook: SplashHook)?
+
+    /// A new process for the splash, for tests: a fresh controller and launch hook that read the cache again at
+    /// the next launch decision. Each argument replaces one dependency (the downloader, the monotonic and wall
+    /// clocks, the timers, the check for a start in the background, the OS floor, a first draw held back, a media
+    /// widget the ready gate waits for); the default is the production one. The first call keeps the
+    /// original controller and hook untouched for ``restoreSplashProcessForTesting()``; later calls end the
+    /// previous test-made process (its window down, its timers stopped). What the splash held back (campaign
+    /// signals, direct requests) dies with it.
+    func newSplashProcessForTesting(
+        download: @escaping @Sendable (String) async throws -> Data = SplashDownloader.download,
+        nowMs: @escaping () -> Int = MonotonicClock.nowMs,
+        now: @escaping () -> Date = Date.init,
+        timer: @escaping (Int, @escaping @MainActor () -> Void) -> Void = SplashController.afterDelayOnMainQueue,
+        inBackground: (@MainActor (UIWindowScene?) -> Bool)? = nil,
+        osSupported: Bool = true,
+        firstDrawGate: ((@escaping @MainActor () -> Void) -> Void)? = nil,
+        heldMedia: ((_ register: @escaping @MainActor () -> Void, _ ready: @escaping @MainActor () -> Void) -> Void)? = nil
+    ) {
+        if originalSplashProcess == nil {
+            originalSplashProcess = (SplashController.shared, SplashHook.shared)
+        } else {
+            SplashController.shared.endForTesting()
+        }
+        engine.dropSplashHoldForTesting()
+        splashQueue = []
+        let splash = SplashController(
+            nowMs: nowMs, now: now, timer: timer, download: download, osSupported: osSupported,
+            firstDrawGate: firstDrawGate, heldMedia: heldMedia)
+        splash.onReleased = { [weak self] in self?.releaseSplashHold() }
+        splash.onHeld = { [weak self] in self?.engine.holdForSplash() }
+        SplashController.shared = splash
+        SplashHook.shared = SplashHook(inBackground: inBackground)
+    }
+
+    /// Ends the test-made splash process and puts the original controller and hook back, exactly as they were.
+    /// Does nothing when no test swapped them.
+    func restoreSplashProcessForTesting() {
+        guard let original = originalSplashProcess else { return }
+        SplashController.shared.endForTesting()
+        engine.dropSplashHoldForTesting()
+        splashQueue = []
+        SplashController.shared = original.controller
+        SplashHook.shared = original.hook
+        originalSplashProcess = nil
+    }
+
     /// The latest user-context wait; an older one ending must not release the
     /// campaigns a newer one holds.
     var contextWaitId = 0
@@ -249,7 +311,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     /// occupants in, and which of two blockers in one column is reported.
     lazy var surfaces: [any CampaignSurface] = [
         nudgeSurface, surveySurface, guideSurface, pipSurface, floaterStorySurface, inlineSurface,
-        gamificationSurface,
+        gamificationSurface, reelsSurface,
     ]
     lazy var nudgeSurface = NudgeCampaignSurface(self)
     lazy var surveySurface = SurveySurface(self)
@@ -258,6 +320,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     lazy var floaterStorySurface = FloaterStorySurface(self)
     lazy var inlineSurface = InlineSurface(self)
     lazy var gamificationSurface = GamificationSurface(self)
+    lazy var reelsSurface = ReelsSurface(self)
     /// The one open path for every game: direct, entry and rewards.
     lazy var gameSurface = GameSurface(self)
 
@@ -279,6 +342,13 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     /// observer, pausing/resuming the floater's video when the app backgrounds.
     private var appBackgroundObserver: NSObjectProtocol?
     private var appForegroundObserver: NSObjectProtocol?
+    /// AV-09: the PiP pauses the moment the app resigns active (App Switcher, Control
+    /// Center, a call banner) — as StoryViewer, StoryRail, Canvas and Nudge do — rather
+    /// than only once it reaches the background, and plays again when the app is active.
+    /// `setAppForegrounded` is idempotent, so the background/foreground pair that follows
+    /// a full trip neither loses nor repeats the resume.
+    private var appResignActiveObserver: NSObjectProtocol?
+    private var appBecomeActiveObserver: NSObjectProtocol?
 
     /// Whether the floating "Digia" debug bubble is shown. See
     /// `DigiaDebugOverlayController`.
@@ -311,6 +381,19 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     /// Forwards the gamification orchestrator's updates, so views observing
     /// this instance refresh when the rewards state changes.
     private var cancellables = Set<AnyCancellable>()
+    /// Polls for a host-presented screen over the PiP while one shows (`syncFloatersObscured`).
+    private var hostCoverPoll: Timer?
+    /// Whether a nudge, survey or guide was up, and a story viewer open, at the last
+    /// `syncFloatersObscured`: which one arrived last is the one on top (R-22).
+    private var blockingCoverWasUp = false
+    private var storyCoverWasUp = false
+    /// A nudge, survey or guide opened while a story viewer was open, so it is drawn over the
+    /// viewer: the viewer is no cover over the nudge's own videos (R-22). Cleared when either
+    /// closes, or when a story opens over the nudge (a rail inside it).
+    private var blockingAboveStory = false
+    /// Test seam: the window whose presentations cover the PiP. `nil` (always, in a
+    /// shipped app) uses the key window.
+    weak var hostWindowForTesting: UIWindow?
 
     /// `shared` is the only production instance. Tests build their own with
     /// isolated defaults, a fake network client and, to simulate time, a clock.
@@ -385,6 +468,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             }
             self?.events.inlineRemoved(payload, reason: reason)
             GamePrewarmer.discard(reason: "entry_hidden", campaignKey: payload.campaignKey)
+            // A reels inline entry's snapshot and open player end with its slot.
+            self?.reelsSurface.onInlineEnded(payload, reason: reason)
         }
         floaterOrchestrator = FloaterOrchestrator(
             onDismissed: { [weak self] state, reason, metrics, wasVisible in
@@ -402,6 +487,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         floaterStoryOrchestrator = FloaterStoryOrchestrator(
             onDismissed: { [weak self] state, reason, metrics, wasVisible in
                 self?.floaterStoryReporter.emitFloaterStoryDismissed(state, reason, metrics, wasVisible)
+                // A reels floating entry's snapshot and open player end with its floater.
+                self?.reelsSurface.onFloaterEnded(state.payload)
             },
             onCompleted: { [weak self] state in self?.floaterStoryReporter.emitFloaterStoryCompleted(state) },
             onStepViewed: { [weak self] state in self?.floaterStoryReporter.emitFloaterStoryStepViewed(state) },
@@ -415,6 +502,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
                 || self.guideOrchestrator.state != nil
         }
         floaterOrchestrator.isCoveredByBlockingCampaign = coveredByBlocking
+        floaterOrchestrator.isObscuredAtStart = { [weak self] in self?.pipCoverUp() ?? false }
         floaterStoryOrchestrator.isCoveredByBlockingCampaign = coveredByBlocking
         // A collapsed floater sits in an overlay above a nudge route, so nothing
         // hides it for us the way a pushed route would: mark it obscured while a
@@ -422,7 +510,9 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         // the new value lands, so read the state on the next main-queue turn —
         // the "notified after the change" timing Flutter's ChangeNotifier gives.
         controller.objectWillChange
-            .merge(with: surveyOrchestrator.objectWillChange, guideOrchestrator.objectWillChange)
+            .merge(with: surveyOrchestrator.objectWillChange, guideOrchestrator.objectWillChange,
+                   floaterOrchestrator.objectWillChange, floaterStoryOrchestrator.objectWillChange,
+                   StoryLayerPresence.shared.objectWillChange)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in self?.syncFloatersObscured() }
             .store(in: &cancellables)
@@ -450,23 +540,112 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.floaterOrchestrator.setAppForegrounded(true)
+                // Not the PiP: the app is back in the foreground but still inactive, and the PiP
+                // plays again only once it is active (`didBecomeActiveNotification`, R-26B).
                 self?.floaterStoryOrchestrator.setAppForegrounded(true)
                 self?.coordinator.noteAppEnteredForeground()
                 self?.dwellTracker.resume()
                 self?.appWillEnterForeground()
             }
         }
+        appResignActiveObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.willResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.floaterOrchestrator.setAppForegrounded(false)
+            }
+        }
+        appBecomeActiveObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.floaterOrchestrator.setAppForegrounded(true)
+            }
+        }
     }
 
-    /// Marks the floaters obscured while a nudge, survey or guide is an
-    /// occupant, so none is drawn under it or can be expanded beneath it.
-    /// Mirrors Flutter's `SDKInstance._syncFloatersObscured`.
-    private func syncFloatersObscured() {
-        let blocked = controller.activeNudge != nil || surveyOrchestrator.state != nil
+    /// Marks the floaters obscured while another surface covers them, so none is drawn
+    /// under it or can be expanded beneath it, and the PiP's video pauses (Scenario 3A):
+    /// a nudge, survey, guide, game (opening or open), an open story viewer, or a screen
+    /// the host app presented (a sheet, an alert, a modal). Mirrors Flutter's
+    /// `SDKInstance._syncFloatersObscured`.
+    ///
+    /// UIKit sends no notice when the host presents or dismisses a controller (and a
+    /// sheet swiped away never calls back), so while a PiP shows, the presentation chain
+    /// is polled, as `StoryLayerHostingController` does for a screen over a story.
+    func syncFloatersObscured() {
+        let pipShowing = floaterOrchestrator.state != nil
+        if pipShowing, hostCoverPoll == nil {
+            hostCoverPoll = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] timer in
+                // The instance is gone: nothing is left to poll for, so the timer ends itself.
+                guard let self else {
+                    timer.invalidate()
+                    return
+                }
+                MainActor.assumeIsolated { self.syncFloatersObscured() }
+            }
+        } else if !pipShowing, let poll = hostCoverPoll {
+            poll.invalidate()
+            hostCoverPoll = nil
+        }
+        let campaignCover = campaignCoverUp
+        let pipCovered = pipShowing && pipCoverUp()
+        floaterOrchestrator.setObscured(pipCovered)
+        // The story floater's own story viewer is not a cover over it.
+        floaterStoryOrchestrator.setObscured(campaignCover)
+        // Inline canvas, nudge and story rail videos pause under these (AV-17b).
+        var mediaCovers = Set<MediaCoverKind>()
+        let blockingUp = controller.activeNudge != nil || surveyOrchestrator.state != nil
             || guideOrchestrator.state != nil
-        floaterOrchestrator.setObscured(blocked)
-        floaterStoryOrchestrator.setObscured(blocked)
+        let storyUp = controller.activeStoryOverlay != nil || floaterStoryOrchestrator.storyOverlayActive
+            || StoryLayerPresence.shared.anyOpen
+        // The later of the two is on top: a nudge, survey or guide arriving over an open story
+        // viewer is not covered by it, while a story opened from a rail inside a nudge covers it.
+        if !blockingUp || !storyUp {
+            blockingAboveStory = false
+        } else if storyUp, !storyCoverWasUp {
+            blockingAboveStory = false
+        } else if blockingUp, !blockingCoverWasUp {
+            blockingAboveStory = true
+        }
+        blockingCoverWasUp = blockingUp
+        storyCoverWasUp = storyUp
+        if blockingUp { mediaCovers.insert(.nudge) }
+        if controller.gameOpen { mediaCovers.insert(.game) }
+        // A story viewer under a nudge, survey or guide covers inline content, which that surface
+        // covers too, but never the surface's own videos (R-22).
+        if storyUp, !blockingAboveStory { mediaCovers.insert(.story) }
+        // An expanded PiP that is itself covered (a nudge, survey or guide shown over it, a story,
+        // a game, a host screen) covers nothing: whatever is over it plays its own videos (R-29).
+        if pipShowing, floaterOrchestrator.surface == .expanded, !pipCovered { mediaCovers.insert(.expandedPip) }
+        MediaCoverState.shared.set(mediaCovers)
+    }
+
+    /// A nudge, survey, guide, game (opening or open) or story viewer is up.
+    private var campaignCoverUp: Bool {
+        controller.activeNudge != nil || surveyOrchestrator.state != nil
+            || guideOrchestrator.state != nil || controller.gameOpen
+            || controller.activeStoryOverlay != nil
+    }
+
+    /// Whether something covers the PiP window: a campaign cover, the story floater's viewer, or
+    /// a screen the host presented.
+    private func pipCoverUp() -> Bool {
+        campaignCoverUp || floaterStoryOrchestrator.storyOverlayActive
+            || Self.hostPresentationCovers(hostWindowForTesting ?? ViewControllerUtil.keyWindow())
+    }
+
+    /// Whether a presented controller sits over the window's root: a host sheet, alert or
+    /// modal, or a story layer. One on its way out still counts: an interactive dismissal (a
+    /// `.pageSheet` the user is swiping down) can be cancelled and leave the screen up, so the PiP
+    /// plays again only once it is really gone, as the story layer does (R-30). An expanded PiP
+    /// draws in the root's own overlay, never in a presentation, so it never counts.
+    static func hostPresentationCovers(_ window: UIWindow?) -> Bool {
+        window?.rootViewController?.presentedViewController != nil
     }
 
     /// How long `initialize()` may keep its caller waiting, measured from the call
@@ -478,6 +657,9 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     /// or `initializeCapNanoseconds` after the call, whichever comes first. Never
     /// throws on a fetch failure: the SDK is left `failed` (SP4).
     func initialize(_ config: DigiaConfig) async throws {
+        // First, before any await: the splash hook is normally in place since process start, and this
+        // only matters for a host that disabled that. Idempotent.
+        SplashHook.shared.installFromInitialize()
         let calledAt = DispatchTime.now().uptimeNanoseconds
         LocalStorageMigrator.migrateIfNeeded(targetDefaults: defaults, standardDefaults: legacyDefaults)
         DigiaImagePipeline.configureIfNeeded()
@@ -497,6 +679,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             return
         }
         self.config = config
+        SplashController.shared.sdkConfigured = true
         // Pending mode (SP10): allowlisted records from here until `activate`
         // below are queued, not lost.
         healthSink.beginPending()
@@ -514,14 +697,25 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             submissionNetworkMonitor: makeNetworkMonitor()
         )
         self.services = services
+        services.userContextManager.onContextSettled = { SplashController.shared.requestSelection() }
+        let splash = SplashController.shared
+        splash.selectionInputs = { [weak self] in self?.splashSelectionInputs() }
+        // Campaigns wait while the splash is armed or showing, and run in order after it. The engine
+        // may predate a hook armed by `initialize` itself.
+        if splash.isSplashShowing { engine.holdForSplash() }
+        // Splash events buffered before there was a service to send them.
+        splash.flushAnalytics()
         // Skin storage and rewards are namespaced by user: a change must not
         // leave the old user's values behind for the next one to inherit.
         // Gamification entries are session state, not stored: hidden entries
         // and trigger-stored chances are cleared too.
         services.identityManager.addUserChangedListener { [defaults = self.defaults, weak self] in
+            SplashController.shared.userChanged()
+            SplashController.shared.requestSelection()
             GameBridgeStorage.clearAll(defaults: defaults)
             self?.gamification.clearRewardsForUserChange()
             self?.gamificationSurface.clearForUserChange()
+            self?.reelsSurface.clearForUserChange()
         }
         currentSession.set(services.sessionManager, identity: services.identityManager, requestHeaders: services.requestHeaders)
         // The startup session is reported before the buffered user change
@@ -535,15 +729,14 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         // Apply the user change buffered before services existed. The user
         // context is configured from the resulting identity once the bundle
         // lands, so this change needs no refresh of its own.
-        switch pendingUserChange {
-        case let .set(userId, userHash):
-            applyUserId(services, userId, userHash: userHash, refreshContext: false)
-        case .clear:
+        if pendingClearUserId {
             applyUserId(services, nil, refreshContext: false)
-        case nil:
-            break
         }
-        pendingUserChange = nil
+        if let pendingUser {
+            applyUserId(services, pendingUser.id, userHash: pendingUser.hash, refreshContext: false)
+        }
+        pendingUser = nil
+        pendingClearUserId = false
 
         services.submissionReporter.configure(config: config)
         // Survey submissions a previous run could not deliver (decision D7).
@@ -573,6 +766,17 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         // trigger that arrives before then is dropped, never held (SP5).
         startCampaignFetch()
         await awaitCampaignFetch(calledAt: calledAt)
+    }
+
+    /// What the splash selection reads: the live bundle, the user and the audience keys.
+    private func splashSelectionInputs() -> SplashSelectionInputs? {
+        guard let currentBundle, let services, let config else { return nil }
+        let manager = services.userContextManager
+        let userId = services.identityManager.userId
+        return SplashSelectionInputs(
+            bundle: currentBundle, eligibleKeys: manager.eligibleCampaigns, userId: userId,
+            deferSelection: userId != nil && manager.contextState == "missing",
+            themeMode: config.themeMode, fontFamily: config.fontFamily)
     }
 
     /// Waits for the running fetch, but no later than the cap measured from
@@ -679,6 +883,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             campaigns = bundle.campaigns
             currentDesignTokens = bundle.designTokens
             currentTimeAnchor = bundle.timeAnchor
+            currentBundle = bundle
         case .failure(let error):
             currentTimeAnchor = nil
             // A rejected key is the one fetch failure a customer can fix
@@ -700,6 +905,9 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         }
         needsPlugin = !campaigns.isEmpty
         completeInitialization(campaigns)
+        // After the bundle is applied: pick and cache the splash for the next launch. A failed fetch
+        // returned above, so it never clears the cache.
+        SplashController.shared.requestSelection()
     }
 
     /// Lets queued health records flow, once a config has been applied.
@@ -964,7 +1172,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             controller.settle(.dropped(reason: .digiaManaged, detail: "Digia decides this campaign"))
             return controller.presentation
         }
-        routeOrDrop(controller, driver: driver)
+        routeOrHold(controller, driver: driver)
         return controller.presentation
     }
 
@@ -993,8 +1201,28 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         let driver = HostDriver()
         let controller = coordinator.open(trigger, owner: driver.owner)
         observeDelivery(controller)
-        routeOrDrop(controller, driver: driver)
+        routeOrHold(controller, driver: driver)
         return controller.presentation
+    }
+
+    /// The state check runs first, so a request that is not ready is dropped at once, splash or not.
+    /// A ready request routes now, or after the launch splash has left. Requests that arrive during the
+    /// splash run in arrival order when it is gone, and are judged then. A CEP's presentation stays
+    /// pending meanwhile and resolves after.
+    private func routeOrHold(_ controller: PresentationController, driver: CampaignDriver) {
+        guard sdkState == .ready, SplashController.shared.isSplashShowing else {
+            routeOrDrop(controller, driver: driver)
+            return
+        }
+        splashQueue.append { [weak self] in self?.routeOrDrop(controller, driver: driver) }
+    }
+
+    /// The splash is out of the way: lets the held signals and the queued requests through.
+    private func releaseSplashHold() {
+        engine.releaseSplash()
+        let queued = splashQueue
+        splashQueue = []
+        queued.forEach { $0() }
     }
 
     /// The state gate `deliver` and `triggerCampaign` share, as Flutter and Android: route when
@@ -1115,6 +1343,11 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     private static func isInlineKind(_ campaign: CampaignModel) -> Bool {
         switch campaign.config {
         case .inline, .banner, .inlineCanvas, .story: return true
+        case .reels(let reels):
+            switch reels.entry {
+            case .inSlot, .inlineCanvas: return true
+            case .direct, .floating: return false
+            }
         default: return false
         }
     }
@@ -1129,7 +1362,14 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             return campaign.floaterStoryConfig != nil ? "story_floater" : "pip"
         case .inline, .banner, .inlineCanvas, .story: return nil
         case .gamification: return "gamification"
-        case .unsupported: return nil
+        // A floating entry is held by its floater, a direct one by the player; an inline one by its slot.
+        case .reels(let reels):
+            switch reels.entry {
+            case .direct: return "reels"
+            case .floating: return "story_floater"
+            case .inSlot, .inlineCanvas: return nil
+            }
+        case .unsupported, .splash, .invalidConfig: return nil
         }
     }
 
@@ -1579,6 +1819,7 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             case .nudge: nudgeSurface.end(occupant, reason: .cancelled)
             case .survey: surveySurface.end(occupant, reason: .cancelled)
             case .guide: guideSurface.end(occupant, reason: .cancelled)
+            case .reels: reelsSurface.end(occupant, reason: .cancelled)
             case .floaterExpanded, .floaterCollapsed, .inline, .gamification: continue
             }
         }
@@ -1770,6 +2011,16 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             && guide.steps.allSatisfy { $0.widgetConfig.layoutMode != "canvas" }
     }
 
+    private func dropUnsupported(_ request: CampaignRequest, reason: String) -> RoutingVerdict {
+        request.driver.policy.onDropped(TimelineReason.campaignUnsupported, reason)
+        log.e(
+            "Dropped — unsupported config (reason=\(reason))",
+            campaign: request.campaign.campaignKey)
+        return .dropped(
+            reason: .invalidConfig, detail: reason,
+            deliveryDetail: ["cause": "unknown_type"])
+    }
+
     /// Starts a campaign every gate has passed.
     private func startCampaign(_ request: CampaignRequest) -> RoutingVerdict {
         switch request.campaign.config {
@@ -1798,14 +2049,18 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             return pipSurface.start(request)
         case .gamification:
             return gamificationSurface.start(request)
+        // An unreadable reels campaign is final; a readable one is routed by its entry (the surface
+        // rule already ran).
+        case .reels:
+            return reelsSurface.start(request)
+        case .invalidConfig(let reason):
+            return request.invalidConfig(reason, cause: "invalid_reels")
         case .unsupported(let config):
-            request.driver.policy.onDropped(TimelineReason.campaignUnsupported, config.reason)
-            log.e(
-                "Dropped — unsupported config (reason=\(config.reason))",
-                campaign: request.campaign.campaignKey)
-            return .dropped(
-                reason: .invalidConfig, detail: config.reason,
-                deliveryDetail: ["cause": "unknown_type"])
+            return dropUnsupported(request, reason: config.reason)
+        case .splash:
+            // The splash module shows it at launch; a host or CEP asking for it by key gets the same
+            // answer as for any type the router cannot draw.
+            return dropUnsupported(request, reason: "splash is shown at launch and cannot be triggered")
         }
     }
 
@@ -1876,12 +2131,21 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             return
         }
 
+        // A splash shows through its own module, not the router: it has no trigger and no rule.
+        if campaign.splashConfig != nil {
+            routeSplashLiveTest(invocation, campaignJson: campaignJson, reporter: reporter)
+            return
+        }
+
         let supportsLiveTest: Bool
         switch campaign.config {
         case .guide, .floater, .floaterStory,
              .nudge, .survey, .inline, .banner, .inlineCanvas, .story, .gamification:
             supportsLiveTest = true
-        case .unsupported: supportsLiveTest = false
+        // An unrenderable reels campaign is a reels campaign too: its test answers with the drop's own reason
+        // (`invalid_config`) rather than `campaign_unsupported`.
+        case .reels, .invalidConfig: supportsLiveTest = true
+        case .unsupported, .splash: supportsLiveTest = false
         }
         guard supportsLiveTest else {
             reporter.postFailed(
@@ -1962,6 +2226,23 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         }
     }
 
+    private func routeSplashLiveTest(
+        _ invocation: LiveTestInvocation, campaignJson: [String: Any], reporter: LiveTestAckReporter
+    ) {
+        let designTokens = currentBundle?.rawDesignTokens
+        let themeMode = config?.themeMode ?? .auto
+        let fontFamily = config?.fontFamily
+        let id = invocation.testInvocationId
+        Task { @MainActor in
+            let result = await SplashController.shared.showNow(
+                campaign: campaignJson, designTokens: designTokens, themeMode: themeMode, fontFamily: fontFamily,
+                onShown: { reporter.postShown(id) })
+            if case .failure(let failure) = result {
+                reporter.postFailed(id, code: failure.code, message: failure.message)
+            }
+        }
+    }
+
     private func verifyFirstLiveTestGuideAnchorAfterLayout(
         campaign: CampaignModel,
         payload: CEPTriggerPayload,
@@ -2038,7 +2319,10 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
             // A blank ID is ignored here exactly as `IdentityManager` ignores
             // it after init, so it can't overwrite a buffered clear.
             guard !userId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-            pendingUserChange = .set(userId, userHash: userHash)
+            let id = userId.trimmingCharacters(in: .whitespacesAndNewlines)
+            // A switch away and back must not restore a persisted hash.
+            if let pendingUser, pendingUser.id != id { pendingClearUserId = true }
+            pendingUser = (id, userHash ?? (pendingUser?.id == id ? pendingUser?.hash : nil))
             return
         }
         applyUserId(services, userId, userHash: userHash)
@@ -2046,7 +2330,8 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
 
     func clearUserId() {
         guard let services else {
-            pendingUserChange = .clear
+            pendingUser = nil
+            pendingClearUserId = true
             return
         }
         applyUserId(services, nil)
@@ -2154,7 +2439,9 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
                     self?.floaterStoryOrchestrator.openStory(initialIndex: index)
                 }, openGame: { [weak self] in
                     self?.gamification.openGame(forPayload: state.payload)
-                })
+                },
+                // `Action.openReels` was decided by the window's tap, synchronously (``reelsEntryTap(_:payload:)``).
+                openReels: { _ in })
             )
         }
     }
@@ -2162,6 +2449,36 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
     // MARK: - Inline slot lifecycle
     //
     // Inline impressions fire at first render; dismissal fires at final removal.
+
+    /// `Action.openReels`: a tap on a reels campaign's entry (floater window or inline canvas) opens the player at
+    /// `index`, clamped to the campaign's reels (P7). Refused, not queued, under any blocking occupant but the
+    /// entry's own (``ReelsSurface/blockingOccupant(_:for:)``; wider than a story floater's open, which checks
+    /// nudge, survey and guide only). Returns whether a player opened.
+    ///
+    /// `handedOver` is the player an `inSlot` preview or a rail tile hands to the player (P11); a refused open gives it
+    /// back at once.
+    @discardableResult
+    func openReelsFromEntry(_ payload: CEPTriggerPayload, index: Int, handedOver: ReelsHandedOver? = nil) -> Bool {
+        if ReelsSurface.blockingOccupant(surfaceOccupants(), for: payload) != nil {
+            log.d("Reels not opened — a blocking surface is on screen", campaign: payload.campaignKey)
+            handedOver?.handover.release()
+            return false
+        }
+        return reelsSurface.openPlayer(payload, requestedIndex: index, handedOver: handedOver)
+    }
+
+    /// A tap on an entry canvas, decided synchronously by the host (before it sends its generic click or runs the
+    /// actions in a task). A tap carrying `Action.openReels` in a reels entry opens the player (or is refused) here
+    /// and the host sends no generic click for it either way: the reels click (`reels_open`) goes out once the layer has presented the player when this answers
+    /// ``ReelsEntryTap/opened``. Any other tap, and the same action in another campaign type, is ``ReelsEntryTap/notReels``:
+    /// an ordinary tap that keeps its own click (P4r1-03).
+    func reelsEntryTap(_ actions: [EngageAction], payload: CEPTriggerPayload) -> ReelsEntryTap {
+        guard let index = actions.lazy.compactMap({ action -> Int? in
+            if case .openReels(let index) = action { return index }
+            return nil
+        }).first, reelsSurface.isReelsEntry(payload) else { return .notReels }
+        return openReelsFromEntry(payload, index: index) ? .opened : .refused
+    }
 
     /// Resolves the campaign for `payload`: a live test's transient entry if
     /// present, else the real store. Every campaign-by-payload lookup should go
@@ -2454,10 +2771,13 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         case "Digia Experience Dismissed":
             return GuideEvent.Dismissed(
                 dismissReason: str("dismiss_reason") ?? DismissReason.userClose.value,
-                abandonedAtItem: int("abandoned_at_step") ?? int("step_index"),
-                itemTotal: int("step_total"))
+                abandonedAtItem: str("dismiss_reason") == "completed" ? nil : (int("abandoned_at_step") ?? int("step_index")),
+                itemTotal: int("step_total"),
+                dwellMs: (props["dwell_ms"] as? NSNumber)?.int64Value)
         case "Digia Experience Completed":
-            return GuideEvent.Completed(itemTotal: int("step_total"))
+            return GuideEvent.Completed(
+                itemTotal: int("step_total"),
+                timeToCompleteMs: (props["time_to_complete_ms"] as? NSNumber)?.int64Value)
         default:
             return nil
         }
@@ -2521,13 +2841,16 @@ final class SDKInstance: ObservableObject, DigiaCEPHost {
         AnchorRegistry.shared.resetForTesting()
         floaterOrchestrator.dispose()
         floaterStoryOrchestrator.dispose()
+        reelsSurface.reset()
+        StoryLayerPresence.shared.reset()
         activeExternalGuide = nil
         events.clearImpressions()
         dwellTracker.clear()
         surveyReporter.resetForTesting()
         coordinator.resetForTesting()
         clearLiveTestState()
-        pendingUserChange = nil
+        pendingUser = nil
+        pendingClearUserId = false
     }
 
 }

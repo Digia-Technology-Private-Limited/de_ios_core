@@ -147,12 +147,16 @@ private struct NudgeCoverContent: View {
     let nudge: DigiaNudgePresentation
 
     var body: some View {
-        if nudge.config.surface.isFullScreen {
-            NudgeFullScreenView(presentation: nudge)
-                .interactiveDismissDisabled()
-        } else {
-            NudgeSheetView(presentation: nudge)
+        Group {
+            if nudge.config.surface.isFullScreen {
+                NudgeFullScreenView(presentation: nudge)
+                    .interactiveDismissDisabled()
+            } else {
+                NudgeSheetView(presentation: nudge)
+            }
         }
+        // A presentation may not inherit the host's environment: its videos are inside the nudge.
+        .mediaCoverExempt(.nudge)
     }
 }
 
@@ -287,6 +291,7 @@ struct NudgeFullScreenView: View {
         .ignoresSafeArea()
         .environment(\.digiaVariables, presentation.variables)
         .environment(\.digiaCampaignKey, presentation.payload.campaignKey)
+        .environment(\.digiaVideoPosters, presentation.config.videoPosters)
         .onAppear { SDKInstance.shared.nudgeOrchestrator.reportNudgeImpression() }
     }
 
@@ -393,6 +398,7 @@ struct NudgeSheetView: View {
                     }
                     .environment(\.digiaVariables, presentation.variables)
                     .environment(\.digiaCampaignKey, presentation.payload.campaignKey)
+                    .environment(\.digiaVideoPosters, presentation.config.videoPosters)
                 } else {
                     renderedContent.padding(surface.padding)
                 }
@@ -443,6 +449,7 @@ struct NudgeSheetView: View {
         NudgeColumnContent(column: presentation.config.layout, onDismiss: dismissNudgeFromCta)
             .environment(\.digiaVariables, presentation.variables)
             .environment(\.digiaCampaignKey, presentation.payload.campaignKey)
+            .environment(\.digiaVideoPosters, presentation.config.videoPosters)
     }
 }
 
@@ -588,6 +595,7 @@ struct NudgeDialogContainer: View {
         .contentShape(RoundedRectangle(cornerRadius: surface.cornerRadius))
         .environment(\.digiaVariables, presentation.variables)
         .environment(\.digiaCampaignKey, presentation.payload.campaignKey)
+        .environment(\.digiaVideoPosters, presentation.config.videoPosters)
         .anchorPreference(key: NudgeCloseContainerBoundsKey.self, value: .bounds) {
             surface.closeButton.placement?.mode == .outside ? $0 : nil
         }
@@ -626,6 +634,7 @@ struct NudgeDialogContainer: View {
         NudgeColumnContent(column: presentation.config.layout, onDismiss: dismissNudgeFromCta)
             .environment(\.digiaVariables, presentation.variables)
             .environment(\.digiaCampaignKey, presentation.payload.campaignKey)
+            .environment(\.digiaVideoPosters, presentation.config.videoPosters)
     }
 }
 

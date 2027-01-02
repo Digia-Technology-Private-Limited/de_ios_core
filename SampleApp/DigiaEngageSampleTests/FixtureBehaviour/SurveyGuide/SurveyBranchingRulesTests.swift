@@ -56,14 +56,10 @@ struct SurveyBranchingRulesTests {
         try await sdk.waitUntil("\"\(text)\" on screen") { sdk.isShowing(text) }
     }
 
-    /// Known gap: canvas_survey_config_parser.swift `branchRule` puts the rule's
-    /// `conditionOperator` on the outer `ConditionExpr` but every condition in one
-    /// `ConditionGroup(operator: .and, ...)`, so an `or` rule needs all of its conditions, like an
-    /// `and`. Flutter's `CanvasSurveyConditionOperator.or => matches.any`. "Product manager"
-    /// matches only the second condition, so iOS falls back to the missing node and ends the
-    /// survey instead of asking the age.
-    // Fails if: the group operator is fixed (the known issue then passes and `withKnownIssue`
-    // fails, the cue to drop it).
+    /// "Product manager" matches only the rule's second condition.
+    // Fails if: canvas_survey_config_parser.swift `branchRule` groups an `or` rule's conditions under
+    // `.and` again (fixed in 5ee51ed8): iOS would fall back to the missing node and end the survey
+    // instead of asking the age.
     @Test("or: either condition is enough")
     func orNeedsOneCondition() async throws {
         let (sdk, _) = try await open()
@@ -71,9 +67,7 @@ struct SurveyBranchingRulesTests {
 
         try await pick(sdk, "Product manager")
 
-        try await withKnownIssue("iOS evaluates a canvas survey rule's `or` conditions as `and`") {
-            try await reach(sdk, Self.age)
-        }
+        try await reach(sdk, Self.age)
         #expect(!sdk.isShowing(Self.trap))
     }
 

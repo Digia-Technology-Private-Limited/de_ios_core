@@ -15,6 +15,19 @@ internal import DigiaVideoEngine
 protocol StoryViewerReporter {
     func onCompleted(total: Int, timeToCompleteMs: Int64)
     func onDismissed(index: Int)
+    /// `engagedMs`: the foreground time the story was open, from its first display to the completion.
+    func onCompleted(total: Int, timeToCompleteMs: Int64, engagedMs: Int64)
+    /// `watchMs`: the foreground time spent on the page the viewer left on.
+    func onDismissed(index: Int, watchMs: Int64)
+}
+
+extension StoryViewerReporter {
+    func onCompleted(total: Int, timeToCompleteMs: Int64) {}
+    func onDismissed(index: Int) {}
+    func onCompleted(total: Int, timeToCompleteMs: Int64, engagedMs: Int64) {
+        onCompleted(total: total, timeToCompleteMs: timeToCompleteMs)
+    }
+    func onDismissed(index: Int, watchMs: Int64) { onDismissed(index: index) }
 }
 
 // MARK: - Session
@@ -36,12 +49,19 @@ final class StoryViewerSession: ObservableObject {
     let onDismiss: @MainActor () -> Void
 
     @Published private(set) var currentIndex: Int
-    @Published var muted: Bool
+    @Published var muted: Bool { didSet { suspension?.cancelPendingMute() } }
     /// Remounts the current page (a replay restarts its video from 0).
     @Published private(set) var replayTick = 0
+    /// Distinguishes visits and replays, even when the page index is the same.
+    private var pageVisit = 0
 
     private(set) var isCompleted = false
     private let openedAt: TimeInterval
+    /// Foreground time (app active, nothing covering the viewer; a hold still counts), on the
+    /// monotonic clock: since when it runs, the whole showing's total, and the current page's.
+    private var foregroundSince: TimeInterval?
+    private var engagedSeconds: TimeInterval = 0
+    private var pageSeconds: TimeInterval = 0
     /// Pages left in this session: only those resume their playhead when shown again.
     private var leftIndices: Set<Int> = []
     /// Pages whose video ran to its end: shown again, they start from 0.
@@ -52,6 +72,9 @@ final class StoryViewerSession: ObservableObject {
     /// the pool still holds its player where it was left (OD-22). Cleared once that page is ready,
     /// so a later remount of it (a rotation) still resumes.
     private var arrivedIndex: Int?
+    /// Bumped on return from lock or Home so the page restores the viewer's sound choice.
+    @Published private(set) var soundResume = 0
+    private var suspension: AudioSuspensionWatch?
 
     init(
         stories: [StoryItemConfig],
@@ -61,7 +84,8 @@ final class StoryViewerSession: ObservableObject {
         reportsCompletionOnLoop: Bool,
         startMuted: Bool,
         reporter: StoryViewerReporter,
-        now: TimeInterval = ProcessInfo.processInfo.systemUptime,
+        now: TimeInterval = StoryPageTimer.clock,
+        interruptionCenter: NotificationCenter = .default,
         onDismiss: @escaping @MainActor () -> Void
     ) {
         self.stories = stories
@@ -73,8 +97,26 @@ final class StoryViewerSession: ObservableObject {
         self.reporter = reporter
         self.onDismiss = onDismiss
         self.openedAt = now
+        self.foregroundSince = now
         self.currentIndex = clamped
         self.muted = startMuted
+        suspension = AudioSuspensionWatch(center: interruptionCenter) { [weak self] in
+            self?.soundResume += 1
+        }
+    }
+
+    /// The viewer is in the foreground or not (the app went inactive, or something covers it).
+    func setForeground(_ on: Bool, now: TimeInterval = StoryPageTimer.clock) {
+        settleForeground(now: now)
+        foregroundSince = on ? now : nil
+    }
+
+    private func settleForeground(now: TimeInterval) {
+        guard let since = foregroundSince else { return }
+        let gap = max(0, now - since)
+        engagedSeconds += gap
+        pageSeconds += gap
+        foregroundSince = now
     }
 
     var currentItem: StoryItemConfig? {
@@ -98,12 +140,17 @@ final class StoryViewerSession: ObservableObject {
         return resumes ? nil : 0
     }
 
-    /// A page's video lost the sound to another Digia video, or was refused it: the viewer shows
-    /// itself muted, but only for the page on screen. The next page takes the sound while the one
-    /// it replaces is still told, and that loss is not the viewer's.
-    func pageMutedByOther(index: Int) {
-        guard index == currentIndex else { return }
-        muted = true
+    /// Capture the visit when the video binds the callback, including visits to a replayed page.
+    func pageMuteCallback(index: Int) -> () -> Void {
+        let visit = pageVisit
+        return { [weak self] in
+            guard let self, index == currentIndex, visit == pageVisit, !muted else { return }
+            suspension?.externalMute(pageIsCurrent: { [weak self] in
+                self?.pageVisit == visit
+            }) { [weak self] in
+                self?.muted = true
+            }
+        }
     }
 
     /// The page at `index` has its media up: a later remount of it may resume again.
@@ -114,12 +161,15 @@ final class StoryViewerSession: ObservableObject {
     func showPage(index: Int) {
         guard !stories.isEmpty else { return }
         let next = min(max(index, 0), stories.count - 1)
+        pageVisit &+= 1
         if next == currentIndex {
             // The same page again (a one-page story looping): start it over.
             replayedIndex = next
             replayTick &+= 1
             return
         }
+        settleForeground(now: StoryPageTimer.clock)
+        pageSeconds = 0
         leftIndices.insert(currentIndex)
         if replayedIndex != next { replayedIndex = nil }
         arrivedIndex = next
@@ -127,7 +177,7 @@ final class StoryViewerSession: ObservableObject {
     }
 
     /// The page's time is up, its video ended, or the person tapped on.
-    func advance(now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+    func advance(now: TimeInterval = StoryPageTimer.clock) {
         guard !stories.isEmpty else {
             onDismiss()
             return
@@ -143,9 +193,12 @@ final class StoryViewerSession: ObservableObject {
         // Reaching the end is the completion: at most once per showing.
         if !isCompleted {
             isCompleted = true
-            reporter.onCompleted(total: stories.count, timeToCompleteMs: Int64((now - openedAt) * 1_000))
+            settleForeground(now: now)
+            reporter.onCompleted(
+                total: stories.count, timeToCompleteMs: Int64((now - openedAt) * 1_000),
+                engagedMs: Int64(engagedSeconds * 1_000))
         }
-        if restartOnCompleted { loopToFirstPage() } else { onDismiss() }
+        if restartOnCompleted { loopToFirstPage() } else { dismiss() }
     }
 
     /// The loop's wrap from the last page to the first: page 0 starts from 0, as on `main`, also
@@ -157,19 +210,14 @@ final class StoryViewerSession: ObservableObject {
 
     /// The video on the current page ran to its end: like `advance`, and showing the page again
     /// starts it from 0, never from its end.
-    func videoEnded(now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+    func videoEnded(now: TimeInterval = StoryPageTimer.clock) {
         endedIndices.insert(currentIndex)
         advance(now: now)
     }
 
     func goBack() {
-        if currentIndex > 0 {
-            showPage(index: currentIndex - 1)
-        } else {
-            // Re-show the first page from its top.
-            replayedIndex = currentIndex
-            replayTick &+= 1
-        }
+        // At the first page, this replays it from its top.
+        showPage(index: currentIndex - 1)
     }
 
     /// Whether this showing already reported its dismissal; a close and the teardown that follows
@@ -177,10 +225,12 @@ final class StoryViewerSession: ObservableObject {
     private var dismissalReported = false
 
     /// Closing before the end is a dismissal; closing after the completion is not. Reported once.
-    func reportDismissalIfOpen() {
+    func reportDismissalIfOpen(now: TimeInterval = StoryPageTimer.clock) {
+        suspension = nil
         guard !isCompleted, !dismissalReported else { return }
         dismissalReported = true
-        reporter.onDismissed(index: currentIndex)
+        settleForeground(now: now)
+        reporter.onDismissed(index: currentIndex, watchMs: Int64(pageSeconds * 1_000))
     }
 
     func dismiss() {
@@ -219,7 +269,7 @@ struct StoryPageTimer: Equatable {
 
     /// The monotonic clock the viewer reads.
     static var clock: TimeInterval {
-        uptimeForTesting?() ?? ProcessInfo.processInfo.systemUptime
+        uptimeForTesting?() ?? MonotonicClock.nowSeconds()
     }
 }
 
@@ -231,14 +281,23 @@ func storyPageDurationSeconds(item: StoryItemConfig?, defaultMs: Int) -> TimeInt
     return TimeInterval(ms) / 1_000
 }
 
+extension AVPlayer {
+    /// The player is not getting data: it is buffering, or its item failed (which reads as paused,
+    /// and is what a video held through a network drop looks like). A pause on a healthy item,
+    /// such as an audio interruption, is not waiting.
+    var storyWaitingForData: Bool {
+        timeControlStatus == .waitingToPlayAtSpecifiedRate || currentItem?.status == .failed
+    }
+}
+
 /// One page's timing: an image runs its own time; a video runs on its playhead until it fails,
-/// stalls or loses its player, and then shows its still for the page's own time. Pure, so every
-/// rule is tested on a fake clock.
+/// stalls, loses its player or never shows (see `tick`), and then shows its still for the page's
+/// own time. Pure, so every rule is tested on a fake clock.
 struct StoryPageClock: Equatable {
     /// A video that shows no playhead movement for this long after its first frame, while its
-    /// player is playing, is given up on (`main`'s 10 s inline watchdog). Buffering or a pause the
-    /// player did not choose (an audio interruption) is not a stall. A stall is a transport fault,
-    /// so it reports no health.
+    /// player is playing, is given up on (`main`'s 10 s inline watchdog). A pause the player did
+    /// not choose (an audio interruption) is not a stall; buffering is limited by the page's own
+    /// time instead (see `tick`). A stall is a transport fault, so it reports no health.
     static let stallLimit: TimeInterval = 10
 
     /// How long a page whose video failed for good stays up before the story moves on.
@@ -247,19 +306,24 @@ struct StoryPageClock: Equatable {
     let isVideo: Bool
     /// The page's own time, nil to move on at once.
     let authoredDuration: TimeInterval?
-    /// The video failed for good (it reported health): the page is skipped at once.
+    /// The video failed for good (it reported health), or showed nothing for the page's own time:
+    /// the page is skipped at once.
     private(set) var broken = false
     /// The time the page runs once it runs its own: the authored time, or the short skip of a
     /// broken video.
     var duration: TimeInterval? { broken ? Self.brokenVideoTime : authoredDuration }
     private(set) var pageTimer = StoryPageTimer()
     private var stallTimer = StoryPageTimer()
+    /// How long the video has shown nothing new: before its first frame, or while it buffers.
+    private var waitTimer = StoryPageTimer()
     private(set) var videoProgress: Double = 0
     private var lastVideoProgress: Double = 0
     private(set) var firstFrameShown = false
     private(set) var gaveUp = false
     /// The player is playing (`timeControlStatus == .playing`): only then can it stall.
     var playerPlaying = false
+    /// The player is waiting for data (`AVPlayer.storyWaitingForData`).
+    var playerBuffering = false
 
     init(isVideo: Bool, duration: TimeInterval?, now: TimeInterval) {
         self.isVideo = isVideo
@@ -292,7 +356,9 @@ struct StoryPageClock: Equatable {
         pageTimer.reset(now: now)
     }
 
-    /// One tick. True when the page is over.
+    /// One tick. True when the page is over. A video that shows no first frame, or buffers, for
+    /// the page's own time is given up on like one that failed for good: the engine's own give-up
+    /// on a stall is not relied on, and this is what keeps the story moving.
     mutating func tick(now: TimeInterval, running: Bool) -> Bool {
         if !runsOwnTime {
             if videoProgress > lastVideoProgress + 0.0001 {
@@ -301,6 +367,16 @@ struct StoryPageClock: Equatable {
             }
             stallTimer.tick(now: now, running: running && firstFrameShown && playerPlaying)
             if stallTimer.elapsed >= Self.stallLimit { giveUp(now: now) }
+            // A held or backgrounded stretch does not count; a frame or a resumed playhead starts over.
+            if !firstFrameShown || playerBuffering {
+                waitTimer.tick(now: now, running: running)
+            } else {
+                waitTimer.reset()
+            }
+            // A page with no time of its own (nil) has no limit to give up at.
+            if let authoredDuration, waitTimer.elapsed >= authoredDuration {
+                giveUp(now: now, broken: true)
+            }
             return false
         }
         pageTimer.tick(now: now, running: running)
@@ -358,6 +434,10 @@ struct StoryViewerEntry {
     /// What a video page's letterbox shows after the first frame: black, but the inline story
     /// passes #1A1A1A as on `main` (OD-18).
     var videoGroundAfterFirstFrame: Color = .black
+    /// False while something covers the viewer (a game, a nudge, survey or guide, a screen the
+    /// host presented over it): the page holds exactly as under a finger — video paused, clock
+    /// frozen, no page advances and no analytics — and resumes where it stopped (#438, AV-14).
+    var playbackAllowed = true
 }
 
 // MARK: - Viewer
@@ -372,7 +452,7 @@ struct StoryViewer<Chrome: View>: View {
     /// Pages whose video last failed for good (it reported health).
     @State private var brokenPages: Set<Int> = []
     @State private var player: (index: Int, player: DigiaVideoPlayer)?
-    @State private var applicationActive = UIApplication.shared.applicationState == .active
+    @State private var applicationActive = UIApplication.shared.applicationState != .background
     @State private var held = false
     /// When the reader gesture's touch went down, so its end can tell a hold
     /// from a tap (`main`'s canvas viewer's classification).
@@ -385,8 +465,14 @@ struct StoryViewer<Chrome: View>: View {
     @Environment(\.mediaServices) private var mediaServices
     @Environment(\.digiaCampaignKey) private var campaignKey
     @Environment(\.storySlowNetwork) private var slowOverride
+    /// The story layer's own cover signal (see `StoryLayerCover`); true outside a layer.
+    @Environment(\.storyPlaybackAllowed) private var layerPlaybackAllowed
 
-    init(entry: StoryViewerEntry, @ViewBuilder chrome: @escaping (StoryViewerContext) -> Chrome) {
+    /// Keeps the screen awake while the viewer is shown (D24 6).
+    private let awake: ScreenAwake
+
+    init(entry: StoryViewerEntry, awake: ScreenAwake = .shared, @ViewBuilder chrome: @escaping (StoryViewerContext) -> Chrome) {
+        self.awake = awake
         self.entry = entry
         self.chrome = chrome
         let session = StoryViewerSession(
@@ -411,7 +497,13 @@ struct StoryViewer<Chrome: View>: View {
         )
     }
 
-    private var running: Bool { applicationActive && !held }
+    private var running: Bool { applicationActive && !held && playbackAllowed }
+
+    /// Foreground time counts while a finger holds the story on screen.
+    private var foreground: Bool { applicationActive && playbackAllowed }
+
+    /// Whether nothing covers the viewer: the entry point's own signal and the layer's.
+    private var playbackAllowed: Bool { entry.playbackAllowed && layerPlaybackAllowed }
 
     var body: some View {
         GeometryReader { proxy in
@@ -480,14 +572,21 @@ struct StoryViewer<Chrome: View>: View {
                 tick()
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+        // Only the background pauses (D24-3): a shade or Control Center pull resigns active without leaving.
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
             applicationActive = false
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             applicationActive = true
         }
         .onChange(of: holding) { held = $0 }
+        .onChange(of: session.soundResume) { _ in
+            if !session.muted { player?.player.setMuted(false) }
+        }
+        .onChange(of: foreground) { session.setForeground($0) }
+        .keepsScreenAwake(awake: awake)
         .onAppear {
+            session.setForeground(foreground)
             pageShown(session.currentIndex)
             drivePlan()
         }
@@ -518,7 +617,7 @@ struct StoryViewer<Chrome: View>: View {
                     pageHoldsItsPlayer()
                 },
                 onEnded: {
-                    guard index == session.currentIndex else { return }
+                    guard index == session.currentIndex, playbackAllowed else { return }
                     navigate { session.videoEnded() }
                 },
                 onFailure: { giveUp(index, broken: brokenPages.contains(index)) },
@@ -526,7 +625,7 @@ struct StoryViewer<Chrome: View>: View {
                     if unrecoverable { brokenPages.insert(index) } else { brokenPages.remove(index) }
                 },
                 onLost: { giveUp(index) },
-                onMutedByOther: { session.pageMutedByOther(index: index) }
+                onMutedByOther: session.pageMuteCallback(index: index)
             )
         } else {
             ImageStoryPage(item: item) {}
@@ -598,8 +697,14 @@ struct StoryViewer<Chrome: View>: View {
                 clock.videoMoved(to: player.currentTime().seconds / duration)
             }
             clock.playerPlaying = player.timeControlStatus == .playing
+            clock.playerBuffering = player.storyWaitingForData
         }
-        if clock.tick(now: StoryPageTimer.clock, running: running) { next() }
+        let gaveUp = clock.gaveUp
+        let over = clock.tick(now: StoryPageTimer.clock, running: running)
+        // The clock gave up on a video that never showed or stalled: like a failure, its page no
+        // longer waits on the player.
+        if clock.gaveUp, !gaveUp { pageHoldsItsPlayer() }
+        if over { next() }
     }
 
     /// The current video cannot play (it failed, or lost its player): its still stays and the
@@ -678,6 +783,18 @@ struct StoryViewer<Chrome: View>: View {
 
     private func slowSource() -> any SlowNetworkSource {
         slowOverride ?? PathSlowNetworkSource.shared
+    }
+}
+
+private struct StoryPlaybackAllowedKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
+extension EnvironmentValues {
+    /// False while the story layer the viewer is drawn in is covered (see `StoryLayerCover`).
+    var storyPlaybackAllowed: Bool {
+        get { self[StoryPlaybackAllowedKey.self] }
+        set { self[StoryPlaybackAllowedKey.self] = newValue }
     }
 }
 

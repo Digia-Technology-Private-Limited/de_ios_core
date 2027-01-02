@@ -85,7 +85,7 @@ struct CampaignCanvasStripTests {
     @Test("carousel parses its nested slides and playback")
     func carousel() throws {
         let parsed = try CampaignCanvasParser().parse(canvas(with: carouselWidget()))
-        guard case .carousel(_, let slides, let fraction, _, let autoPlay, _, _, _, _, _, _, _, _, _, _, let effect) =
+        guard case .carousel(_, let slides, let fraction, _, let autoPlay, _, _, _, _, _, _, _, _, _, _, let effect, _) =
             try #require(firstWidget(parsed)) else { return }
         #expect(slides.count == 2)
         #expect(slides.first?.width == 360)

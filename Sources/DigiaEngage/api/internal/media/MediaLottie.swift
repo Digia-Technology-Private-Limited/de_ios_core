@@ -27,6 +27,10 @@ struct MediaLottie: View {
     var freezeAt: CGFloat? = nil
     /// A floater owns its prepared source until dismissal, so reveal does not fetch again.
     var preloadedSource: LottieAnimationSource? = nil
+    /// The animation is loaded and can draw.
+    var onReady: (() -> Void)? = nil
+    /// The load failed or the URL is unusable (health is already reported).
+    var onFailure: (() -> Void)? = nil
 
     @Environment(\.digiaCampaignKey) private var campaignKey
     @Environment(\.mediaServices) private var services
@@ -65,14 +69,15 @@ struct MediaLottie: View {
     }
 
     private func load() async {
-        if preloadedSource != nil { return }
+        if preloadedSource != nil { onReady?(); return }
         // `.task(id:)` runs again each time the view appears: an animation already loaded for this
         // URL stays, so one scrolled off and back keeps playing instead of blinking to its still.
-        if source != nil, loadedURL == url { return }
+        if source != nil, loadedURL == url { onReady?(); return }
         source = nil
         loadedURL = nil
         guard let usable = mediaUsableURL(url) else {
             services.reportHealth(campaignKey, .lottie, "invalid_url")
+            onFailure?()
             return
         }
         let loaded = await services.loadLottie(usable)
@@ -80,8 +85,10 @@ struct MediaLottie: View {
         if let loadedSource = loaded.source {
             source = loadedSource
             loadedURL = url
-        } else if let cause = loaded.failureCause {
-            services.reportHealth(campaignKey, .lottie, cause)
+            onReady?()
+        } else {
+            if let cause = loaded.failureCause { services.reportHealth(campaignKey, .lottie, cause) }
+            onFailure?()
         }
     }
 }

@@ -163,6 +163,13 @@ final class EngageEventEmitter {
         digiaImpressed.contains(cepCampaignId)
     }
 
+    /// Claims the campaign's first impression for a caller that sends its own `Experience Viewed` through
+    /// `SurfaceContext.impressed` (a reels inline entry): true once, until ``resetImpression(_:)``. It shares the mark of
+    /// ``digiaImpressionOnce(payload:event:)``, so a showing is never impressed twice.
+    func claimFirstImpression(_ payload: CEPTriggerPayload) -> Bool {
+        digiaImpressed.insert(payload.cepCampaignId).inserted
+    }
+
     func inlineRemoved(_ payload: CEPTriggerPayload, reason: DismissReason = .userClose) {
         resetImpression(payload.cepCampaignId)
         toCep(.dismissed(reason: reason), payload: payload)

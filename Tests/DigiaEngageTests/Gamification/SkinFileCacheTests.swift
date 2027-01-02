@@ -85,6 +85,7 @@ struct SkinFileCacheTests {
         let second = try await cache.download(bundleUrl: url, skinId: "wheel", version: 3)
 
         #expect(first == second)
+        #expect(client.recordedRequests.first?.sdkHeaders == false)
         // The stored copy carries the CSP meta tag.
         #expect(
             try String(data: Data(contentsOf: first), encoding: .utf8)
@@ -141,14 +142,14 @@ struct SkinFileCacheTests {
         let chunk = Data(repeating: 0x61, count: 64 * 1024)
         // Past the cap, delivered in chunks like a real bundle.
         let chunks = Array(repeating: chunk, count: cap / chunk.count + 2)
-        NetworkLiveTestURLProtocol.serve(.init(chunks: chunks))
+        SkinChunksURLProtocol.serve(chunks)
         let client = URLSessionNetworkClient(
-            session: NetworkLiveTestURLProtocol.session(),
-            sessionIdProvider: { nil },
-            headerProvider: { [:] })
+            session: SkinChunksURLProtocol.session(),
+            sessionIdProvider: { "session" },
+            headerProvider: { ["X-Digia-User-Id": "user", "X-Digia-User-Hash": "proof"] })
 
         let response = try await client.executeCapped(
-            request: NetworkRequest(url: URL(string: "https://cdn.example.com/s/wheel/3/index.html")!),
+            request: NetworkRequest(url: URL(string: "https://cdn.example.com/s/wheel/3/index.html")!, sdkHeaders: false),
             maxBytes: cap)
 
         // Fails if: executeCapped buffers the whole body before enforcing the
@@ -157,9 +158,9 @@ struct SkinFileCacheTests {
         #expect(response.statusCode == 200)
         #expect(response.body?.count == cap + 1)
 
-        NetworkLiveTestURLProtocol.serve(.init(chunks: [Data("hello".utf8)]))
+        SkinChunksURLProtocol.serve([Data("hello".utf8)])
         let small = try await client.executeCapped(
-            request: NetworkRequest(url: URL(string: "https://cdn.example.com/s/wheel/3/index.html")!),
+            request: NetworkRequest(url: URL(string: "https://cdn.example.com/s/wheel/3/index.html")!, sdkHeaders: false),
             maxBytes: cap)
         #expect(small.body == Data("hello".utf8))
     }
@@ -253,4 +254,36 @@ struct SkinFileCacheTests {
             #expect(cache.cachedFile(skinId: "wheel", version: version) != nil)
         }
     }
+}
+
+/// Serves a 200 whose body arrives in the given chunks. Its own static state, not
+/// `NetworkLiveTestURLProtocol`'s: the URLSession client suite runs in parallel with this one, and
+/// a shared stub hands each suite the other's requests and replies.
+private final class SkinChunksURLProtocol: URLProtocol, @unchecked Sendable {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var chunks: [Data] = []
+
+    static func serve(_ chunks: [Data]) { lock.withLock { self.chunks = chunks } }
+
+    static func session() -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [SkinChunksURLProtocol.self]
+        return URLSession(configuration: config)
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        #expect(request.value(forHTTPHeaderField: "X-Digia-User-Hash") == nil)
+        #expect(request.value(forHTTPHeaderField: "X-Digia-User-Id") == nil)
+        #expect(request.value(forHTTPHeaderField: "X-Digia-Session-Id") == nil)
+        let chunks = Self.lock.withLock { Self.chunks }
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: [:])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        for chunk in chunks { client?.urlProtocol(self, didLoad: chunk) }
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }

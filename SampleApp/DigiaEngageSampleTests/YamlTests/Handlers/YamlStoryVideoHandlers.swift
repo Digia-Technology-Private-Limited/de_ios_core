@@ -23,6 +23,7 @@ let yamlStoryVideoHandlers: [String: YamlHandler] = [
     "assertVideo": assertVideo,
     "assertMedia": assertMedia,
     "assertStoryCache": assertStoryCache,
+    "tapCanvasVideoControl": tapCanvasVideoControl,
     "mockPoster": { _, _ in
         throw YamlTestFailure(
             "mockPoster is not supported on iOS",
@@ -195,11 +196,22 @@ final class YamlCanvasVideos {
             line: world.step.line)
     }
     let pt = try pointOnScreen(point, in: window)
+    let ms = Int64(duration.milliseconds)
+    if SDKInstance.shared.reelsSurface.player != nil {
+        // The reels long press (0.3 s) only fires ~0.75 s after touch-down inside the pager's scroll view (measured: a 0.6 s
+        // press reads as a tap, which toggles the pause), so the finger rests a second of real time, however short the
+        // virtual hold the test asks for.
+        world.time.advance(byMs: ms)
+        await world.clock.advance(byNanoseconds: UInt64(max(0, ms)) * 1_000_000)
+        try TouchSynthesizer.press(at: pt, in: window, for: 1.0)
+        return
+    }
     let finger = try TouchSynthesizer.Finger(window: window, start: pt)
     try finger.move(to: pt)
-    let ms = Int64(duration.milliseconds)
     world.time.advance(byMs: ms)
     await world.clock.advance(byNanoseconds: UInt64(max(0, ms)) * 1_000_000)
+    // SwiftUI's long press (0.3 s) runs on real time: a hold that lets go at once reads as a tap.
+    try await Task.sleep(nanoseconds: 350_000_000)
     try finger.release()
 }
 
@@ -268,7 +280,8 @@ final class YamlCanvasVideos {
 
 /// Every currently-playing story video breaks now, as the engine reports a
 /// failure of `kind` (decode, network, decoderBusy), through the SDK's
-/// test-only `MediaVideoTestFaults` seam. A step error when none is playing.
+/// test-only `MediaVideoTestFaults` seam; a network failure also leaves the
+/// player waiting for data. A step error when none is playing.
 @MainActor private func failVideo(_ world: YamlWorld, _ args: [String: Any]) async throws {
     _ = try world.sdk
     let kind: MediaVideoTestFaults.Kind
@@ -291,7 +304,14 @@ final class YamlCanvasVideos {
             actual: "none",
             line: world.step.line)
     }
+    let playing = world.storyVideos.seen.filter { !$0.gone && $0.player.rate > 0 }
     MediaVideoTestFaults.fail.send(kind)
+    // A dropped network also starves the player, as a real one waits for data:
+    // the engine holds a video past its first frame through the drop (rule 11)
+    // and the story reads the wait, not a failure.
+    if kind == .network {
+        for entry in playing { (entry.player as? YamlFakePlayer)?.stallForNetwork() }
+    }
     ComponentTestHost.drainRunLoop(for: 0.1)
     await world.settle()
 }
@@ -373,8 +393,25 @@ final class YamlCanvasVideos {
 /// left, how many play now, and whether the story viewer's current video
 /// plays muted. Polls until the expectation holds, so a video that starts a
 /// beat after the step still counts.
-@MainActor private func assertVideo(_ world: YamlWorld, _ args: [String: Any]) async throws {
+@MainActor private func assertVideo(_ world: YamlWorld, _ allArgs: [String: Any]) async throws {
     _ = try world.sdk
+    var args = allArgs
+    // Splash tests only: how many players the splash created in splash mode (the engine's own, unpooled).
+    if let want = args.removeValue(forKey: "splash") {
+        try requireSplashTest(world, "assertVideo splash")
+        let deadline = Date().addingTimeInterval(3)
+        var count = scanSplashVideos(world)
+        while !matchesVideoValue(want, count), Date() <= deadline {
+            try? await Task.sleep(nanoseconds: 15_000_000)
+            count = scanSplashVideos(world)
+        }
+        if !matchesVideoValue(want, count) {
+            throw YamlTestFailure(
+                "splash video players created: \(count)", expected: "\(want)", actual: "\(count)",
+                line: world.step.line)
+        }
+        if args.isEmpty { return }
+    }
     if args.isEmpty {
         throw YamlTestFailure(
             "assertVideo: nothing to check",
@@ -568,4 +605,117 @@ private func pointOnScreen(_ point: String, in window: UIWindow) throws -> CGPoi
         expected: "cached: \(want)",
         actual: "missing: \(missing)",
         line: world.step.line)
+}
+
+/// Finds the `AVPlayerViewController` rendered for a canvas `digia/videoPlayer`
+/// with `showControls: true` and triggers play, pause, or native AVKit fullscreen.
+@MainActor private func tapCanvasVideoControl(_ world: YamlWorld, _ args: [String: Any]) async throws {
+    _ = try world.sdk
+    let slot = args["slot"] as? String ?? ""
+    let action = args["action"] as? String ?? ""
+    guard world.mounts.slotMounted(slot) else {
+        throw YamlTestFailure(
+            "no slot \"\(slot)\" is mounted",
+            expected: "mountSlot before tapCanvasVideoControl",
+            line: world.step.line)
+    }
+    guard let window = world.window else {
+        throw YamlTestFailure("tapCanvasVideoControl: no window", line: world.step.line)
+    }
+    func findPlayerVCs(_ vc: UIViewController?) -> [AVPlayerViewController] {
+        guard let vc else { return [] }
+        var out: [AVPlayerViewController] = []
+        if let p = vc as? AVPlayerViewController { out.append(p) }
+        for child in vc.children { out.append(contentsOf: findPlayerVCs(child)) }
+        if let presented = vc.presentedViewController { out.append(contentsOf: findPlayerVCs(presented)) }
+        return out
+    }
+    guard let playerVC = findPlayerVCs(window.rootViewController).last, let player = playerVC.player else {
+        throw YamlTestFailure(
+            "no canvas AVPlayerViewController found in slot \"\(slot)\"",
+            expected: "a visible digia/videoPlayer with showControls: true",
+            line: world.step.line)
+    }
+    switch action {
+    case "pause":
+        player.pause()
+        await world.settle()
+    case "play":
+        player.play()
+        await world.settle()
+    case "fullscreen":
+        // Locate and tap the real AVKit fullscreen button, revealing the playback
+        // controls first only when they are hidden. Never by a tap on the video's
+        // centre: AVKit toggles playback on a centre tap
+        // (`_togglePlaybackForCenterTapGesture`), which would pause the video
+        // before full screen is entered.
+        func findFullscreenButton(in view: UIView) -> UIControl? {
+            if let control = view as? UIControl, !control.isHidden, control.alpha > 0.01 {
+                let label = (control.accessibilityLabel ?? "").lowercased()
+                let id = (control.accessibilityIdentifier ?? "").lowercased()
+                if label.contains("full screen") || label.contains("fullscreen") || id.contains("fullscreen") {
+                    return control
+                }
+            }
+            for sub in view.subviews {
+                if let found = findFullscreenButton(in: sub) { return found }
+            }
+            return nil
+        }
+        if findFullscreenButton(in: playerVC.view) == nil {
+            let frame = playerVC.view.convert(playerVC.view.bounds, to: window)
+            if !frame.isEmpty {
+                try? TouchSynthesizer.tap(
+                    at: CGPoint(x: frame.midX, y: frame.minY + frame.height * 0.15), in: window)
+                try? await Task.sleep(nanoseconds: 150_000_000)
+            }
+        }
+        if let btn = findFullscreenButton(in: playerVC.view) {
+            let btnFrame = btn.convert(btn.bounds, to: window)
+            if !btnFrame.isEmpty {
+                try TouchSynthesizer.tap(at: CGPoint(x: btnFrame.midX, y: btnFrame.midY), in: window)
+            } else {
+                btn.sendActions(for: .touchUpInside)
+            }
+            // Wait for AVFullScreenViewController presentation & MediaHostCoverProbe 0.2s poll.
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            await world.settle()
+        } else {
+            // Collect labels for diagnostics so we never fake fullscreen!
+            var labels: [String] = []
+            func collect(_ v: UIView) {
+                if let c = v as? UIControl {
+                    labels.append("\(type(of: c))(label=\(c.accessibilityLabel ?? "nil"),id=\(c.accessibilityIdentifier ?? "nil"))")
+                }
+                v.subviews.forEach(collect)
+            }
+            collect(playerVC.view)
+            throw YamlTestFailure(
+                "AVKit fullscreen button not found in AVPlayerViewController",
+                expected: "a fullscreen UIControl inside AVPlayerViewController",
+                actual: "controls=\(labels)",
+                line: world.step.line)
+        }
+    default:
+        throw YamlTestFailure(
+            "tapCanvasVideoControl: unknown action \"\(action)\"",
+            expected: "play, pause or fullscreen",
+            actual: action,
+            line: world.step.line)
+    }
+}
+
+/// The splash-mode video players seen this launch: each `SplashVideoSurface` makes one `SplashPlayerView`. A view is
+/// kept once seen, so a splash that has left still counts the players it made.
+@MainActor private func scanSplashVideos(_ world: YamlWorld) -> Int {
+    func walk(_ view: UIView) {
+        if let player = view as? SplashPlayerView,
+           !world.splash.seenVideos.contains(where: { $0 === player })
+        {
+            world.splash.seenVideos.append(player)
+        }
+        view.subviews.forEach(walk)
+    }
+    for window in world.splashWindows { walk(window) }
+    return world.splash.seenVideos.count
 }

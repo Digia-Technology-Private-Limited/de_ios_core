@@ -19,14 +19,24 @@ import SwiftUI
 enum CanvasInteraction: Equatable {
     /// A slide settled into view. `auto` distinguishes autoplay from a deliberate swipe.
     case carouselSlideViewed(index: Int, total: Int, auto: Bool)
+    /// A start-aligned carousel (#489) came to rest, or appeared, with `visible` wholly on screen,
+    /// leading to trailing. The host reports each slide that was not on screen at the previous rest.
+    case carouselRailViewed(visible: [Int], total: Int, auto: Bool)
     /// The story viewer was opened, at `index`.
     case storyOpened(index: Int, total: Int)
     /// A story page became visible.
     case storyPageViewed(index: Int, total: Int)
     /// The viewer was closed before the last page.
-    case storyPageDismissed(index: Int, total: Int)
-    /// The last page was reached. `timeToCompleteMs` is measured from the open.
-    case storyCompleted(total: Int, timeToCompleteMs: Int?)
+    /// `watchMs` is the foreground time spent on the page the viewer left on.
+    case storyPageDismissed(index: Int, total: Int, watchMs: Int?)
+    /// The last page was reached; the timings are measured from the open.
+    case storyCompleted(total: Int, timing: StoryCompletionTiming)
+}
+
+/// `timeToCompleteMs`: wall time from the open; `engagedMs`: the foreground part of it.
+struct StoryCompletionTiming: Equatable {
+    var timeToCompleteMs: Int?
+    var engagedMs: Int?
 }
 
 /// Which slide or page an action came from, when it came from inside one.
