@@ -498,9 +498,30 @@ extension YamlMatch {
     }
 }
 
-/// Entries on disk in the SDK's image cache and its Lottie HTTP cache.
+/// Entries on disk in the SDK's image cache and its Lottie HTTP cache. A `data:` picture in the splash
+/// carries its own bytes, so it is not a file of the splash and is not counted, as on Flutter.
 @MainActor func networkMediaCacheEntries() -> Int {
-    Int(DigiaImagePipeline.imageCache.diskCache.totalCount()) + lottieCacheEntries()
+    let inline = splashInlinePictures().filter { DigiaImagePipeline.imageCache.diskCache.containsData(forKey: $0) }
+    return Int(DigiaImagePipeline.imageCache.diskCache.totalCount()) - inline.count + lottieCacheEntries()
+}
+
+/// The `data:` picture URLs in the cached splash configs (the image cache keys them by the URL itself).
+@MainActor private func splashInlinePictures() -> Set<String> {
+    guard let root = SplashStore.defaultRoot else { return [] }
+    let configs = root.appendingPathComponent("configs", isDirectory: true)
+    let files = (try? FileManager.default.contentsOfDirectory(at: configs, includingPropertiesForKeys: nil)) ?? []
+    var urls = Set<String>()
+    for file in files where file.pathExtension == "json" {
+        guard let data = try? Data(contentsOf: file), let json = try? JSONSerialization.jsonObject(with: data) else { continue }
+        collectInlinePictures(json, into: &urls)
+    }
+    return urls
+}
+
+private func collectInlinePictures(_ node: Any, into urls: inout Set<String>) {
+    if let text = node as? String, text.lowercased().hasPrefix("data:") { urls.insert(text) }
+    if let dict = node as? [String: Any] { dict.values.forEach { collectInlinePictures($0, into: &urls) } }
+    if let array = node as? [Any] { array.forEach { collectInlinePictures($0, into: &urls) } }
 }
 
 /// The responses the Lottie download session's URL cache holds (its database rows).
