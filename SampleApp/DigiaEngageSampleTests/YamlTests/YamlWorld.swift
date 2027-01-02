@@ -859,12 +859,19 @@ final class YamlWorld {
 
     /// Whether a served campaign is a floater (PiP or story window): floaters
     /// read the device box from the app's window, so the driver pins it (see
-    /// `mount`) instead of trusting whatever simulator is running.
+    /// `mount`) instead of trusting whatever simulator is running. A game with
+    /// a floating entry is drawn in the story floater's window, so it counts
+    /// too: unpinned, its window lands partly off the 390 pt test window on a
+    /// larger simulator and its close misses the touch (gm26).
     private var servesFloater: Bool {
         campaigns.contains { campaign in
-            let template = (campaign["templateConfig"] as? [String: Any])?["templateType"]
-                as? String
-            return template == "pip" || template == "floaterStory"
+            let config = campaign["templateConfig"] as? [String: Any]
+            let template = config?["templateType"] as? String
+            let entry = config?["entry"]
+            let entryKind = (entry as? [String: Any])?["kind"] as? String ?? entry as? String
+            let floatingGame = campaign["campaignType"] as? String == "gamification"
+                && entryKind == "floating"
+            return template == "pip" || template == "floaterStory" || floatingGame
         }
     }
 
